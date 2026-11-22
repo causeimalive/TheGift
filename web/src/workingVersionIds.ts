@@ -3,5 +3,7 @@
 // complete list of every working YouVersion id -- untested (e.g.
 // non-English) versions are NOT excluded by the catalog filter; only
 // ids explicitly confirmed broken in EXCLUDED_VERSION_IDS are hidden.
-export const WORKING_VERSION_IDS: number[] = [-1, -2, 12, 42, 100, 110, 111, 113, 130, 206, 1207, 1209, 1588, 1932, 2079, 2163, 2660, 2692, 3034]
-export const EXCLUDED_VERSION_IDS: number[] = [1849, 2530, 3427]
+// 1849 (TPT) and 2530 (PEV) verified working 2026-11-16 after license
+// acceptance; 3427 (TCENT) is in the catalog but returns 404 on passages.
+export const WORKING_VERSION_IDS: number[] = [-1, -2, 12, 42, 100, 110, 111, 113, 130, 206, 1207, 1209, 1588, 1849, 1932, 2079, 2163, 2530, 2660, 2692, 3034]
+export const EXCLUDED_VERSION_IDS: number[] = [3427]

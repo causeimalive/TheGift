@@ -10,6 +10,8 @@ export const VERSION_BROWSE_LANGUAGE_KEY = 'bible-study-yv-version-browse-langua
 export const VERSION_BROWSE_LANGUAGE_CHANGED_EVENT = 'bible-study-yv-version-browse-language-changed'
 export const VERSION_PINNED_KEY = 'bible-study-yv-version-pinned-ids'
 export const VERSION_PINNED_CHANGED_EVENT = 'bible-study-yv-version-pinned-ids-changed'
+export const VERSION_READ_KEY = 'bible-study-yv-version-read-ids'
+export const VERSION_READ_CHANGED_EVENT = 'bible-study-yv-version-read-ids-changed'
 
 function userStorageKey(userId: string | null | undefined, key: string): string {
   return `bible-study-yv-user-${userId ?? ANONYMOUS_USER_ID}-${key}`
@@ -58,6 +60,23 @@ export function setPinnedVersionIds(userId: string | null | undefined, value: nu
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(VERSION_PINNED_CHANGED_EVENT, { detail: ids }))
+  }
+}
+
+// Translations the user has actually read in — the Wayfinder version cross
+// tints these warm so the field quietly records their reading life.
+export function getReadVersionIds(userId: string | null | undefined): number[] {
+  return parseVersionIdList(getUserPreference(userId, VERSION_READ_KEY))
+}
+
+export function markVersionRead(userId: string | null | undefined, versionId: number): void {
+  if (!Number.isFinite(versionId)) return
+  const ids = getReadVersionIds(userId)
+  if (ids.includes(versionId)) return
+  const next = [...ids.slice(-49), versionId]
+  setUserPreference(userId, VERSION_READ_KEY, JSON.stringify(next))
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(VERSION_READ_CHANGED_EVENT, { detail: next }))
   }
 }
 

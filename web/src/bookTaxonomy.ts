@@ -2,6 +2,8 @@
 // keyed by the same short book codes used throughout the app (Verse.book /
 // NetworkNode.bookId), e.g. 'Gen', '1Cor', 'Rev'.
 
+import { usfmToOsis } from './usfm'
+
 export type Testament = 'OT' | 'NT'
 
 export type Genre =
@@ -58,7 +60,13 @@ export function getGenreForBook(bookCode: string): Genre | undefined {
 }
 
 export function getTestamentForBook(bookCode: string): Testament | undefined {
-  return bookToTestament.get(bookCode)
+  const direct = bookToTestament.get(bookCode)
+  if (direct) return direct
+  // API book ids arrive as USFM ('GEN', 'MAT', '1SA') while the taxonomy is
+  // keyed by OSIS-style codes ('Gen', 'Matt', '1Sam'). Translate before the
+  // lookup so either format resolves — a miss here previously left the
+  // testament filter out of sync with the visible-book list.
+  return bookToTestament.get(usfmToOsis(bookCode))
 }
 
 export function getBooksForGenre(genre: Genre): string[] {

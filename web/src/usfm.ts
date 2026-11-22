@@ -23,3 +23,11 @@ const OSIS_TO_USFM: Record<string, string> = {
 export function osisToUsfm(osis: string): string {
   return OSIS_TO_USFM[osis] ?? osis.toUpperCase()
 }
+
+const USFM_TO_OSIS: Record<string, string> = Object.fromEntries(
+  Object.entries(OSIS_TO_USFM).map(([osis, usfm]) => [usfm, osis]),
+)
+
+export function usfmToOsis(usfm: string): string {
+  return USFM_TO_OSIS[usfm.toUpperCase()] ?? usfm
+}

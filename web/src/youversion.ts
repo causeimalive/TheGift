@@ -127,10 +127,31 @@ async function requestYouVersion<T>(path: string, query?: Record<string, string 
 }
 
 export async function fetchYouVersionVersions(languageRanges = DEFAULT_YOUVERSION_LANGUAGE_RANGES): Promise<YouVersionVersion[]> {
-  const response = await requestYouVersion<{ data?: YouVersionVersion[] } | YouVersionVersion[]>('/bibles', {
-    language_ranges: languageRanges,
-  })
-  return Array.isArray(response) ? response : response.data ?? []
+  // The API requires the language_ranges[] bracket param and paginates via
+  // next_page_token (the wildcard catalog is ~1,500 entries across many
+  // pages) — a bare `language_ranges` value 422s.
+  const results: YouVersionVersion[] = []
+  let pageToken: string | undefined
+  const seenTokens = new Set<string>()
+  let pages = 0
+  do {
+    const response = await requestYouVersion<{ data?: YouVersionVersion[]; next_page_token?: string | null } | YouVersionVersion[]>('/bibles', {
+      'language_ranges[]': languageRanges,
+      page_token: pageToken,
+      page_size: 99,
+    })
+    if (Array.isArray(response)) {
+      results.push(...response)
+      break
+    }
+    results.push(...(response.data ?? []))
+    const next = response.next_page_token ?? undefined
+    // Guard against a looping/duplicate page token stalling the catalog load.
+    pageToken = next && !seenTokens.has(next) && pages < 40 ? next : undefined
+    if (next) seenTokens.add(next)
+    pages += 1
+  } while (pageToken)
+  return results
 }
 
 export async function fetchYouVersionVersion(versionId: number): Promise<YouVersionVersion> {
@@ -274,4 +295,31 @@ export async function fetchYouVersionAudioChapter(
     throw new Error(`Audio request failed: ${result.response.code}`)
   }
   return result.response.data
+}
+
+export interface YouVersionVotd {
+  day: number
+  passage_id: string
+  image_id?: string | null
+}
+
+export interface YouVersionImage {
+  id: string
+  image_url: string
+  [key: string]: unknown
+}
+
+function dayOfYear(date = new Date()): number {
+  const start = Date.UTC(date.getFullYear(), 0, 0)
+  return Math.floor((date.getTime() - start) / 86400000)
+}
+
+export async function fetchYouVersionVotd(day?: number, languageRanges = 'en'): Promise<YouVersionVotd> {
+  const d = day ?? dayOfYear()
+  const query = languageRanges ? { 'language_ranges[]': languageRanges } : undefined
+  return requestYouVersion<YouVersionVotd>(`/verse-of-the-days/${d}`, query)
+}
+
+export async function fetchYouVersionImage(imageId: string): Promise<YouVersionImage> {
+  return requestYouVersion<YouVersionImage>(`/images/${encodeURIComponent(imageId)}`)
 }

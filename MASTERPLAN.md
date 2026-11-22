@@ -1,254 +1,141 @@
----
-agent: devin-local
-session: befitting-horse
-created: 2026-08-12T01:30:07Z
-updated: 2026-08-12T05:30:00Z
----
+# Masterplan: Rooted in Christ — Wayfinder
 
-# Masterplan: Rooted in Christ — Network & Wayfinder
+## 1. Vision
 
-## 1. Product Vision
+Wayfinder is the signature surface of Rooted in Christ: a navigable 3D space where the biblical world and the user's own walk through Scripture coexist.
 
-Rooted in Christ is a Bible-study application where the **Network** is not just a cross-reference graph, but a navigable 3D space and a **Wayfinder** that lets users:
+1. **The biblical layer** — verses, cross-references, themes, people, places, and events rendered as a connected graph. Follow Paul, David, Ruth chronologically through their journeys.
+2. **The personal layer** — every mark, note, memory, photo, and moment the user saves becomes a waypoint on *their* path. The more they engage, the richer their trail.
+3. **The journey layer** — an animated walkthrough of any path (biblical figure or personal), with a timeline scrubber, stop cards, and cinematic camera.
+4. **The social layer** — moments shared with friends, friends' journeys overlaid on the same map, comments and reactions per stop.
 
-1. Explore the biblical text as a connected graph (verses, themes, people, places, books, chapters).
-2. See the chronological paths that biblical figures took through Scripture.
-3. Visualize their own journey through Scripture (bookmarks, notes, highlights, memories).
-4. Attach rich data to each stop on that journey (notes, photos, tags, mood).
-5. Share those stops with friends in the future (private, friends, public).
+## 2. Current State (audited)
 
-The 3D Network is the primary high-fidelity surface. The Wayfinder is the storytelling layer on top of it.
+### Built
 
-## 2. What Is Already Built
+- `NetworkThreeScene` (R3F + drei): InstancedMesh nodes, batched edges, OrbitControls, camera fly-to, LOD quality tiers, lazy-loaded chunk.
+- `WayfinderTab` (~1.1k lines): memory CRUD (note/highlight/photo/prayer/bookmark types, mood, tags, share levels), filters (type/tag/mood/book/date/share), friends list, friend memories, comments, reactions, character-path playback with active-stop tracking.
+- `cloudStorage.ts`: Firestore collections — `publicMemories`, comments, reactions, friends, plus bookmark/highlight/note sync.
+- `Memory` model: `photoUrl`, `shareLevel: private|friends|public`, mood, tags.
+- `characters.ts` biblical paths, `MapGeoData` places, `knowledgeGraph.ts` people/place/theme extraction.
+- Electron/NSIS Windows packaging + Capacitor Android + PWA portal.
 
-### 2.1 3D Network (`NetworkThreeScene.tsx`)
+### Partial / Gaps
 
-- Three.js + React Three Fiber renderer.
-- `InstancedMesh` nodes with one draw call.
-- Batched `LineSegments` edges.
-- `OrbitControls` with damping, pan, zoom, rotate.
-- Camera fly-to and distance-based hierarchy (books → chapters → verses).
-- `Html` labels for selected/hovered/center/themes/related/books/people/places.
-- Runtime LOD/quality detection (`high`/`medium`/`low`) that caps DPR, geometry detail, and label count.
-- Lazy-loaded chunk to keep the main bundle smaller.
-- Node/edge factory registry (`graphFactories.ts`) for extensibility.
+| Area | Status |
+|------|--------|
+| Photos | `photoUrl` field exists; **no Firebase Storage upload pipeline** — photos can't actually be attached yet. |
+| Friends | Manual userId entry only. **No friend requests, discovery, profiles, or accept/decline.** |
+| Social reads | `getPublicMemories()` fetches the **entire collection** — will not scale past a few hundred docs. |
+| User journey playback | Biblical paths animate; the **user's own timeline walkthrough** is thin. |
+| Moments | Memory types exist but no first-class "moment" (dated life event with photo + optional passage). |
+| Notifications | None. Comments/reactions are invisible until manually opened. |
+| Offline writes | Cloud sync is fire-and-forget `.catch(() => {})` — silent data loss on flaky connections. |
+| Moderation | None — required before public content. |
+| Firestore rules | Exist; must be audited to actually enforce `shareLevel`. |
+| 2D/a11y fallback | 3D has LOD tiers but no non-WebGL path and no keyboard/screen-reader equivalent. |
 
-### 2.2 Node Kinds
+## 3. Design Principles
 
-| Kind | Meaning |
-|------|---------|
-| `center` | Active verse |
-| `related` | Cross-reference matches |
-| `theme` | Shared-topic clusters |
-| `echo` | Cross-reference of cross-references |
-| `ambient` | Bible hierarchy (books/chapters/verses) |
-| `book` | Bible book |
-| `chapter` | Chapter of a book |
-| `person` | Biblical character |
-| `place` | Biblical location |
-| `event` | A moment in a character's path |
-| `userWaypoint` | A bookmark/highlight/note the user has saved |
+1. **Local-first, cloud-eventual.** Every write hits IndexedDB instantly; sync is a queue with retry, never a blocker.
+2. **One graph, many lenses.** The same scene renders biblical, personal, and friend layers — toggled, not separate screens.
+3. **Camera tells the story.** Zoom reveals detail; the journey mode steers the camera through stops instead of dumping a list.
+4. **Performance budget: 30fps floor** on SM-F966U unfolded, 60 on desktop. LOD degrades gracefully, never janks.
+5. **Privacy is a feature.** Default `private`; sharing is explicit per-item; friends see only what was granted.
 
-### 2.3 Wayfinder Path Rendering
+## 4. Phase Plan
 
-- `AnimatedPath` component: `Line` + an animated sphere that travels from point to point.
-- Person paths: when a `person` node is selected, the character's `event` sequence is shown.
-- User journey: a toggle in the Network tab plots bookmarks/highlights chronologically and draws the path through Scripture.
+### Phase A — Personal Journey Core *(foundation, do first)*
+- A1. `JourneyTimeline` component: horizontal scrubber (year/season clusters) under the 3D scene; drag = camera travels.
+- A2. Unified `Waypoint` projection — marks, notes, memories all become `userWaypoint` nodes (dedupe by verse+date), so *all* user data grows the trail, not just memories.
+- A3. `JourneyPlayer`: play/pause/step through the user's own path — camera flies stop→stop, stop card opens (verse preview, note excerpt, photo thumb, mood chip).
+- A4. Stop detail card + edit/delete; "open in reader" deep link.
+- A5. **YV (spiked ✅):** `bible_activity` is not available to third-party apps — drop it. Instead: `getVOTD` daily suggested stop with official verse art (`image_id` → CDN URL), and seed new-user trails from synced YV highlights + our own marks/notes.
+- **Exit:** a user with 30 marks sees a growing trail and can replay it end-to-end.
 
-### 2.4 Data Flow
+### Phase B — Moments & Photos *(content depth)*
+- B1. Firebase Storage pipeline: `photoUrl` → real upload (compress client-side, ≤1MB target, thumb variant), lifecycle rules tied to doc.
+- B2. `Moment` subtype: title + date + photo(s) + optional linked passage + caption. Renders as a distinct node kind (`moment`) with its own color/icon.
+- B3. Memory/moment editor upgrade: photo picker, mood picker chips, tag autocomplete.
+- **Exit:** a moment with a photo appears on the trail and on the timeline.
 
-```
-App.tsx
-  ├─ buildNetworkNodes(centerVerse, relatedMatches, themes, people, places)
-  ├─ buildNetworkEdges(...)
-  ├─ buildBibleHierarchyNodes(allVerses) → ambientBible
-  ├─ personPath (from selected character)
-  ├─ userJourneyNodes / userJourneyPaths (from bookmarks)
-  ├─ sceneNodes = [...ambient, ...local, ...personPath, ...userJourneyNodes]
-  ├─ scenePaths = [...personPaths, ...userJourneyPaths]
-  └─ NetworkThreeScene
-       ├─ InstancedMesh (nodes)
-       ├─ EdgeSegments
-       ├─ LabelRenderer
-       ├─ CameraRig
-       └─ AnimatedPath[]
-```
+### Phase C — Friends Done Right *(social foundation)*
+- C1. Friend requests: invite by handle/email → accept/decline → `friends` doc pair. Replace manual userId entry.
+- C2. Scoped queries: `publicMemories where ownerUserId in friendIds` + pagination (fixes full-collection fetch).
+- C3. Friend journey overlay toggle: friend's shared stops render as `friendWaypoint` nodes, tinted per friend.
+- C4. Firestore rules audit: enforce shareLevel server-side (private = owner only; friends = members of owner.friends; public = all).
+- C5. **YV:** use `yvpUserId` + `profilePicture` as friend identity/avatars; shared moments carry `youversion_deep_link` so friends can open the passage in the YouVersion app (also covers full-text licensing).
+- **Exit:** two test accounts share a memory and see each other's stops.
 
-## 3. What We Learned
+### Phase D — Conversation & Presence *(engagement)*
+- D1. Comment threads on any shared stop (exists in storage — needs UI polish + counts on nodes).
+- D2. Reactions with per-type icons (amen/pray/heart already modeled as ReactionType).
+- D3. Notifications: Firestore `notifications` collection + in-app badge on Wayfinder tab ("Sarah commented on your Psalm 23 moment").
+- D4. Optional realtime `onSnapshot` for open comment threads.
+- **Exit:** commenting on a friend's stop notifies them.
 
-### 3.1 What Works
+### Phase E — Polish & Scale *(gold standard)*
+- E1. Post-processing (bloom/vignette) on high tier only; starfield/depth fog already partially there.
+- E2. 2D canvas fallback + keyboard navigation + screen-reader list of stops (WCAG).
+- E3. Data export (JSON/GPX of your journey) + account deletion cascade — GDPR basics.
+- E4. Report/block UI + `reports` collection + admin review queue.
+- E5. Pre-computed full-Bible cross-ref graph streamed in chunks (31k verses) — replaces on-demand expansion.
+- **Exit:** feature-complete v1 of the social Wayfinder.
 
-- `InstancedMesh` + `LineSegments` is fast enough for the current data sizes.
-- `Html` labels from `@react-three/drei` are readable and performant up to ~18 labels.
-- Users understand the graph once it is colored, labeled, and the camera focuses.
-- Camera-driven hierarchy (books → chapters → verses) is seamless.
+## 5. Tools Worth Pulling In
 
-### 3.2 What Needs Work
+| Need | Tool | Why |
+|------|------|-----|
+| Photo upload | Firebase Storage + browser-image-compression | Already Firebase-native; resize client-side before upload. |
+| Timeline UI | Custom `JourneyTimeline` (CSS/JSX scrubber) | Lightweight vs vis-timeline; matches the design system. |
+| Graph layout (large) | `graphology` + `graphology-layout-forceatlas2` (WASM option later) | Pre-compute positions at build time instead of runtime force sim. |
+| Image delivery | `firebase` Storage URLs + lazy `<img loading="lazy">` | No CDN needed at this scale. |
+| Notifications | Firestore collection + in-app badge (no FCM yet) | FCM later for push; in-app badge is enough for v1. |
+| Text search | Existing `fuse.js` | Already in the bundle — reuse for memory search. |
+| Compression/offline queue | `idb` (already used via indexedStorage) | Persist a sync-outbox table; retry on reconnect. |
 
-- The Wayfinder is currently a toggle inside the **Network** tab. It should be a first-class experience.
-- User waypoints come only from `bookmarks`. Real notes/photos/memories are not yet supported.
-- There is no dedicated Wayfinder list/detail view.
-- Sharing is not implemented.
-- `NetworkThreeScene` still imports `OrbitControls`, `Line`, `Html`, `InstancedMesh`, etc. directly. Further code-splitting and factory decoupling is possible.
+Avoid: new heavy deps (D3-force for runtime layout, full map libs — we already ship three.js + Maps).
 
-## 4. Architecture
+## 5.5 YouVersion Integration Map
 
-### 4.1 Core Principles
+The `@youversion/platform-*` SDK exposes far more than passage text. What each piece can do for Wayfinder:
 
-1. **Lazy by default**: heavy 3D code is only loaded for the Network/Wayfinder surface.
-2. **Factory-first**: new node/edge kinds are added via `graphFactories.ts` and `buildNetworkNodes`/`buildNetworkEdges`, not by touching the renderer.
-3. **Camera drives disclosure**: the 3D scene reveals more detail as the user zooms.
-4. **User data is local-first, cloud-optional**: bookmarks, notes, memories live in `localStorage`/`IndexedDB` and sync to the cloud when possible.
-5. **Social is an extension, not a foundation**: sharing happens after user data is robust.
+| Capability | SDK surface | Wayfinder use |
+|-----------|-------------|---------------|
+| Two-way highlight sync | `HighlightsClient` (`get/create/deleteHighlight`) — **already wired** in `storage.ts` | User marks become waypoints and stay in sync with the user's actual YouVersion Bible app. |
+| Verse of the Day | `getVOTD(day)` / `getAllVOTDs()` → `GET /v1/verse-of-the-days` | ✅ **Verified live, app-key only** (no user auth needed). Returns `day`, `passage_id`, and `image_id` when `language_ranges[]` is passed. Daily suggested stop + a canonical "year of VOTDs" journey. |
+| Verse art | `GET /v1/images/{image_id}`, `GET /v1/images?passage_id=` | ✅ **Verified live, app-key only.** `image_id` resolves to a signed `cdn.youversion.com` URL. Official curated verse art for stop cards, moment heroes, VOTD cards — with proper attribution, no licensing gray area. |
+| Whole-Bible index | `getIndex(versionId)` → `GET /v1/bibles/{id}/index` | ✅ **Verified live.** 66 books / 31,103 verses with `passage_id`s in one ~1.6MB call — the graph's node-universe scaffold without fetching text. |
+| Bible activity | `bible_activity` scope via `DataExchangeClient` | ❌ **Spiked 2026-11-15 — NOT available.** Public docs: only `highlights` is a supported `requested_permissions` value; `bible_activity`/`votd`/`demographics` are SDK enum values reserved for first-party/partner apps. Journey seeding comes from our own marks/notes/memories + YV highlight sync instead. |
+| Identity | `yvpUserId`, name, `profilePicture`, email from sign-in; `User` schema (avatar, first/last name) | Friend profiles/avatars without building our own profile system. `yvpUserId` is the natural friend key. |
+| Passage fetch | `getPassage(versionId, usfm)` | Stop-card verse previews in journey playback. |
+| Deep links | `youversion_deep_link` on passages | "Open in YouVersion" on shared moments — also the licensing-safe way to give friends full text. |
+| Demographics | `demographics` scope | Optional profile enrichment; low priority. |
+| Orgs/Videos/Fonts/Licenses | `OrganizationsClient`, `VideoSchema`, `FontSchema`, `LicenseSchema` | `LicenseSchema` → gate which versions' text can be quoted in shared content. Videos/fonts — future content surfaces. |
 
-### 4.2 Directory Layout (future)
+**Permission strategy:** sign-in requests only `bibles` + `highlights` today. `bible_activity`, `votd`, `demographics` get requested lazily via the DataExchange consent flow when the user first opens Wayfinder onboarding — with clear value framing ("see your journey so far").
 
-```
-web/src
-  ├─ graphFactories.ts          (already exists)
-  ├─ NetworkThreeScene.tsx      (already exists)
-  ├─ NetworkThreeScene/
-  │   ├─ CameraRig.tsx
-  │   ├─ NodeInstancer.tsx
-  │   ├─ EdgeSegments.tsx
-  │   ├─ LabelRenderer.tsx
-  │   ├─ AnimatedPath.tsx
-  │   └─ LODController.tsx
-  ├─ wayfinder/
-  │   ├─ WayfinderTab.tsx
-  │   ├─ WayfinderCard.tsx
-  │   ├─ WayfinderTimeline.tsx
-  │   ├─ useUserJourney.ts
-  │   ├─ useBiblicalPaths.ts
-  │   └─ shareMemory.ts
-  └─ storage.ts                 (already the local-first source of truth)
-```
+## 6. What You're Missing (honest list)
 
-## 5. Implementation Phases
+1. **A sync outbox.** Fire-and-forget cloud writes silently drop data offline. Queue + retry before social depends on it.
+2. **Firestore rules that actually enforce shareLevel.** Client-side filtering is not privacy. Audit `firestore.rules` — friends/public must be enforced server-side or private notes can leak via direct doc reads.
+3. **Pagination on every social read.** Full-collection fetches will crater at ~500 users' content.
+4. **Moderation before public.** Report + block + a review path are table stakes once `shareLevel: public` exists. Even a minimal flagging queue.
+5. **Verse-text licensing on shared content.** Shared memories quoting scripture may need the YouVersion license terms respected (attribution, translation limits). Show ref + snippet, link out for full text if needed.
+6. **Storage cost ceiling.** Photos × users × retention — set a compression budget now (thumb 400px, full 1600px, WebP).
+7. **Accessibility.** The 3D graph is inherently visual. Timeline + stop list must be fully usable without it (and it's the same data, so it's cheap to do).
+8. **Motion sensitivity.** Journey playback needs `prefers-reduced-motion` to switch to instant stop-jumps.
+9. **Delete-your-data story.** Shared content deletion must cascade (comments on deleted memory, friend views). GDPR/CCPA basics.
+10. **Empty-state onboarding.** A new user has zero waypoints — seed a beautiful "your journey starts here" flow with the first mark auto-suggested, not a blank graph.
+11. **Moments vs memories distinction.** Decide: a moment is a *life event* (baptism, answered prayer) optionally tied to a passage — different node kind, different creation flow. Don't overload "note".
+12. **Performance regression guard.** Every render-heavy feature should respect the existing LOD tiers — test on the Fold unfolded, not just desktop.
 
-### Phase 1 — 3D Foundation (Shipped)
+## 7. Near-Term Order
 
-1.1. Replace custom WebGL `NetworkScene` with `NetworkThreeScene` (R3F).
-1.2. Render `center`/`related`/`theme`/`echo`/`ambient`/`book`/`chapter` nodes and edges.
-1.3. Add `OrbitControls`, selection, hover, labels, camera fly-to.
-1.4. Add LOD/quality auto-detection.
-1.5. Lazy-load the graph chunk and remove unused Cytoscape/force-graph files.
-1.6. Add `person` and `place` nodes.
-1.7. Add camera-driven book/chapter/verse hierarchy.
-1.8. Create `graphFactories.ts` for colors, sizes, target distances.
+1. **A1–A3** — journey timeline + personal playback (the emotional core; uses existing data).
+2. **B1** — photo pipeline (unlocks moments).
+3. **C1–C4** — friends + rules audit (unlocks real sharing safely).
+4. **D1–D3** — conversation.
+5. **E*** — polish/scale continuously alongside.
 
-### Phase 2 — Biblical Wayfinder (Current)
-
-2.1. Add `event` node kind and `AnimatedPath` renderer.
-2.2. Generate `personPath` for selected biblical characters.
-2.3. Animate a sphere along the path.
-2.4. Add a **Wayfinder** tab or section where the user can pick a biblical figure from a list and see the path.
-2.5. Allow play/pause/step controls on the path.
-2.6. Show `event` detail cards (label, place, date, passage).
-
-### Phase 3 — Personal Wayfinder (Next)
-
-3.1. Extend `Note` and `Memory` data model (timestamp, verseId, text, photo, tags, mood).
-3.2. Add in-app note/memory creation from the Reader and Network.
-3.3. Replace `userJourneyNodes` from bookmarks to `userWaypoint` from the new `Memory` store.
-3.4. Build a `WayfinderTab` with a timeline and a 3D view.
-3.5. Filter by date range, book, tag, mood.
-3.6. Add the ability to tap a stop and open a detail card.
-
-### Phase 4 — Social Sharing (Future)
-
-4.1. Add `shareLevel` to memories (`private`, `friends`, `public`).
-4.2. Add a `friends` list and cloud group.
-4.3. When a friend opens a passage, fetch shared memories for that verse.
-4.4. Render shared friend notes/memories as `friendWaypoint` nodes in the Network.
-4.5. Allow comments/reactions on shared memories.
-
-### Phase 5 — Full Biblical Knowledge Graph (Future)
-
-5.1. Add `originalWord` (Hebrew/Greek lemma) nodes and edges.
-5.2. Add `topic` and `doctrine` nodes.
-5.3. Pre-compute cross-reference graph for all 31k verses and stream in chunks.
-5.4. Add server-side or WASM graph analysis for the full data set.
-5.5. Add a 2D fallback for very low-end devices.
-
-## 6. Data Model
-
-### 6.1 `Memory` (new)
-
-```ts
-interface Memory {
-  id: string
-  userId?: string
-  verseId: string
-  type: 'highlight' | 'note' | 'photo' | 'prayer' | 'bookmark'
-  createdAt: string
-  updatedAt?: string
-  content?: string
-  color?: string
-  photoUrl?: string
-  tags: string[]
-  mood?: 'joy' | 'peace' | 'sorrow' | 'wonder' | 'conviction' | 'gratitude'
-  shareLevel: 'private' | 'friends' | 'public'
-}
-```
-
-### 6.2 `BiblicalPath` (new)
-
-```ts
-interface BiblicalPath {
-  characterId: string
-  label: string
-  color: [number, number, number]
-  stops: PathStop[]
-}
-
-interface PathStop {
-  order: number
-  verseId?: string
-  placeId?: string
-  eventLabel: string
-  approxDate?: string
-}
-```
-
-## 7. Risks & Mitigations
-
-| Risk | Mitigation |
-|------|------------|
-| 3D performance degrades with many user memories | Cap waypoints to the most recent N; use frustum culling and LOD. |
-| Photos bloat bundle/storage | Store photo URLs, not base64; compress and use cloud storage. |
-| Privacy violations on shared memories | `shareLevel` default is `private`; public only after explicit opt-in. |
-| Full 31k graph is too large | Chunk data; stream only visible subsets; keep WASM/server as an option. |
-| Camera-driven hierarchy causes motion sickness | Keep `OrbitControls` damping; allow user to disable auto-focus. |
-
-## 8. Acceptance Criteria
-
-### Phase 1
-- [x] `npm run build` passes.
-- [x] Web deploy and mobile install succeed.
-- [x] 60 FPS on high-end desktop.
-- [x] 30+ FPS on Samsung SM-F966U.
-- [x] Clicking a person/place/theme/verse focuses and highlights.
-- [x] Book/chapter/verse hierarchy is navigable.
-
-### Phase 2
-- [ ] Selecting a person shows an animated path of events.
-- [ ] A dedicated Wayfinder surface lets the user browse biblical figures.
-- [ ] Play/pause/step controls work on the path.
-
-### Phase 3
-- [ ] User can add a note/memory to a verse.
-- [ ] Wayfinder shows the user's chronological Scripture journey.
-- [ ] The user can filter, inspect, and delete stops.
-
-### Phase 4
-- [ ] A user can set a memory to `friends` or `public`.
-- [ ] A friend opening the same passage sees the shared memory.
-- [ ] The friend can see the shared stop in the 3D graph.
-
-## 9. First Step After Approval
-
-1. Move `AnimatedPath` and path rendering into `NetworkThreeScene/AnimatedPath.tsx`.
-2. Create a `WayfinderTab` component and add it to the tab bar.
-3. In `WayfinderTab`, list biblical characters; selecting one sets the Network focus to that person and renders their path.
-4. Add play/pause/step controls to the `WayfinderTab` sidebar.
+Phase A is the highest ratio of wow-to-effort: it turns data the user *already has* into the feature.

@@ -16,6 +16,9 @@ type MapMarkersProps = {
   relevantIds: Set<string>
   activePlaceId?: string
   onSelect: (id: string) => void
+  /** Right-click on a place marker — screen coords for a context menu. */
+  onPlaceContext?: (id: string, x: number, y: number) => void
+  modernNames?: boolean
 }
 
 const BOUNCE_DURATION = 1400
@@ -135,13 +138,15 @@ type SpiderfyState = {
   dragListener: google.maps.MapsEventListener
 }
 
-export default function MapMarkers({
+function MapMarkers({
   places,
   palette,
   theme,
   relevantIds,
   activePlaceId,
   onSelect,
+  onPlaceContext,
+  modernNames,
 }: MapMarkersProps) {
   const map = useGoogleMap()
   const markersRef = useRef<Map<string, google.maps.Marker>>(new Map())
@@ -151,10 +156,12 @@ export default function MapMarkers({
   const spiderfyRef = useRef<SpiderfyState | null>(null)
 
   const onSelectRef = useRef(onSelect)
+  const onPlaceContextRef = useRef(onPlaceContext)
   const activePlaceIdRef = useRef(activePlaceId)
   const relevantIdsRef = useRef(relevantIds)
 
   onSelectRef.current = onSelect
+  onPlaceContextRef.current = onPlaceContext
   activePlaceIdRef.current = activePlaceId
   relevantIdsRef.current = relevantIds
 
@@ -312,21 +319,63 @@ export default function MapMarkers({
       const relevant = relevantIdsRef.current.has(place.id)
       const marker = new google.maps.Marker({
         position: { lat: place.lat, lng: place.lng },
-        title: place.name,
+        title: modernNames && place.modernName ? `${place.name} · ${place.modernName}` : place.name,
         icon: buildIcon(active, relevant, palette),
         zIndex: getZIndex(active, relevant),
         optimized: true,
       })
       ;(marker as any).__placeId = place.id
       listeners.push(marker.addListener('click', () => onSelectRef.current(place.id)))
+      listeners.push(
+        marker.addListener('rightclick', (e: google.maps.MapMouseEvent) => {
+          const de = e.domEvent as MouseEvent | undefined
+          de?.preventDefault()
+          onPlaceContextRef.current?.(place.id, de?.clientX ?? 0, de?.clientY ?? 0)
+        }),
+      )
       newMarkers.set(place.id, marker)
     }
-    clusterer.addMarkers(Array.from(newMarkers.values()))
     markersRef.current = newMarkers
+
+    // Only hand visible markers to the clusterer. Off-screen places keep
+    // their lightweight Marker instances but don't enter layout/draw work;
+    // an idle sync adds/removes deltas as the user pans and zooms.
+    let viewportIds = new Set<string>()
+    const syncViewport = () => {
+      const bounds = map.getBounds()
+      if (!bounds) {
+        clusterer.addMarkers(Array.from(newMarkers.values()))
+        return
+      }
+      const ne = bounds.getNorthEast()
+      const sw = bounds.getSouthWest()
+      const latPad = Math.abs(ne.lat() - sw.lat()) * 0.2
+      const lngPad = Math.abs(ne.lng() - sw.lng()) * 0.2
+      const nextIds = new Set(
+        places
+          .filter(
+            (place) =>
+              place.lat <= ne.lat() + latPad &&
+              place.lat >= sw.lat() - latPad &&
+              place.lng <= ne.lng() + lngPad &&
+              place.lng >= sw.lng() - lngPad,
+          )
+          .map((place) => place.id),
+      )
+      const remove = [...viewportIds].filter((id) => !nextIds.has(id)).map((id) => newMarkers.get(id)!).filter(Boolean)
+      const add = [...nextIds].filter((id) => !viewportIds.has(id)).map((id) => newMarkers.get(id)!).filter(Boolean)
+      if (remove.length) clusterer.removeMarkers(remove, true)
+      if (add.length) clusterer.addMarkers(add, true)
+      if (remove.length || add.length) (clusterer as unknown as { render: () => void }).render()
+      viewportIds = nextIds
+    }
+    const idleListener = map.addListener('idle', syncViewport)
+    syncViewport()
 
     return () => {
       collapseSpiderfy()
       if (bounceTimerRef.current) clearTimeout(bounceTimerRef.current)
+      google.maps.event.removeListener(idleListener)
       listeners.forEach((l) => l.remove())
       clusterer.clearMarkers()
       ;(clusterer as any).setMap(null)
@@ -334,7 +383,7 @@ export default function MapMarkers({
       markersRef.current = new Map()
       clustererRef.current = null
     }
-  }, [map, places, palette, theme])
+  }, [map, places, palette, theme, modernNames])
 
   useEffect(() => {
     if (!markersRef.current.size) return
@@ -384,3 +433,5 @@ export default function MapMarkers({
 
   return null
 }
+
+export default MapMarkers

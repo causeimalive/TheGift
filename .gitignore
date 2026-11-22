@@ -40,3 +40,7 @@ lerna-debug.log*
 .cache
 .temp
 .eslintcache
+
+# Packaged app artifacts
+installers/
+web/dist_electron/

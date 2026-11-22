@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useRef } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, startTransition } from 'react'
+import { Search, X } from 'lucide-react'
 
 export type WheelOption<T> = {
   value: T
@@ -8,7 +8,7 @@ export type WheelOption<T> = {
   subtitle?: string
 }
 
-type WheelColumnProps<T> = {
+type PickerListProps<T> = {
   options: WheelOption<T>[]
   activeValue: T
   onSelect: (value: T) => void
@@ -25,6 +25,7 @@ type MobileWheelPickerProps<T> = {
   activeValue: T
   onSelect: (value: T) => void
   closeOnSelect?: boolean
+  searchPlaceholder?: string
   secondaryTitle?: string
   secondarySubtitle?: string
   secondaryOptions?: WheelOption<T>[]
@@ -39,132 +40,102 @@ function triggerHaptic() {
   }
 }
 
-function WheelColumn<T extends string | number>({
+function PickerList<T extends string | number>({
   options,
   activeValue,
   onSelect,
   onClose,
   closeOnSelect = true,
-}: WheelColumnProps<T>) {
-  const shellRef = useRef<HTMLDivElement | null>(null)
-  const listRef = useRef<HTMLDivElement | null>(null)
-  const settleTimerRef = useRef<number | null>(null)
+}: PickerListProps<T>) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const frameRef = useRef<number | null>(null)
-  const lastCommittedIndexRef = useRef<number>(-1)
-  const hasCenteredRef = useRef(false)
+  // Item nearest the scroll-center — live "about to pick" highlight while
+  // scrolling. Selection only commits on a direct tap.
+  const [centeredValue, setCenteredValue] = useState<T | null>(null)
+  // Pure-number option sets (chapters, verses) get a compact grid — the
+  // pattern Bible apps use — while books/versions get a labelled list.
+  const isGrid = options.length > 0 && options.every((option) => /^\d+$/.test(option.label))
 
   useEffect(() => {
-    const shell = shellRef.current
-    const list = listRef.current
-    if (!shell || !list) return
+    // Center the active option once on open. Instant scroll, no animation —
+    // there is no snap or settle machinery left to fight user input.
+    const container = scrollRef.current
+    const active = container?.querySelector<HTMLElement>('[data-active="true"]')
+    active?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' })
+  }, [])
 
-    const activeIndex = Math.max(0, options.findIndex((option) => option.value === activeValue))
-    lastCommittedIndexRef.current = activeIndex
-    if (!hasCenteredRef.current) {
-      const active = list.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`)
-      if (active && shell) {
-        const targetTop = active.offsetTop + active.clientHeight / 2 - shell.clientHeight / 2
-        shell.scrollTo({ top: targetTop, behavior: 'auto' })
-      }
-      hasCenteredRef.current = true
-    }
+  useEffect(() => {
+    const container = scrollRef.current
+    if (!container) return
 
-    const getNearestIndex = () => {
-      const items = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-option-index]'))
-      if (!items.length) return activeIndex
-
-      const shellRect = shell.getBoundingClientRect()
-      const centerY = shellRect.top + shellRect.height / 2
-      let nearestIndex = activeIndex
-      let nearestDistance = Number.POSITIVE_INFINITY
-
+    const getNearestValue = (): T | null => {
+      const items = Array.from(container.querySelectorAll<HTMLElement>('[data-option-index]'))
+      if (!items.length) return null
+      const rect = container.getBoundingClientRect()
+      const centerY = rect.top + rect.height / 2
+      let bestIndex = -1
+      let bestDistance = Number.POSITIVE_INFINITY
       items.forEach((item) => {
-        const index = Number(item.dataset.optionIndex)
-        if (!Number.isFinite(index)) return
-        const rect = item.getBoundingClientRect()
-        const itemCenter = rect.top + rect.height / 2
-        const distance = Math.abs(itemCenter - centerY)
-        if (distance < nearestDistance) {
-          nearestDistance = distance
-          nearestIndex = index
+        const itemRect = item.getBoundingClientRect()
+        const distance = Math.abs(itemRect.top + itemRect.height / 2 - centerY)
+        if (distance < bestDistance) {
+          bestDistance = distance
+          bestIndex = Number(item.dataset.optionIndex)
         }
       })
-
-      return nearestIndex
-    }
-
-    const commitNearest = (shouldSnap: boolean) => {
-      const nearestIndex = getNearestIndex()
-      const nextValue = options[nearestIndex]?.value
-      if (nextValue === undefined) return
-
-      if (shouldSnap) {
-        const item = list.querySelector<HTMLElement>(`[data-option-index="${nearestIndex}"]`)
-        item?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
-      }
-
-      if (nearestIndex !== lastCommittedIndexRef.current) {
-        lastCommittedIndexRef.current = nearestIndex
-        onSelect(nextValue)
-        triggerHaptic()
-        if (shouldSnap && closeOnSelect) onClose()
-      }
+      return options[bestIndex]?.value ?? null
     }
 
     const onScroll = () => {
       if (frameRef.current !== null) {
         window.cancelAnimationFrame(frameRef.current)
       }
-      frameRef.current = window.requestAnimationFrame(() => commitNearest(false))
-
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current)
-      }
-      settleTimerRef.current = window.setTimeout(() => commitNearest(true), 110)
+      frameRef.current = window.requestAnimationFrame(() => {
+        const nearest = getNearestValue()
+        setCenteredValue((previous) => (previous === nearest ? previous : nearest))
+      })
     }
 
-    shell.addEventListener('scroll', onScroll, { passive: true })
+    container.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      shell.removeEventListener('scroll', onScroll)
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current)
-        settleTimerRef.current = null
-      }
+      container.removeEventListener('scroll', onScroll)
       if (frameRef.current !== null) {
         window.cancelAnimationFrame(frameRef.current)
         frameRef.current = null
       }
     }
-  }, [activeValue, closeOnSelect, onClose, onSelect, options])
+  }, [options])
+
+  const choose = (value: T) => {
+    triggerHaptic()
+    if (closeOnSelect) onClose()
+    startTransition(() => onSelect(value))
+  }
 
   return (
-    <div className="mobile-wheel-viewport">
-      <div className="mobile-wheel-selection-band" aria-hidden="true" />
-      <div className="mobile-wheel-list-shell" ref={shellRef}>
-        <div className="mobile-wheel-list" ref={listRef}>
-          {options.map((option, index) => {
-            const isActive = option.value === activeValue
-            return (
-              <button
-                key={String(option.value)}
-                type="button"
-                data-option-index={index}
-                data-active={isActive}
-                className={`mobile-wheel-item ${isActive ? 'active' : ''}`}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  triggerHaptic()
-                  onSelect(option.value)
-                  if (closeOnSelect) onClose()
-                }}
-              >
-                <span>{option.label}</span>
-                {option.subtitle ? <small>{option.subtitle}</small> : null}
-              </button>
-            )
-          })}
-        </div>
+    <div className="mobile-picker-scroll" ref={scrollRef} role="listbox">
+      {options.length === 0 ? (
+        <div className="mobile-picker-empty">No matches</div>
+      ) : null}
+      <div className={isGrid ? 'mobile-picker-grid' : 'mobile-picker-list'}>
+        {options.map((option, index) => {
+          const isActive = option.value === (centeredValue ?? activeValue)
+          return (
+            <button
+              key={String(option.value)}
+              type="button"
+              role="option"
+              aria-selected={isActive}
+              data-active={isActive}
+              data-option-index={index}
+              className={`${isGrid ? 'mobile-picker-cell' : 'mobile-picker-row'} ${isActive ? 'active' : ''}`}
+              onClick={() => choose(option.value)}
+            >
+              <span className="mobile-picker-label">{option.label}</span>
+              {!isGrid && option.subtitle ? <span className="mobile-picker-subtitle">{option.subtitle}</span> : null}
+            </button>
+          )
+        })}
       </div>
     </div>
   )
@@ -179,6 +150,7 @@ function MobileWheelPicker<T extends string | number>({
   activeValue,
   onSelect,
   closeOnSelect = true,
+  searchPlaceholder,
   secondaryTitle,
   secondarySubtitle,
   secondaryOptions,
@@ -186,16 +158,46 @@ function MobileWheelPicker<T extends string | number>({
   onSelectSecondary,
   secondaryCloseOnSelect = true,
 }: MobileWheelPickerProps<T>) {
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    if (!open) return
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement | null>(null)
 
+  useEffect(() => {
+    if (!open) return
+    setQuery('')
+    // Fine pointers only — popping the keyboard on touch is intrusive.
+    if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+      searchRef.current?.focus()
+    }
+  }, [open])
+
+  const filteredOptions = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter(
+      (option) =>
+        option.label.toLowerCase().includes(q) ||
+        option.subtitle?.toLowerCase().includes(q) ||
+        String(option.value).toLowerCase().includes(q),
+    )
+  }, [options, query])
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = previousOverflow
     }
   }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose])
 
   if (!open || typeof document === 'undefined') return null
 
@@ -240,16 +242,35 @@ function MobileWheelPicker<T extends string | number>({
             <X size={18} />
           </button>
         </div>
+        {searchPlaceholder ? (
+          <div className="mobile-picker-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              enterKeyHint="search"
+              placeholder={searchPlaceholder}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              aria-label={searchPlaceholder}
+            />
+            {query ? (
+              <button type="button" className="mobile-picker-search-clear" onClick={() => setQuery('')} aria-label="Clear search">
+                <X size={14} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <div className={`mobile-wheel-body ${isSplit ? 'split' : ''}`} onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-          <WheelColumn
-            options={options}
+          <PickerList
+            options={filteredOptions}
             activeValue={activeValue}
             onSelect={onSelect}
             onClose={onClose}
             closeOnSelect={closeOnSelect}
           />
           {isSplit ? (
-            <WheelColumn
+            <PickerList
               options={secondaryOptions ?? []}
               activeValue={secondaryActiveValue as T}
               onSelect={onSelectSecondary ?? (() => {})}

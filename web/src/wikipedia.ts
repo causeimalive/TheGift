@@ -21,6 +21,19 @@ export interface WikiSummary {
 // Manual overrides for places/characters whose plain name is ambiguous or
 // doesn't match the actual Wikipedia article title.
 export const WIKI_TITLE_OVERRIDES: Record<string, string> = {
+  // Biblical people — the bare given name is a disambiguation page (Paul,
+  // Peter, Ruth…) or a name article without a lead image, so the id is
+  // pointed at the figure's real article instead.
+  paul: 'Paul the Apostle',
+  peter: 'Saint Peter',
+  ruth: 'Ruth (biblical figure)',
+  daniel: 'Daniel (biblical figure)',
+  lazarus: 'Lazarus of Bethany',
+  cornelius: 'Cornelius the Centurion',
+  timothy: 'Saint Timothy',
+  'john-apostle': 'John the Apostle',
+  'mary-mother-of-jesus': 'Mary, mother of Jesus',
+  jesus: 'Jesus',
   ur: 'Ur',
   haran: 'Harran',
   sodom: 'Sodom and Gomorrah',

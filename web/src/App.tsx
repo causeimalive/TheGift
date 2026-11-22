@@ -19,20 +19,26 @@ import {
   Sun,
   Cog,
   Palette,
-  Globe,
   Highlighter,
   Play,
   Pause,
   Users,
   Check,
+  PenLine,
+  Copy,
+  Sparkles,
+  Flame,
 } from 'lucide-react'
-import { GoogleMap, Polyline, useJsApiLoader } from '@react-google-maps/api'
+import { GoogleMap, Marker, Polyline, useJsApiLoader } from '@react-google-maps/api'
 import MapMarkers from './MapMarkers'
 import MapRegionLegend from './MapRegionLegend'
 import MapRegions from './MapRegions'
 import MapRoutes from './MapRoutes'
 import MapRouteLegend from './MapRouteLegend'
 import MapGeoData from './MapGeoData'
+import MapPulse from './MapPulse'
+import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
+import { shareMapCard } from './mapShareCard'
 import { YouVersionProvider } from '@youversion/platform-react-ui'
 import {
   findVerse,
@@ -81,6 +87,9 @@ import { BASE_LAYERS, getMapOptions, type MapBaseLayer } from './mapTileLayers'
 import WikiMediaCard from './WikiMediaCard'
 import LexiconTab from './LexiconTab'
 import WayfinderTab from './WayfinderTab'
+import SermonTab from './SermonTab'
+import SermonPicker from './SermonPicker'
+import { addStopToSermon, createSermon } from './sermons'
 import YouVersionReaderTab, {
   ALL_VERSIONS_CACHE_KEY,
   ALL_VERSIONS_CACHE_UPDATED_EVENT,
@@ -101,8 +110,11 @@ import {
   getFriends,
   getHighlights,
   getMemories,
+  getNotes,
   getRecentSearches,
   saveFriend,
+  saveNote,
+  deleteNote,
   deleteFriend,
   getYouVersionAccessToken,
   importAllYouVersionHighlights,
@@ -115,9 +127,11 @@ import {
 import { linkYouVersionToFirebase } from './youversionFirebaseBridge'
 import { getPublicMemories } from './cloudStorage'
 import { auth } from './firebase'
-import { Bookmark as BookmarkType, type Highlight as HighlightType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
+import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as NoteType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type PassageMatch, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
 import type { Character } from './types'
 import { useI18n } from './i18n'
+import ErrorBoundary from './ErrorBoundary'
+import { NoteEditor } from './NoteEditor'
 import {
   getUserPreference,
   setUserPreference,
@@ -125,6 +139,7 @@ import {
   setVersionBrowseLanguagePreference,
   VERSION_BROWSE_LANGUAGE_CHANGED_EVENT,
   type VersionBrowseLanguagePreference,
+  markVersionRead,
 } from './userProfile'
 import { buildLanguageOptions, type LanguageOption } from './languageCatalog'
 import LanguageSearchDropdown from './LanguageSearchDropdown'
@@ -141,7 +156,7 @@ import {
   hashString,
 } from './graphFactories'
 
-type Tab = 'search' | 'reader' | 'wayfinder' | 'map'
+type Tab = 'search' | 'reader' | 'wayfinder' | 'map' | 'forge'
 
 const USFM_BOOK_NORMALIZE: Record<string, string> = {
   genesis: 'Gen', exodus: 'Exod', leviticus: 'Lev', numbers: 'Num', deuteronomy: 'Deut',
@@ -237,33 +252,48 @@ function serializeHash(verseId: string | null | undefined): string {
   return params.toString()
 }
 
-const BRANDING_ASSET_VERSION = '20260811c'
+const BRANDING_ASSET_VERSION = '20261118gift2'
 const YOUVERSION_APP_KEY = import.meta.env.VITE_YVP_APP_KEY?.trim() ?? ''
-const READER_FONT_SIZE_KEY = 'bible-study-yv-font-size'
 const UI_SCALE_KEY = 'bible-study-ui-scale'
+const TAB_ZOOM_KEY = (t: Tab) => `bible-study-tab-zoom-${t}`
+const TAB_ZOOM_TABS: { id: Tab; label: string }[] = [
+  { id: 'search', label: 'Search' },
+  { id: 'reader', label: 'Reader' },
+  { id: 'wayfinder', label: 'Wayfinder' },
+  { id: 'forge', label: 'Forge' },
+]
+const clampTabZoom = (n: number) => Math.min(Math.max(n, 0.8), 1.5)
 
-function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: string; userId?: string | null }) {
+function SettingsMenu({
+  lastReadBook,
+  userId: propsUserId,
+  activeTab,
+  onTabZoomChange,
+}: {
+  lastReadBook: string
+  userId?: string | null
+  activeTab: Tab
+  onTabZoomChange?: () => void
+}) {
   const { auth, userInfo } = useYVAuth()
   const { language, setLanguage } = useI18n()
   const userId = propsUserId ?? userInfo?.userId
   const [isOpen, setIsOpen] = useState(false)
   const [isVersionMenuOpen, setIsVersionMenuOpen] = useState(false)
-  const [fontSize, setFontSize] = useState(() => {
-    const saved = Number(getUserPreference(userId, READER_FONT_SIZE_KEY))
-    return Number.isFinite(saved) && saved > 0 ? saved : 1.02
-  })
   const [uiScale, setUiScale] = useState(() => {
     const saved = Number(getUserPreference(userId, UI_SCALE_KEY))
     return Number.isFinite(saved) && saved > 0 ? saved : 1
   })
-  const [showDebug, setShowDebug] = useState(() => {
-    try {
-      return localStorage.getItem('network-scene:debug') !== 'false'
-    } catch {
-      return true
-    }
-  })
-  const [category, setCategory] = useState<'look-feel' | 'network' | 'youversion'>('look-feel')
+  const [tabZooms, setTabZooms] = useState<Record<Tab, number>>(
+    () =>
+      Object.fromEntries(
+        TAB_ZOOM_TABS.map(({ id }) => {
+          const saved = Number(getUserPreference(userId, TAB_ZOOM_KEY(id)))
+          return [id, Number.isFinite(saved) && saved > 0 ? clampTabZoom(saved) : 1]
+        }),
+      ) as Record<Tab, number>,
+  )
+  const [category, setCategory] = useState<'look-feel' | 'youversion'>('look-feel')
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDialogElement | null>(null)
@@ -343,9 +373,8 @@ function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: str
   }, [])
   const totalVersionCount = catalogVersionCount !== null ? catalogVersionCount + LOCAL_FALLBACK_VERSION_COUNT : null
 
-  const CATEGORIES: { id: 'look-feel' | 'network' | 'youversion'; label: string; icon: typeof Cog }[] = [
+  const CATEGORIES: { id: 'look-feel' | 'youversion'; label: string; icon: typeof Cog }[] = [
     { id: 'look-feel', label: 'Look & feel', icon: Palette },
-    { id: 'network', label: 'Network', icon: Globe },
     { id: 'youversion', label: 'YouVersion', icon: BookOpen },
   ]
 
@@ -358,23 +387,6 @@ function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: str
       dialog.close()
     }
   }, [isOpen])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('network-scene:debug', String(showDebug))
-    } catch {}
-    window.dispatchEvent(new CustomEvent('network-scene:debug', { detail: showDebug }))
-  }, [showDebug])
-
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const size = (e as CustomEvent<number>).detail
-      if (typeof size === 'number') setFontSize(size)
-    }
-    window.addEventListener('reader:font-size', onChange)
-    return () => window.removeEventListener('reader:font-size', onChange)
-  }, [])
-
   useEffect(() => {
     const clamped = Math.min(Math.max(uiScale, 0.85), 1.35)
     if (clamped !== uiScale) {
@@ -394,16 +406,19 @@ function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: str
     return () => window.removeEventListener('keydown', onKey)
   }, [isOpen])
 
-  const updateFontSize = useCallback((next: number) => {
-    const clamped = Math.min(Math.max(next, 0.85), 1.7)
-    setFontSize(clamped)
-    setUserPreference(userId, READER_FONT_SIZE_KEY, String(clamped))
-    window.dispatchEvent(new CustomEvent('reader:font-size', { detail: clamped }))
-  }, [userId])
-
   const updateUiScale = useCallback((next: number) => {
     setUiScale(Math.min(Math.max(next, 0.85), 1.35))
   }, [])
+
+  const updateTabZoom = useCallback(
+    (id: Tab, next: number) => {
+      const clamped = clampTabZoom(next)
+      setTabZooms((prev) => ({ ...prev, [id]: clamped }))
+      setUserPreference(userId, TAB_ZOOM_KEY(id), String(clamped))
+      onTabZoomChange?.()
+    },
+    [userId, onTabZoomChange],
+  )
 
   const handleOpenSyncMenu = useCallback(() => {
     if (!auth.isAuthenticated) {
@@ -497,35 +512,6 @@ function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: str
                 <>
                   <h3 className="header-settings-content-title">Look & feel</h3>
                   <div className="header-settings-card">
-                    <span>Reader text size</span>
-                    <div className="header-settings-range">
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => updateFontSize(fontSize - 0.05)}
-                        aria-label="Decrease text size"
-                      >
-                        -
-                      </button>
-                      <input
-                        type="range"
-                        min={0.85}
-                        max={1.7}
-                        step={0.05}
-                        value={fontSize}
-                        onChange={(e) => updateFontSize(Number(e.target.value))}
-                      />
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => updateFontSize(fontSize + 0.05)}
-                        aria-label="Increase text size"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                  <div className="header-settings-card">
                     <span>UI scale</span>
                     <div className="header-settings-range">
                       <button
@@ -554,23 +540,41 @@ function SettingsMenu({ lastReadBook, userId: propsUserId }: { lastReadBook: str
                       </button>
                     </div>
                   </div>
-                </>
-              )}
-              {category === 'network' && (
-                <>
-                  <h3 className="header-settings-content-title">Network</h3>
-                  <div className="header-settings-card header-settings-toggle">
-                    <div>
-                      <span>Show debug coordinates</span>
-                      <small>Render camera and crosshair debug values over the network scene</small>
-                    </div>
-                    <input
-                      id="show-debug"
-                      type="checkbox"
-                      aria-label="Show debug coordinates"
-                      checked={showDebug}
-                      onChange={(e) => setShowDebug(e.target.checked)}
-                    />
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span style={{ marginBottom: '0.15rem' }}>Tab size — scale each tab on its own</span>
+                    <small style={{ color: 'var(--text-muted)' }}>
+                      Current tab: {Math.round(tabZooms[activeTab] * 100)}% — changes apply immediately
+                    </small>
+                    {TAB_ZOOM_TABS.map(({ id, label }) => (
+                      <div key={id} className="header-settings-range" style={{ marginTop: '0.45rem' }}>
+                        <span style={{ width: '5.5rem', fontSize: '0.8rem', flex: 'none' }}>{label}</span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => updateTabZoom(id, tabZooms[id] - 0.05)}
+                          aria-label={`Decrease ${label} size`}
+                        >
+                          -
+                        </button>
+                        <input
+                          type="range"
+                          min={0.8}
+                          max={1.5}
+                          step={0.05}
+                          value={tabZooms[id]}
+                          onChange={(e) => updateTabZoom(id, Number(e.target.value))}
+                          aria-label={`${label} size`}
+                        />
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => updateTabZoom(id, tabZooms[id] + 0.05)}
+                          aria-label={`Increase ${label} size`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 </>
               )}
@@ -734,8 +738,34 @@ export default function App() {
     CapacitorApp.getLaunchUrl().then((url) => {
       if (url?.url) handleUrl(url.url)
     })
+    let backListener: { remove: () => void } | undefined
+    const handleBackButton = () => {
+      const wheelBackdrop = document.querySelector<HTMLElement>('.mobile-wheel-backdrop')
+      if (wheelBackdrop) {
+        wheelBackdrop.click()
+        return
+      }
+      const popupClose = document.querySelector<HTMLElement>('.map-place-popup-close')
+      if (popupClose) {
+        popupClose.click()
+        return
+      }
+      if (document.querySelector('.yv-reader-verse-mark-swatches')) {
+        document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        return
+      }
+      if (document.querySelector('dialog[open], .map-place-lightbox, .yv-reader-selector-menu')) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        return
+      }
+      void CapacitorApp.minimizeApp()
+    }
+    CapacitorApp.addListener('backButton', handleBackButton).then((handle) => {
+      backListener = handle
+    })
     return () => {
       listener?.remove()
+      backListener?.remove()
     }
   }, [isNative])
 
@@ -747,12 +777,49 @@ export default function App() {
     if (saved === 'dark' || saved === 'light') return saved
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   })
-  const [tab, setTab] = useState<Tab>('search')
+  const [tab, setTabState] = useState<Tab>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('bible-study-tab') : null
+    return saved === 'reader' || saved === 'wayfinder' || saved === 'map' || saved === 'forge' || saved === 'search' ? saved : 'search'
+  })
+  const setTab = (next: Tab) => {
+    setTabState(next)
+    try { window.localStorage.setItem('bible-study-tab', next) } catch { /* storage unavailable */ }
+  }
+  // Per-tab scale — Settings writes a pref per tab; apply it to .app-main so
+  // each tab renders at its own size.
+  const [tabZoomTick, setTabZoomTick] = useState(0)
+  useEffect(() => {
+    // Map stays at 1 — its own gestures handle zoom; a stale saved value is
+    // cleared so removing the control can't leave it scaled.
+    const saved = Number(getUserPreference(yvUserId, TAB_ZOOM_KEY(tab)))
+    const scale = tab === 'map' ? 1 : Number.isFinite(saved) && saved > 0 ? clampTabZoom(saved) : 1
+    document.documentElement.style.setProperty('--app-tab-zoom', String(scale))
+  }, [tab, tabZoomTick, yvUserId])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [headerQuery, setHeaderQuery] = useState(query)
+  const [mapFocusPlace, setMapFocusPlace] = useState<{ id: string; ts: number } | null>(null)
+  // ?map=Jerusalem — open the map focused on a place, shareable like the
+  // Wayfinder's constellation links.
+  useEffect(() => {
+    const placeId = new URLSearchParams(window.location.search).get('map')
+    if (!placeId) return
+    setMapFocusPlace({ id: placeId, ts: Date.now() })
+    setTab('map')
+  }, [])
   const [mapSearchResultsHost, setMapSearchResultsHost] = useState<HTMLDivElement | null>(null)
+  // A trail handed from the Forge — the Wayfinder previews it as a journey.
+  const [externalJourney, setExternalJourney] = useState<{ id: string; name: string; verseIds: string[] } | null>(null)
+  // "Add to sermon" — a verse awaiting a sermon pick, and a transient notice.
+  const [sermonPickVerse, setSermonPickVerse] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimer = useRef<number>(0)
+  const showNotice = (text: string) => {
+    setNotice(text)
+    window.clearTimeout(noticeTimer.current)
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 2600)
+  }
   const mapSearchResultsHostRef = useCallback((node: HTMLDivElement | null) => {
     setMapSearchResultsHost(node)
   }, [])
@@ -778,14 +845,45 @@ export default function App() {
     typeof window !== 'undefined' ? localStorage.getItem('bible-study-yv-book-name') ?? '' : ''
   )
   const [readerVersion, setReaderVersion] = useState<{ id: number; name: string; abbreviation: string } | null>(null)
+  // Every translation actually opened counts as "read" — the Wayfinder's
+  // version cross tints those stars warm.
+  useEffect(() => {
+    if (readerVersion) markVersionRead(yvUserId, readerVersion.id)
+  }, [readerVersion, yvUserId])
   const [searchTranslation, setSearchTranslation] = useState<string>('')
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>(getRecentSearches())
   const [bookmarks, setBookmarks] = useState<BookmarkType[]>(getBookmarks())
   const [highlights, setHighlightsState] = useState<HighlightType[]>(getHighlights())
+  const [notes, setNotesState] = useState<NoteType[]>(getNotes())
   const [memories, setMemories] = useState<Memory[]>(getMemories())
   const handleSaveMemory = useCallback((m: Memory) => setMemories(saveMemory(m)), [])
   const handleDeleteMemory = useCallback((id: string) => setMemories(deleteMemory(id)), [])
+  const handleSaveNote = useCallback((verseId: string, body: string) => {
+    if (!body.trim()) {
+      const existing = getNotes().find((n) => n.verseId === verseId)
+      if (existing) deleteNote(existing.id)
+    } else {
+      saveNote(verseId, body.trim())
+    }
+    setNotesState(getNotes())
+  }, [])
+  const handleDeleteNote = useCallback((id: string) => {
+    deleteNote(id)
+    setNotesState(getNotes())
+  }, [])
+  const [editingNote, setEditingNote] = useState<{ verseId: string; reference: string; verseText: string; body: string } | null>(null)
+  const handleEditNoteById = useCallback((noteId: string) => {
+    const note = getNotes().find((n) => n.id === noteId)
+    if (!note) return
+    const verse = findVerse(note.verseId)
+    setEditingNote({
+      verseId: note.verseId,
+      body: note.body,
+      reference: verse ? `${verse.bookName} ${verse.chapter}:${verse.verse}` : note.verseId,
+      verseText: verse?.text ?? '',
+    })
+  }, [])
   const [friends, setFriends] = useState<Friend[]>(getFriends())
   const handleSaveFriend = useCallback((f: Friend) => setFriends(saveFriend(f)), [])
   const handleDeleteFriend = useCallback((id: string) => setFriends(deleteFriend(id)), [])
@@ -796,6 +894,45 @@ export default function App() {
   const hovered = useMemo(() => (hoveredId ? findVerse(hoveredId) : undefined), [hoveredId])
   const recentVerse = useMemo(() => (recentSearches[0] ? findVerse(recentSearches[0].verseId) : undefined), [recentSearches])
   const detailVerse = selected ?? hovered ?? recentVerse
+  const detailVersionId = readerVersion ? String(readerVersion.id) : (detailVerse?.translation ?? '')
+  const detailVersionAbbr = readerVersion ? (readerVersion.abbreviation || readerVersion.name) : (detailVerse?.translation.toUpperCase() ?? '')
+  const detailMark = useMemo(
+    () => (detailVerse ? highlights.find((h) => h.verseId === detailVerse.id) : undefined),
+    [detailVerse, highlights],
+  )
+  const detailMarked = useMemo(
+    () => (detailVerse ? isBookmarked(detailVerse.id, detailVersionId, detailVersionAbbr) : false),
+    [detailVerse, detailVersionId, detailVersionAbbr, bookmarks, highlights],
+  )
+  const detailNoteBody = useMemo(
+    () => (detailVerse ? notes.find((n) => n.verseId === detailVerse.id)?.body ?? '' : ''),
+    [detailVerse, notes],
+  )
+  const [detailCopied, setDetailCopied] = useState(false)
+  const detailCopiedTimerRef = useRef<number | null>(null)
+  const detailShareText = useMemo(() => {
+    if (!detailVerse) return ''
+    const ref = `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`
+    return `"${detailVerse.text}" — ${ref} (${detailVersionAbbr || detailVerse.translation.toUpperCase()})`
+  }, [detailVerse, detailVersionAbbr])
+  const flashCopied = useCallback(() => {
+    setDetailCopied(true)
+    if (detailCopiedTimerRef.current) window.clearTimeout(detailCopiedTimerRef.current)
+    detailCopiedTimerRef.current = window.setTimeout(() => setDetailCopied(false), 1600)
+  }, [])
+  const copyDetailVerse = useCallback(() => {
+    if (!detailShareText) return
+    void navigator.clipboard?.writeText(detailShareText).then(flashCopied).catch(() => {})
+  }, [detailShareText, flashCopied])
+  const shareDetailVerse = useCallback(() => {
+    if (!detailVerse || !detailShareText) return
+    const ref = `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`
+    if (typeof navigator.share === 'function') {
+      void navigator.share({ title: ref, text: detailShareText }).catch(() => {})
+    } else {
+      copyDetailVerse()
+    }
+  }, [detailVerse, detailShareText, copyDetailVerse])
 
   const toggleAudio = () => {
     const audio = audioRef.current
@@ -849,6 +986,7 @@ export default function App() {
   useEffect(() => {
     setBookmarks(getBookmarks())
     setHighlightsState(getHighlights())
+    setNotesState(getNotes())
     setRecentSearches(getRecentSearches())
   }, [tab])
 
@@ -856,7 +994,9 @@ export default function App() {
     const refreshSavedContent = () => {
       setBookmarks(getBookmarks())
       setHighlightsState(getHighlights())
+      setNotesState(getNotes())
       setRecentSearches(getRecentSearches())
+      setMemories(getMemories())
     }
 
     refreshSavedContent()
@@ -1028,12 +1168,14 @@ export default function App() {
     const a = versionAbbreviation ?? (readerVersion ? (readerVersion.abbreviation || readerVersion.name) : '')
     toggleBookmark(verseId, v, a)
     setBookmarks(getBookmarks())
+    setHighlightsState(getHighlights())
   }
 
   const handleToggleHighlight = (verseId: string, versionId?: string, versionAbbreviation?: string, color?: string) => {
     const v = versionId ?? (readerVersion ? String(readerVersion.id) : '')
     const a = versionAbbreviation ?? (readerVersion ? (readerVersion.abbreviation || readerVersion.name) : '')
     toggleHighlight(verseId, v, a, color)
+    setBookmarks(getBookmarks())
     setHighlightsState(getHighlights())
   }
 
@@ -1101,7 +1243,7 @@ export default function App() {
               <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? t('lightMode') : t('darkMode')}>
                 {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
               </button>
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} /> : null}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </span>
           )}
@@ -1118,6 +1260,9 @@ export default function App() {
           </button>
           <button className={`tab ${tab === 'map' ? 'active' : ''}`} onClick={() => setTab('map')}>
             <MapIcon size={16} /> {t('map')}
+          </button>
+          <button className={`tab ${tab === 'forge' ? 'active' : ''}`} onClick={() => setTab('forge')}>
+            <Flame size={16} /> {t('forge')}
           </button>
         </div>
         <div className="header-tools">
@@ -1163,7 +1308,7 @@ export default function App() {
               <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? t('lightMode') : t('darkMode')}>
                 {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
               </button>
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} /> : null}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </>
           )}
@@ -1196,6 +1341,9 @@ export default function App() {
               highlights={highlights}
               onToggleHighlight={handleToggleHighlight}
               recentSearches={recentSearches}
+              notes={notes}
+              onDeleteNote={handleDeleteNote}
+              onEditNote={handleEditNoteById}
             />
           )}
           {tab === 'reader' && (
@@ -1206,6 +1354,7 @@ export default function App() {
                 includeAuth={true}
                 authRedirectUrl={getYouVersionRedirectUrl()}
               >
+                <ErrorBoundary fallbackTitle="The Bible reader ran into a problem.">
                 <YouVersionReaderTab
                   key={readerOpenSeq}
                   selectedId={readerSelectedId}
@@ -1217,6 +1366,9 @@ export default function App() {
                   onToggleBookmark={handleBookmark}
                   highlights={highlights}
                   onToggleHighlight={handleToggleHighlight}
+                  notes={notes}
+                  onSaveNote={handleSaveNote}
+                  onAddToSermon={setSermonPickVerse}
                   audioUrl={audioUrl}
                   audioPlaying={audioPlaying}
                   audioLoading={audioLoading}
@@ -1232,6 +1384,7 @@ export default function App() {
                     window.localStorage.setItem('bible-study-yv-book-name', bookName)
                   }}
                 />
+                </ErrorBoundary>
               </YouVersionProvider>
             ) : (
               <div className="panel empty">Missing YouVersion app key. Add `VITE_YVP_APP_KEY` to `web/.env.local`.</div>
@@ -1240,14 +1393,41 @@ export default function App() {
           {tab === 'wayfinder' && (
             <WayfinderTab
               memories={memories}
+              bookmarks={bookmarks}
+              highlights={highlights}
+              notes={notes}
               friends={friends}
               selectedVerse={selected}
               onSelect={setSelectedId}
+              onOpenInReader={openVerseInReader}
+              readerVersion={readerVersion}
+              onVersionChange={setReaderVersion}
+              userId={yvUserId}
+              onOpenPlaceOnMap={(placeId, placeName) => {
+                setQuery('')
+                setResults([])
+                setHeaderQuery(placeName ?? '')
+                setMapFocusPlace({ id: placeId, ts: Date.now() })
+                setTab('map')
+              }}
               onSaveMemory={handleSaveMemory}
               onDeleteMemory={handleDeleteMemory}
               onSaveFriend={handleSaveFriend}
               onDeleteFriend={handleDeleteFriend}
+              externalJourney={externalJourney}
+              onAddToSermon={setSermonPickVerse}
               theme={theme}
+            />
+          )}
+          {tab === 'forge' && (
+            <SermonTab
+              userId={yvUserId}
+              theme={theme}
+              onSelect={setSelectedId}
+              onFollowTrail={(name, verseIds) => {
+                setExternalJourney({ id: `sermon-${Date.now()}`, name, verseIds })
+                setTab('wayfinder')
+              }}
             />
           )}
           {tab === 'map' && (
@@ -1259,6 +1439,10 @@ export default function App() {
               query={headerQuery}
               onQuery={setHeaderQuery}
               searchResultsHost={mapSearchResultsHost}
+              focusPlace={mapFocusPlace}
+              onFocusConsumed={() => setMapFocusPlace(null)}
+              onAddToSermon={setSermonPickVerse}
+              onOpenInReader={openVerseInReader}
             />
           )}
           {tab === 'search' && (
@@ -1266,21 +1450,51 @@ export default function App() {
               {detailVerse ? (
                 <>
                   <section className="detail-card detail-card-hero">
-                    <div className="verse-ref">
-                      {detailVerse!.bookName} {detailVerse!.chapter}:{detailVerse!.verse} ({detailVerse!.translation.toUpperCase()})
+                    <div className="detail-hero-ref">
+                      <strong>{detailVerse.bookName} {detailVerse.chapter}:{detailVerse.verse}</strong>
+                      <span className="verse-meta-pill">{detailVersionAbbr || detailVerse.translation.toUpperCase()}</span>
+                      {detailMark?.color && (
+                        <span className="highlight-swatch" style={{ backgroundColor: detailMark.color }} aria-label={detailMark.label || detailMark.color} title={detailMark.label || detailMark.color} />
+                      )}
+                      {detailNoteBody && <span className="verse-meta-pill detail-note-pill"><PenLine size={11} /> Note</span>}
                     </div>
-                    <div className="verse-text">{detailVerse!.text}</div>
-                    <div className="detail-actions-row">
-                      <span className="verse-meta-pill">{t('selectVerse')}</span>
-                      <button onClick={() => handleBookmark(detailVerse!.id, readerVersion ? String(readerVersion.id) : detailVerse!.translation, readerVersion ? (readerVersion.abbreviation || readerVersion.name) : detailVerse!.translation.toUpperCase())}>
-                        {isBookmarked(detailVerse!.id, readerVersion ? String(readerVersion.id) : detailVerse!.translation, readerVersion ? (readerVersion.abbreviation || readerVersion.name) : detailVerse!.translation.toUpperCase()) ? t('unbookmark') : t('bookmark')}
+                    <div className="verse-text detail-hero-text">{detailVerse.text}</div>
+                    <div className="detail-actions">
+                      <button
+                        className="detail-action detail-action-primary"
+                        onClick={() => recordSearchSelection(detailVerse.id, `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`, detailVersionId, detailVersionAbbr)}
+                      >
+                        <BookOpen size={15} /> Read
+                      </button>
+                      <button
+                        className={`detail-action ${detailMarked ? 'active' : ''}`}
+                        onClick={() => handleBookmark(detailVerse.id, detailVersionId, detailVersionAbbr)}
+                      >
+                        <Bookmark size={15} /> {detailMarked ? t('unbookmark') : t('bookmark')}
+                      </button>
+                      <button
+                        className="detail-action"
+                        onClick={() => setEditingNote({
+                          verseId: detailVerse.id,
+                          reference: `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`,
+                          verseText: detailVerse.text,
+                          body: detailNoteBody,
+                        })}
+                      >
+                        <PenLine size={15} /> {detailNoteBody ? 'Edit note' : 'Note'}
+                      </button>
+                      <button className="detail-action detail-action-icon" onClick={copyDetailVerse} aria-label="Copy verse" title="Copy verse">
+                        <Copy size={15} />
+                      </button>
+                      <button className="detail-action detail-action-icon" onClick={shareDetailVerse} aria-label="Share verse" title="Share verse">
+                        <Share2 size={15} />
                       </button>
                     </div>
                   </section>
 
                   {wordStudyMatch && (
                     <section className="detail-card">
-                      <h4 className="section-title">{t('words')}</h4>
+                      <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('words')}</h4>
                       <div className="meaning-box meaning-box-word-study">
                         <p className="word-study-word">{wordStudyMatch.entry.word}</p>
                         {wordStudyMatch.entry.kjvMeaning && (
@@ -1292,24 +1506,24 @@ export default function App() {
                   )}
 
                   <section className="detail-card">
-                    <h4 className="section-title">{t('aiInsight')}</h4>
+                    <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('aiInsight')}</h4>
                     <div className="meaning-box meaning-box-highlight">
-                      <p>{generateInsight(detailVerse!, detailRelatedMatches.map((match) => match.verse))}</p>
+                      <p>{generateInsight(detailVerse, detailRelatedMatches.map((match) => match.verse))}</p>
                     </div>
                   </section>
 
                   <section className="detail-card">
                     <div className="detail-card-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
-                      <h4 className="section-title" style={{ marginBottom: 0 }}>{t('related')}</h4>
+                      <h4 className="section-title detail-section-title" style={{ marginBottom: 0 }}><Highlighter size={14} /> {t('related')}</h4>
                       {detailRelatedMatches.some((match) => match.source === 'curated') && (
                         <span className="verse-meta-pill">Curated OpenBible</span>
                       )}
                     </div>
-                    <div className="verse-list">
+                    <div className="verse-list detail-related-list">
                       {detailRelatedMatches.slice(0, 8).map((match) => {
                         const v = match.verse
                         return (
-                          <div key={v.id} className="verse-card" onClick={() => setSelectedId(v.id)}>
+                          <div key={v.id} className="verse-card detail-related-card" onClick={() => setSelectedId(v.id)}>
                             <div className="verse-ref" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', justifyContent: 'space-between' }}>
                               <span>{v.bookName} {v.chapter}:{v.verse}</span>
                               {match.source === 'curated' && <span className="verse-meta-pill" style={{ padding: '0.24rem 0.5rem', fontSize: '0.7rem' }}>Curated</span>}
@@ -1324,6 +1538,7 @@ export default function App() {
               ) : (
                 <div className="detail-empty">
                   <div>
+                    <BookOpen size={38} className="detail-empty-icon" />
                     <h4 className="section-title">{t('selectVerse')}</h4>
                     <p>{t('selectVerseHint')}</p>
                   </div>
@@ -1332,6 +1547,40 @@ export default function App() {
             </aside>
           )}
         </main>
+      )}
+      {detailCopied && <div className="yv-copied-toast">Copied to clipboard</div>}
+      {notice && <div className="yv-copied-toast">{notice}</div>}
+      {sermonPickVerse && (
+        <SermonPicker
+          userId={yvUserId}
+          verseLabel={(() => {
+            const v = findVerse(sermonPickVerse)
+            return v ? `${v.bookName} ${v.chapter}:${v.verse}` : sermonPickVerse
+          })()}
+          onPick={(sermonId) => {
+            const s = addStopToSermon(yvUserId, sermonId, sermonPickVerse)
+            showNotice(s ? `Added to “${s.title}”` : 'Sermon not found')
+            setSermonPickVerse(null)
+          }}
+          onCreate={() => {
+            const fresh = createSermon(yvUserId, {})
+            const s = addStopToSermon(yvUserId, fresh.id, sermonPickVerse)
+            showNotice(s ? `Started “${s.title}”` : 'Could not create sermon')
+            setSermonPickVerse(null)
+          }}
+          onClose={() => setSermonPickVerse(null)}
+        />
+      )}
+      {editingNote && (
+        <NoteEditor
+          localVerseId={editingNote.verseId}
+          reference={editingNote.reference}
+          verseText={editingNote.verseText}
+          initialBody={editingNote.body}
+          onSave={(body) => handleSaveNote(editingNote.verseId, body)}
+          onDelete={() => handleSaveNote(editingNote.verseId, '')}
+          onClose={() => setEditingNote(null)}
+        />
       )}
     </div>
   )
@@ -1541,6 +1790,9 @@ function SearchTab({
   highlights,
   onToggleHighlight,
   recentSearches,
+  notes,
+  onDeleteNote,
+  onEditNote,
 }: {
   query: string
   onQuery: (q: string) => void
@@ -1558,50 +1810,49 @@ function SearchTab({
   highlights: HighlightType[]
   onToggleHighlight: (verseId: string, versionId?: string, versionAbbreviation?: string, color?: string) => void
   recentSearches: RecentSearch[]
+  notes?: NoteType[]
+  onDeleteNote?: (id: string) => void
+  onEditNote?: (noteId: string) => void
 }) {
   const { t } = useI18n()
   const [mode, setMode] = useState<'search' | 'saved' | 'lexicon'>('search')
-  const [savedFilter, setSavedFilter] = useState<'all' | 'bookmarks' | 'highlights'>('all')
+  const [savedFilter, setSavedFilter] = useState<'all' | 'marks' | 'notes'>('all')
   const all = getAllVerses()
   const availableTranslations = useMemo(() => {
-    const set = new Set<string>()
-    for (const v of all) set.add(v.translation)
-    return ['', ...Array.from(set).sort()]
-  }, [all])
+    const allSet = new Set<string>()
+    for (const v of all) allSet.add(v.translation)
+    // Only show versions the user actually has saved marks in.
+    const marked = new Set<string>()
+    for (const h of highlights) {
+      const abbr = (h.versionAbbreviation || '').toLowerCase()
+      if (abbr) marked.add(abbr)
+    }
+    if (!marked.size) return ['', ...Array.from(allSet).sort()]
+    const filtered = Array.from(allSet).filter((t) => marked.has(t.toLowerCase())).sort()
+    return ['', ...filtered]
+  }, [all, highlights])
   const currentVersionId = readerVersion ? String(readerVersion.id) : ''
   type SavedItem = {
     id: string
-    kind: 'bookmark' | 'highlight'
+    kind: 'mark' | 'note'
     verse: Verse
     versionId: string
     versionAbbreviation: string
     color?: string
     label?: string
+    noteBody?: string
     createdAt: string
   }
   const allSavedItems = useMemo<SavedItem[]>(() => {
-    const bookmarkItems: SavedItem[] = bookmarks
-      .map((b): SavedItem | null => {
-        const verse = all.find((v) => v.id === b.verseId)
-        return verse
-          ? {
-              id: b.id,
-              kind: 'bookmark',
-              verse,
-              versionId: b.versionId ?? '',
-              versionAbbreviation: b.versionAbbreviation ?? '',
-              createdAt: b.createdAt,
-            }
-          : null
-      })
-      .filter((i): i is SavedItem => Boolean(i))
-    const highlightItems: SavedItem[] = highlights
+    // Unified marks: every saved verse is one item regardless of whether it
+    // came from the old bookmark or highlight lists.
+    const markItems: SavedItem[] = highlights
       .map((h): SavedItem | null => {
         const verse = all.find((v) => v.id === h.verseId)
         return verse
           ? {
               id: h.id,
-              kind: 'highlight',
+              kind: 'mark',
               verse,
               versionId: h.versionId ?? '',
               versionAbbreviation: h.versionAbbreviation ?? '',
@@ -1612,10 +1863,26 @@ function SearchTab({
           : null
       })
       .filter((i): i is SavedItem => Boolean(i))
-    return [...bookmarkItems, ...highlightItems].sort(
+    const noteItems: SavedItem[] = (notes ?? [])
+      .map((n): SavedItem | null => {
+        const verse = all.find((v) => v.id === n.verseId)
+        return verse
+          ? {
+              id: n.id,
+              kind: 'note',
+              verse,
+              versionId: '',
+              versionAbbreviation: '',
+              noteBody: n.body,
+              createdAt: n.updatedAt,
+            }
+          : null
+      })
+      .filter((i): i is SavedItem => Boolean(i))
+    return [...markItems, ...noteItems].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     )
-  }, [all, bookmarks, highlights])
+  }, [all, highlights, notes])
   const activeVersionBookmarked = useMemo(
     () => new Set(bookmarks.filter((b) => b.versionId === currentVersionId).map((b) => b.verseId)),
     [bookmarks, currentVersionId],
@@ -1629,8 +1896,8 @@ function SearchTab({
   const showingSaved = mode === 'saved'
   const showingLexicon = mode === 'lexicon'
   const savedItemsByFilter = useMemo(() => {
-    if (savedFilter === 'bookmarks') return allSavedItems.filter((i) => i.kind === 'bookmark')
-    if (savedFilter === 'highlights') return allSavedItems.filter((i) => i.kind === 'highlight')
+    if (savedFilter === 'marks') return allSavedItems.filter((i) => i.kind === 'mark')
+    if (savedFilter === 'notes') return allSavedItems.filter((i) => i.kind === 'note')
     return allSavedItems
   }, [allSavedItems, savedFilter])
   const filteredSavedItems = useMemo(() => {
@@ -1641,11 +1908,12 @@ function SearchTab({
       const text = item.verse.text.toLowerCase()
       const version = (item.versionAbbreviation || item.versionId).toLowerCase()
       const label = (item.label || '').toLowerCase()
-      return ref.includes(q) || text.includes(q) || version.includes(q) || label.includes(q)
+      const note = (item.noteBody || '').toLowerCase()
+      return ref.includes(q) || text.includes(q) || version.includes(q) || label.includes(q) || note.includes(q)
     })
   }, [showingSaved, query, savedItemsByFilter])
   const bookmarked = useMemo(
-    () => (showingSaved ? new Set(filteredSavedItems.filter((i) => i.kind === 'bookmark').map((i) => i.verse.id)) : activeVersionBookmarked),
+    () => (showingSaved ? new Set(filteredSavedItems.filter((i) => i.kind === 'mark').map((i) => i.verse.id)) : activeVersionBookmarked),
     [showingSaved, filteredSavedItems, activeVersionBookmarked],
   )
 
@@ -1686,16 +1954,16 @@ function SearchTab({
               {t('all')}
             </button>
             <button
-              className={`search-mode-btn ${savedFilter === 'bookmarks' ? 'active' : ''}`}
-              onClick={() => setSavedFilter('bookmarks')}
+              className={`search-mode-btn ${savedFilter === 'marks' ? 'active' : ''}`}
+              onClick={() => setSavedFilter('marks')}
             >
-              <Bookmark size={14} /> {t('bookmarks')}
+              <Bookmark size={14} /> Saved
             </button>
             <button
-              className={`search-mode-btn ${savedFilter === 'highlights' ? 'active' : ''}`}
-              onClick={() => setSavedFilter('highlights')}
+              className={`search-mode-btn ${savedFilter === 'notes' ? 'active' : ''}`}
+              onClick={() => setSavedFilter('notes')}
             >
-              <Highlighter size={14} /> {t('highlights')}
+              <Highlighter size={14} /> Notes
             </button>
           </div>
         )}
@@ -1714,21 +1982,21 @@ function SearchTab({
               <X size={16} />
             </button>
           )}
+          {availableTranslations.length > 1 && (
+            <select
+              className="search-translation-select"
+              aria-label="Search translation"
+              value={searchTranslation}
+              onChange={(e) => onSearchTranslationChange(e.target.value)}
+            >
+              {availableTranslations.map((translation) => (
+                <option key={translation} value={translation}>
+                  {translation ? translation.toUpperCase() : 'All versions'}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-        {availableTranslations.length > 1 && (
-          <select
-            className="search-translation-select"
-            aria-label="Search translation"
-            value={searchTranslation}
-            onChange={(e) => onSearchTranslationChange(e.target.value)}
-          >
-            {availableTranslations.map((translation) => (
-              <option key={translation} value={translation}>
-                {translation ? translation.toUpperCase() : 'All versions'}
-              </option>
-            ))}
-          </select>
-        )}
         {!showingLexicon && (query.trim() || showingSaved) && resultCount > 0 && (
           <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
         )}
@@ -1749,7 +2017,7 @@ function SearchTab({
               >
                 <div className="verse-ref">
                   <span>{item.verse.bookName} {item.verse.chapter}:{item.verse.verse}</span>
-                  {item.kind === 'highlight' && (
+                  {item.kind === 'mark' && item.color && (
                     <span
                       className="highlight-swatch"
                       style={{ backgroundColor: item.color }}
@@ -1757,29 +2025,49 @@ function SearchTab({
                       title={item.label || item.color}
                     />
                   )}
+                  {item.kind === 'note' && (
+                    <span className="verse-meta-pill">Note</span>
+                  )}
                   {item.versionAbbreviation ? (
-                    <span className="verse-meta-pill" style={{ marginLeft: 'auto' }}>{item.versionAbbreviation}</span>
+                    <span className="verse-meta-pill">{item.versionAbbreviation}</span>
                   ) : item.versionId ? (
-                    <span className="verse-meta-pill" style={{ marginLeft: 'auto' }}>{item.versionId.toUpperCase()}</span>
+                    <span className="verse-meta-pill">{item.versionId.toUpperCase()}</span>
                   ) : null}
-                  {item.kind === 'bookmark' ? (
-                    <button
-                      className="secondary"
-                      onClick={(e) => { e.stopPropagation(); onToggleBookmark(item.verse.id, item.versionId, item.versionAbbreviation) }}
-                      aria-label={t('removeBookmark')}
-                    >
-                      <Bookmark size={14} fill="currentColor" />
-                    </button>
+                  <span className="verse-card-actions">
+                  {item.kind === 'note' ? (
+                    <>
+                      <button
+                        className="verse-card-action"
+                        onClick={(e) => { e.stopPropagation(); onEditNote?.(item.id) }}
+                        aria-label="Edit note"
+                        title="Edit note"
+                      >
+                        <PenLine size={14} />
+                      </button>
+                      <button
+                        className="verse-card-action danger"
+                        onClick={(e) => { e.stopPropagation(); onDeleteNote?.(item.id) }}
+                        aria-label="Delete note"
+                        title="Delete note"
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
                   ) : (
                     <button
-                      className="secondary"
-                      onClick={(e) => { e.stopPropagation(); onToggleHighlight(item.verse.id, item.versionId, item.versionAbbreviation) }}
-                      aria-label={t('removeHighlight')}
+                      className="verse-card-action"
+                      onClick={(e) => { e.stopPropagation(); onToggleBookmark(item.verse.id, item.versionId, item.versionAbbreviation) }}
+                      aria-label={t('removeBookmark')}
+                      title={t('removeBookmark')}
                     >
-                      <Highlighter size={14} fill={item.color ?? 'currentColor'} />
+                      <Bookmark size={14} fill={item.color ?? 'currentColor'} />
                     </button>
                   )}
+                  </span>
                 </div>
+                {item.kind === 'note' && item.noteBody && (
+                  <div className="verse-note-body">{item.noteBody}</div>
+                )}
                 <div
                   className="verse-text"
                   dangerouslySetInnerHTML={{
@@ -2847,7 +3135,11 @@ function OldNetworkTab({
   }
 
   const handleSceneSelect = useCallback(
-    (id: string) => {
+    (id: string | null) => {
+      if (id === null) {
+        setFocusedNodeId(null)
+        return
+      }
       const node = sceneNodeById.get(id)
       if (!node) return
       setFocusedNodeId(id)
@@ -3453,6 +3745,23 @@ function buildFallbackPoints(places: Place[], bounds: ReturnType<typeof getFallb
   }))
 }
 
+type MapViewSnapshot = {
+  camera?: { lat: number; lng: number; zoom: number }
+  fallback?: { pan: Point; scale: number }
+  activePlaceId?: string
+  sidebarPlaceId?: string
+  characterId?: string
+  eraFilter?: MapEra | 'all'
+  showModernNames?: boolean
+  baseLayer?: MapBaseLayer
+  selectionSource?: 'map' | 'search'
+  showPlacePopup?: boolean
+}
+
+// The map tab unmounts whenever the user jumps to the Reader — keep a
+// snapshot of the camera and selection so returning lands on the exact spot.
+let mapViewSnapshot: MapViewSnapshot | null = null
+
 function FallbackMapView({
   places,
   activePlaceId,
@@ -3461,6 +3770,11 @@ function FallbackMapView({
   center,
   onSelect,
   theme,
+  modernNames,
+  initialPan,
+  initialScale,
+  onViewChange,
+  resetKey,
 }: {
   places: Place[]
   activePlaceId?: string
@@ -3469,12 +3783,17 @@ function FallbackMapView({
   center: { lat: number; lng: number }
   onSelect: (id: string) => void
   theme: 'dark' | 'light'
+  modernNames?: boolean
+  initialPan?: Point
+  initialScale?: number
+  onViewChange?: (pan: Point, scale: number) => void
+  resetKey?: number
 }) {
   const [containerRef, viewport] = useElementSize<HTMLDivElement>()
   const palette = MAP_THEME_PALETTE[theme]
   const centerWorld = useMemo(() => latLngToWorld(center.lat, center.lng, FALLBACK_MAP_ZOOM), [center])
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
-  const [scale, setScale] = useState(1)
+  const [panOffset, setPanOffset] = useState<Point>(() => initialPan ?? { x: 0, y: 0 })
+  const [scale, setScale] = useState(() => initialScale ?? 1)
   const panOffsetRef = useRef(panOffset)
   const scaleRef = useRef(scale)
   useEffect(() => {
@@ -3483,6 +3802,16 @@ function FallbackMapView({
   useEffect(() => {
     scaleRef.current = scale
   }, [scale])
+  useEffect(() => {
+    onViewChange?.(panOffset, scale)
+  }, [panOffset, scale, onViewChange])
+  const lastResetKeyRef = useRef(resetKey)
+  useEffect(() => {
+    if (resetKey === lastResetKeyRef.current) return
+    lastResetKeyRef.current = resetKey
+    setPanOffset({ x: 0, y: 0 })
+    setScale(1)
+  }, [resetKey])
   const gestureRef = useRef<{
     mode: 'idle' | 'pan' | 'pinch'
     pointers: Map<number, Point>
@@ -3578,7 +3907,13 @@ function FallbackMapView({
       .filter((point) => point.x >= -32 && point.x <= viewport.width + 32 && point.y >= -32 && point.y <= viewport.height + 32)
   }, [pathPoints, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
 
+  const firstCenterRunRef = useRef(true)
   useEffect(() => {
+    if (firstCenterRunRef.current) {
+      // Mount — keep any restored pan/scale instead of zeroing them.
+      firstCenterRunRef.current = false
+      return
+    }
     const reset = { x: 0, y: 0 }
     panOffsetRef.current = reset
     scaleRef.current = 1
@@ -3700,6 +4035,11 @@ function FallbackMapView({
           alt=""
           aria-hidden="true"
           draggable={false}
+          onError={(event) => {
+            // Offline/blocked tile hosts shouldn't leave a checkerboard of
+            // broken-image icons; the antique backdrop + pins still work.
+            event.currentTarget.style.visibility = 'hidden'
+          }}
           style={{ left: tile.x, top: tile.y, width: TILE_SIZE * scale, height: TILE_SIZE * scale }}
         />
       ))}
@@ -3728,10 +4068,10 @@ function FallbackMapView({
             className={`map-pin ${active ? 'active' : ''} ${relevant ? 'relevant' : ''}`}
             style={{ left: point.x, top: point.y }}
             onClick={() => onSelect(point.place.id)}
-            title={point.place.name}
+            title={modernNames && point.place.modernName ? `${point.place.name} · ${point.place.modernName}` : point.place.name}
           >
             <span className="map-pin-dot" />
-            <span className="map-pin-label">{point.place.name}</span>
+            <span className="map-pin-label">{modernNames ? (point.place.modernName ?? point.place.name) : point.place.name}</span>
           </button>
         )
       })}
@@ -3751,9 +4091,17 @@ function cleanImageCaption(title: string | undefined): string {
 function MapPlacePopup({
   place,
   onClose,
+  onOpenVerse,
+  onShare,
+  onCopyLink,
+  showModernNames,
 }: {
   place: Place
   onClose: () => void
+  onOpenVerse: (passage: PassageMatch) => void
+  onShare: () => void
+  onCopyLink: () => void
+  showModernNames: boolean
 }) {
   const { t } = useI18n()
   const { loading, data } = useWikiSummary(place.id, place.name)
@@ -3918,6 +4266,7 @@ function MapPlacePopup({
         <div className="map-place-popup-body">
           <div className="map-location-region">{place.region}</div>
           <h3>{place.name}</h3>
+          {showModernNames && place.modernName && <div className="map-modern-name">Modern: {place.modernName}</div>}
           <p>{place.description}</p>
           {data?.extract ? <p className="map-place-popup-extract">{data.extract}</p> : null}
 
@@ -3929,12 +4278,27 @@ function MapPlacePopup({
           {highlightedPassages.length > 0 && (
             <div className="map-passage-list">
               {highlightedPassages.map((passage, index) => (
-                <span key={`${place.id}-${index}`} className="map-passage-tag">
+                <button
+                  key={`${place.id}-${index}`}
+                  type="button"
+                  className="map-passage-tag map-passage-link"
+                  title="Open in Reader"
+                  onClick={() => onOpenVerse(passage)}
+                >
                   {formatPassage(passage)}
-                </span>
+                </button>
               ))}
             </div>
           )}
+
+          <div className="map-place-popup-actions">
+            <button type="button" className="secondary" onClick={onShare}>
+              <Share2 size={13} /> Share card
+            </button>
+            <button type="button" className="secondary" onClick={onCopyLink}>
+              <Copy size={13} /> Copy link
+            </button>
+          </div>
 
           <a className="wiki-link map-place-popup-link" href={wikiLink} target="_blank" rel="noreferrer">
             <ExternalLink size={12} /> {t('readOnWikipedia')}
@@ -4017,6 +4381,22 @@ function MapPlacePopup({
   )
 }
 
+// Only mounted on web — native uses the offline fallback and never pays for
+// the Google Maps script download at all.
+function GoogleMapLoader({
+  onStatus,
+}: {
+  onStatus: (status: { isLoaded: boolean; loadError?: Error }) => void
+}) {
+  const { isLoaded, loadError } = useJsApiLoader({
+    id: 'google-map-script',
+    googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '',
+    libraries: MAP_LIBRARIES,
+  })
+  useEffect(() => onStatus({ isLoaded, loadError }), [isLoaded, loadError, onStatus])
+  return null
+}
+
 function MapTab({
   selectedVerse,
   onSelect,
@@ -4025,6 +4405,10 @@ function MapTab({
   query,
   onQuery,
   searchResultsHost,
+  focusPlace,
+  onFocusConsumed,
+  onAddToSermon,
+  onOpenInReader,
 }: {
   selectedVerse?: Verse
   onSelect: (id: string) => void
@@ -4033,6 +4417,10 @@ function MapTab({
   query: string
   onQuery: (q: string) => void
   searchResultsHost: HTMLDivElement | null
+  focusPlace: { id: string; ts: number } | null
+  onFocusConsumed: () => void
+  onAddToSermon?: (verseId: string) => void
+  onOpenInReader: (verseId: string) => void
 }) {
   const { t } = useI18n()
   const all = getAllVerses()
@@ -4044,11 +4432,9 @@ function MapTab({
   }, [])
   const mapCenter = useMemo(() => getFallbackCenter(allPlaces), [allPlaces])
   const isNativePlatform = Capacitor.isNativePlatform()
-  const { isLoaded, loadError } = useJsApiLoader({
-    id: 'google-map-script',
-    googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '',
-    libraries: MAP_LIBRARIES,
-  })
+  const [googleStatus, setGoogleStatus] = useState<{ isLoaded: boolean; loadError?: Error }>({ isLoaded: false })
+  const isLoaded = !isNativePlatform && googleStatus.isLoaded
+  const loadError = googleStatus.loadError
 
   const relevantPlaces = useMemo(() => getPlacesForVerse(selectedVerse, 6), [selectedVerse])
   const relevantIds = useMemo(() => new Set(relevantPlaces.map((p) => p.id)), [relevantPlaces])
@@ -4063,7 +4449,7 @@ function MapTab({
         {characterResults.length > 0 && (
           <div className="map-search-group">
             <div className="map-search-group-label"><Users size={12} /> {t('characters')}</div>
-            {characterResults.map((c) => (
+            {characterResults.slice(0, 25).map((c) => (
               <button key={c.id} type="button" className="map-search-result" onClick={() => selectCharacter(c, 'search')}>
                 <span>{c.name}</span>
                 <small>{c.era}</small>
@@ -4074,7 +4460,7 @@ function MapTab({
         {placeResults.length > 0 && (
           <div className="map-search-group">
             <div className="map-search-group-label"><MapIcon size={12} /> {t('places')}</div>
-            {placeResults.map((p) => (
+            {placeResults.slice(0, 25).map((p) => (
               <button key={p.id} type="button" className="map-search-result" onClick={() => selectPlaceFromSearch(p.id)}>
                 <span>{p.name}</span>
                 <small>{p.region}</small>
@@ -4088,21 +4474,42 @@ function MapTab({
       </div>
     ) : null
 
-  const [mapActivePlaceId, setMapActivePlaceId] = useState<string>(relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? '')
-  const [sidebarPlaceId, setSidebarPlaceId] = useState<string>(relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? '')
-  const [activeCharacter, setActiveCharacter] = useState<Character | null>(null)
-  const [showPlacePopup, setShowPlacePopup] = useState(false)
-  const [selectionSource, setSelectionSource] = useState<'map' | 'search'>('map')
+  const restored = mapViewSnapshot
+  const [mapActivePlaceId, setMapActivePlaceId] = useState<string>(
+    restored?.activePlaceId ?? relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? '',
+  )
+  const [sidebarPlaceId, setSidebarPlaceId] = useState<string>(
+    restored?.sidebarPlaceId ?? restored?.activePlaceId ?? relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? '',
+  )
+  const [activeCharacter, setActiveCharacter] = useState<Character | null>(
+    () => (restored?.characterId ? getCharacter(restored.characterId) ?? null : null),
+  )
+  const [showPlacePopup, setShowPlacePopup] = useState(() => restored?.showPlacePopup ?? false)
+  const [selectionSource, setSelectionSource] = useState<'map' | 'search'>(restored?.selectionSource ?? 'map')
   const [isCompactMap, setIsCompactMap] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches)
-  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>('antique')
+  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(restored?.baseLayer ?? 'antique')
   const [showRegions, setShowRegions] = useState(false)
   const [selectedRegionIds, setSelectedRegionIds] = useState<Set<string> | null>(null)
   const [showRoutes, setShowRoutes] = useState(false)
   const [selectedRouteIds, setSelectedRouteIds] = useState<Set<string> | null>(null)
   const [showGeo, setShowGeo] = useState(false)
   const [showPlaceMarkers, setShowPlaceMarkers] = useState(true)
+  const [eraFilter, setEraFilter] = useState<MapEra | 'all'>(restored?.eraFilter ?? 'all')
+  const [showModernNames, setShowModernNames] = useState(restored?.showModernNames ?? false)
+  const [mapToast, setMapToast] = useState<string | null>(null)
+  const notifyMap = useCallback((message: string) => {
+    setMapToast(message)
+    window.setTimeout(() => setMapToast((current) => (current === message ? null : current)), 2200)
+  }, [])
 
+  const restoreAppliedRef = useRef(Boolean(restored))
   useEffect(() => {
+    if (restoreAppliedRef.current) {
+      // First run after a restore — keep the snapshot's selection instead of
+      // snapping back to the verse-derived default.
+      restoreAppliedRef.current = false
+      return
+    }
     if (!activeCharacter) {
       const defaultId = relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? ''
       setMapActivePlaceId(defaultId)
@@ -4160,11 +4567,74 @@ function MapTab({
   const [stopIndex, setStopIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
   const mapRef = useRef<google.maps.Map | null>(null)
+  const [mapReady, setMapReady] = useState(false)
+  const initialCamera = useRef(mapViewSnapshot?.camera).current
+  const didInitialFitRef = useRef(Boolean(initialCamera))
+  const [mapPulse, setMapPulse] = useState<{ lat: number; lng: number; ts: number } | null>(() => {
+    // Restore the selected place's pulse marker on remount — don't wait for
+    // the map to report ready or the highlight never comes back.
+    const pid = restored?.activePlaceId
+    const place = pid ? getPlace(pid) : undefined
+    return place ? { lat: place.lat, lng: place.lng, ts: Date.now() } : null
+  })
+
+  // Persist the full map view on unmount so returning from the Reader lands
+  // on the exact spot — camera, fallback pan/zoom, and the selection.
+  const liveCameraRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null)
+  const trackCamera = useCallback(() => {
+    const map = mapRef.current
+    const c = map?.getCenter()
+    if (map && c) liveCameraRef.current = { lat: c.lat(), lng: c.lng(), zoom: map.getZoom() ?? 2 }
+  }, [])
+  const fallbackViewRef = useRef<{ pan: Point; scale: number } | undefined>(mapViewSnapshot?.fallback)
+  const handleFallbackView = useCallback((pan: Point, scale: number) => {
+    fallbackViewRef.current = { pan, scale }
+  }, [])
+  const snapshotRef = useRef<MapViewSnapshot>({})
+  snapshotRef.current = {
+    activePlaceId: mapActivePlaceId,
+    sidebarPlaceId,
+    characterId: activeCharacter?.id,
+    eraFilter,
+    showModernNames,
+    baseLayer,
+    selectionSource,
+    showPlacePopup,
+  }
+  useEffect(
+    () => () => {
+      // Prefer the continuously tracked camera — the Maps instance may
+      // already be torn down by the time this parent cleanup runs.
+      const map = mapRef.current
+      const c = map?.getCenter()
+      const camera =
+        liveCameraRef.current ?? (map && c ? { lat: c.lat(), lng: c.lng(), zoom: map.getZoom() ?? 2 } : undefined)
+      mapViewSnapshot = {
+        ...snapshotRef.current,
+        camera,
+        fallback: fallbackViewRef.current,
+      }
+    },
+    [],
+  )
+
   const pathPlaceIds = useMemo(() => new Set(path.map((stop) => stop.place?.id).filter((id): id is string => Boolean(id))), [path])
   const visiblePlaces = useMemo(
     () => (activeCharacter && playing ? allPlaces.filter((place) => pathPlaceIds.has(place.id)) : allPlaces),
     [activeCharacter, allPlaces, pathPlaceIds, playing],
   )
+  const eraPlaces = useMemo(
+    () => (eraFilter === 'all' ? visiblePlaces : visiblePlaces.filter((place) => erasForPlace(place).has(eraFilter))),
+    [visiblePlaces, eraFilter],
+  )
+  const eraCounts = useMemo(() => {
+    const counts: Partial<Record<MapEra, number>> = {}
+    for (const place of visiblePlaces) {
+      for (const era of erasForPlace(place)) counts[era] = (counts[era] ?? 0) + 1
+    }
+    return counts
+  }, [visiblePlaces])
+  const activeEra = eraFilter === 'all' ? null : MAP_ERAS.find((era) => era.id === eraFilter) ?? null
   const allPlacesBounds = useMemo<google.maps.LatLngBoundsLiteral | undefined>(() => {
     if (!allPlaces.length) return undefined
     const lats = allPlaces.map((p) => p.lat)
@@ -4176,6 +4646,16 @@ function MapTab({
       west: Math.min(...lngs),
     }
   }, [allPlaces])
+
+  const [fallbackResetKey, setFallbackResetKey] = useState(0)
+  const resetMapView = useCallback(() => {
+    setEraFilter('all')
+    setActiveCharacter(null)
+    if (mapRef.current && allPlacesBounds) {
+      mapRef.current.fitBounds(allPlacesBounds)
+    }
+    setFallbackResetKey((k) => k + 1)
+  }, [allPlacesBounds])
 
   useEffect(() => {
     setStopIndex(0)
@@ -4198,9 +4678,14 @@ function MapTab({
 
   useEffect(() => {
     const stop = path[stopIndex]
-    if (stop?.place && mapRef.current) {
-      mapRef.current.panTo({ lat: stop.place.lat, lng: stop.place.lng })
-    }
+    if (!stop?.place) return
+    // Travel the story instead of teleporting: pan + step-glide zoom, leave
+    // the persistent marker on the current stop, and surface its place card.
+    ensurePlaceVisible(stop.place.id)
+    setMapActivePlaceId(stop.place.id)
+    setMapPulse({ lat: stop.place.lat, lng: stop.place.lng, ts: Date.now() })
+    if (playing) setSidebarPlaceId(stop.place.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopIndex, path])
 
   const jumpToStop = (i: number) => {
@@ -4214,17 +4699,69 @@ function MapTab({
     }
   }
 
-  const selectPlace = (id: string) => {
-    setMapActivePlaceId(id)
-    setActiveCharacter(null)
-    onQuery('')
-    if (isNativePlatform || isCompactMap) {
-      setSidebarPlaceId(id)
-      setSelectionSource('search')
-      setShowPlacePopup(false)
-    } else {
-      setSelectionSource('map')
-      setShowPlacePopup(true)
+  const selectPlace = useCallback(
+    (id: string) => {
+      setMapActivePlaceId(id)
+      setActiveCharacter(null)
+      onQuery('')
+      const pulsePlace = getPlace(id)
+      if (pulsePlace) setMapPulse({ lat: pulsePlace.lat, lng: pulsePlace.lng, ts: Date.now() })
+      if (isNativePlatform || isCompactMap) {
+        setSidebarPlaceId(id)
+        setSelectionSource('search')
+        setShowPlacePopup(false)
+      } else {
+        setSelectionSource('map')
+        setShowPlacePopup(true)
+      }
+    },
+    [onQuery, isNativePlatform, isCompactMap],
+  )
+
+  // Right-click on a place marker — same actions vocabulary as the
+  // Reader/Wayfinder menus, adapted to places.
+  const [mapCtx, setMapCtx] = useState<{ x: number; y: number; place: Place } | null>(null)
+  useEffect(() => {
+    if (!mapCtx) return
+    const close = () => setMapCtx(null)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [mapCtx])
+  const openMapCtx = useCallback(
+    (id: string, x: number, y: number) => {
+      const place = allPlaces.find((p) => p.id === id)
+      if (place) setMapCtx({ x, y, place })
+    },
+    [allPlaces],
+  )
+
+  const ensurePlaceVisible = (id: string) => {
+    const map = mapRef.current
+    const place = getPlace(id)
+    if (!map || !place) return
+    const ll = { lat: place.lat, lng: place.lng }
+    const tooFarOut = (map.getZoom() ?? 1) < 5
+    if (!tooFarOut && map.getBounds()?.contains(ll)) return
+    map.panTo(ll)
+    // Glide the zoom in single steps — an instant multi-level jump reads as a
+    // hard cut under the pan.
+    if (tooFarOut) {
+      const glide = () => {
+        const z = map.getZoom() ?? 1
+        if (z >= 7) return
+        window.setTimeout(() => {
+          map.setZoom(z + 1)
+          glide()
+        }, 240)
+      }
+      glide()
     }
   }
 
@@ -4235,6 +4772,9 @@ function MapTab({
     onQuery('')
     setSelectionSource('search')
     setShowPlacePopup(false)
+    ensurePlaceVisible(id)
+    const place = getPlace(id)
+    if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
 
   const selectSidebarPlace = (id: string) => {
@@ -4244,7 +4784,73 @@ function MapTab({
     onQuery('')
     setSelectionSource('search')
     setShowPlacePopup(false)
+    ensurePlaceVisible(id)
+    const place = getPlace(id)
+    if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
+
+  const openPassage = (passage: PassageMatch) => {
+    const match = all.find((v) => matchesPassage(v, passage))
+    if (match) onOpenInReader(match.id)
+  }
+  const copyPlaceLink = async (place: Place) => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.searchParams.set('map', place.id)
+    try {
+      await navigator.clipboard.writeText(url.toString())
+      notifyMap('Place link copied')
+    } catch {
+      notifyMap(url.toString())
+    }
+  }
+  const sharePlace = async (place: Place) => {
+    await shareMapCard(
+      place.name,
+      place.modernName ? `${place.region} · Modern ${place.modernName}` : place.region,
+      place.passages.slice(0, 8).map((passage) => ({ label: formatPassage(passage) })),
+    )
+    notifyMap('Place card ready')
+  }
+  const shareRoute = async () => {
+    if (!activeCharacter) return
+    await shareMapCard(
+      activeCharacter.name,
+      `${activeCharacter.era} · ${path.length} stops`,
+      path.map((stop) => ({
+        label: stop.event.label,
+        detail: `${stop.place?.name ?? ''}${stop.event.approxDate ? ` · ${stop.event.approxDate}` : ''}`,
+      })),
+    )
+    notifyMap('Route card ready')
+  }
+
+  const focusHandledRef = useRef(false)
+  useEffect(() => {
+    if (!focusPlace) return
+    // The fallback map has no Google map instance, but can still select and
+    // mark the focused place.
+    if (!isNativePlatform && !mapRef.current) return
+    const place = getPlace(focusPlace.id)
+    if (place) {
+      selectSidebarPlace(focusPlace.id)
+      setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
+      focusHandledRef.current = true
+    }
+    onFocusConsumed()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusPlace, mapReady])
+
+  useEffect(() => {
+    mapRef.current?.setOptions(getMapOptions(baseLayer, theme))
+  }, [baseLayer, theme, mapReady])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !allPlacesBounds || didInitialFitRef.current || focusPlace || focusHandledRef.current) return
+    didInitialFitRef.current = true
+    map.fitBounds(allPlacesBounds)
+  }, [allPlacesBounds, mapReady, focusPlace])
 
   const selectCharacter = (character: Character, source: 'map' | 'search' = 'search') => {
     setActiveCharacter(character)
@@ -4258,13 +4864,67 @@ function MapTab({
     }
   }
 
-  const visiblePassages = sidebarPlace ? getPassagesForPlace(sidebarPlace, all, 8) : []
-  const nearbyPlaces = allPlaces.filter((p) => p.id !== sidebarPlace?.id).slice(0, 10)
-  const center = mapCenter
-  const pathCoords = path
-    .slice(0, stopIndex + 1)
-    .map((s) => (s.place ? { lat: s.place.lat, lng: s.place.lng } : null))
-    .filter((c): c is { lat: number; lng: number } => c !== null)
+  const visiblePassages = useMemo(
+    () => (sidebarPlace ? getPassagesForPlace(sidebarPlace, all, 8) : []),
+    [sidebarPlace, all],
+  )
+  const nearbyPlaces = useMemo(
+    () => allPlaces.filter((p) => p.id !== sidebarPlace?.id).slice(0, 10),
+    [allPlaces, sidebarPlace],
+  )
+  const center = useMemo(
+    () => (activeEra && eraPlaces.length ? getFallbackCenter(eraPlaces) : mapCenter),
+    [activeEra, eraPlaces, mapCenter],
+  )
+  const pathCoords = useMemo(
+    () =>
+      path
+        .slice(0, stopIndex + 1)
+        .map((s) => (s.place ? { lat: s.place.lat, lng: s.place.lng } : null))
+        .filter((c): c is { lat: number; lng: number } => c !== null),
+    [path, stopIndex],
+  )
+  // Stable option/container objects — a fresh object every render makes the
+  // maps wrapper re-run setOptions (style churn) on every keystroke/hover.
+  const mapContainerStyle = useMemo(() => ({ width: '100%', height: '100%' }), [])
+  // The map's center/zoom props only define the mount position — afterwards
+  // the camera belongs to the user (and to explicit pan/fit effects).
+  const initialMapCenter = useMemo(
+    () => (initialCamera ? { lat: initialCamera.lat, lng: initialCamera.lng } : center),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const initialMapZoom = useRef(initialCamera?.zoom ?? 2).current
+  const mapOptions = useMemo(
+    () => ({
+      ...getMapOptions(baseLayer, theme),
+      minZoom: 1,
+      maxZoom: 18,
+      ...(allPlacesBounds
+        ? { restriction: { latLngBounds: allPlacesBounds, strictBounds: false } }
+        : {}),
+    }),
+    [baseLayer, theme, allPlacesBounds],
+  )
+  const routePolylineOptions = useMemo(
+    () => ({ strokeColor: palette.route, strokeOpacity: 0.9, strokeWeight: 3 }),
+    [palette],
+  )
+  useEffect(() => {
+    if (!activeEra || !mapRef.current || !eraPlaces.length) return
+    const lats = eraPlaces.map((place) => place.lat)
+    const lngs = eraPlaces.map((place) => place.lng)
+    mapRef.current.fitBounds(
+      {
+        north: Math.max(...lats),
+        south: Math.min(...lats),
+        east: Math.max(...lngs),
+        west: Math.min(...lngs),
+      },
+      56,
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEra, eraPlaces, mapReady])
   const useFallbackMap = isNativePlatform || loadError || !isLoaded
 
   return (
@@ -4274,16 +4934,55 @@ function MapTab({
           {searchResultsHost ? createPortal(searchResultsContent(), searchResultsHost) : null}
 
           <div className="map-canvas map-canvas-google">
-            {popupPlace ? <MapPlacePopup place={popupPlace} onClose={() => setShowPlacePopup(false)} /> : null}
+            {!isNativePlatform && <GoogleMapLoader onStatus={setGoogleStatus} />}
+            {popupPlace ? (
+              <MapPlacePopup
+                place={popupPlace}
+                onClose={() => setShowPlacePopup(false)}
+                onOpenVerse={openPassage}
+                onShare={() => void sharePlace(popupPlace)}
+                onCopyLink={() => void copyPlaceLink(popupPlace)}
+                showModernNames={showModernNames}
+              />
+            ) : null}
+            {activeEra && (
+              <div className="map-era-info">
+                <strong>{activeEra.label}</strong>
+                <span>{activeEra.blurb}</span>
+                <small>{eraPlaces.length} places in this era · select All to restore the whole map</small>
+              </div>
+            )}
+            <div className="map-era-filter" aria-label="Filter places by era">
+              <button type="button" className={eraFilter === 'all' ? 'active' : ''} title="Show every place" onClick={() => setEraFilter('all')}>
+                All · {visiblePlaces.length}
+              </button>
+              {MAP_ERAS.map((era) => (
+                <button key={era.id} type="button" className={eraFilter === era.id ? 'active' : ''} title={era.blurb} onClick={() => setEraFilter(era.id)}>
+                  {era.label} · {eraCounts[era.id] ?? 0}
+                </button>
+              ))}
+              <button type="button" className={`map-era-modern ${showModernNames ? 'active' : ''}`} onClick={() => setShowModernNames((v) => !v)}>
+                Modern names
+              </button>
+            </div>
+            {mapToast && <div className="map-toast">{mapToast}</div>}
+            <button type="button" className="map-reset-btn" title="Reset view to all places" onClick={resetMapView}>
+              <Maximize2 size={13} /> Reset
+            </button>
             {useFallbackMap ? (
               <FallbackMapView
-                places={visiblePlaces}
+                places={eraPlaces}
                 activePlaceId={mapActivePlace?.id}
                 relevantIds={relevantIds}
                 pathPoints={pathCoords}
                 center={center}
                 onSelect={selectPlace}
                 theme={theme}
+                modernNames={showModernNames}
+                initialPan={mapViewSnapshot?.fallback?.pan}
+                initialScale={mapViewSnapshot?.fallback?.scale}
+                onViewChange={handleFallbackView}
+                resetKey={fallbackResetKey}
               />
             ) : null}
             {loadError && !isNativePlatform && !useFallbackMap && <div className="empty">{t('mapLoadError')}</div>}
@@ -4386,42 +5085,107 @@ function MapTab({
                 </div>
               </div>
               <GoogleMap
-                key={`${theme}-${baseLayer}`}
-                mapContainerStyle={{ width: '100%', height: '100%' }}
-                center={center}
-                zoom={1}
-                options={{
-                  ...getMapOptions(baseLayer, theme),
-                  minZoom: 1,
-                  maxZoom: 18,
-                  ...(allPlacesBounds
-                    ? { restriction: { latLngBounds: allPlacesBounds, strictBounds: false } }
-                    : {}),
-                }}
+                mapContainerStyle={mapContainerStyle}
+                center={initialMapCenter}
+                zoom={initialMapZoom}
+                options={mapOptions}
+                onIdle={trackCamera}
                 onLoad={(map) => {
                   mapRef.current = map
+                  setMapReady(true)
                 }}
               >
                 {showPlaceMarkers && (
                   <MapMarkers
-                    places={visiblePlaces}
+                    places={eraPlaces}
                     palette={palette}
                     theme={theme}
                     relevantIds={relevantIds}
                     activePlaceId={mapActivePlace?.id}
                     onSelect={selectPlace}
+                    onPlaceContext={openMapCtx}
+                    modernNames={showModernNames}
                   />
                 )}
                 {pathCoords.length > 1 && (
                   <Polyline
                     path={pathCoords}
-                    options={{ strokeColor: palette.route, strokeOpacity: 0.9, strokeWeight: 3 }}
+                    options={routePolylineOptions}
+                  />
+                )}
+                {path.length > 1 && path[stopIndex]?.place && (
+                  <Marker
+                    position={{ lat: path[stopIndex].place.lat, lng: path[stopIndex].place.lng }}
+                    icon={{
+                      path: google.maps.SymbolPath.CIRCLE,
+                      scale: 7,
+                      fillColor: palette.route,
+                      fillOpacity: 1,
+                      strokeColor: '#ffffff',
+                      strokeWeight: 2,
+                    }}
+                    zIndex={1200}
+                  />
+                )}
+                {mapPulse && (
+                  <MapPulse
+                    key={mapPulse.ts}
+                    position={{ lat: mapPulse.lat, lng: mapPulse.lng }}
+                    color={palette.route}
                   />
                 )}
                 <MapRegions show={showRegions} theme={theme} selectedRegionIds={selectedRegionIds} />
                 <MapRoutes show={showRoutes} theme={theme} selectedRouteIds={selectedRouteIds} />
                 <MapGeoData show={showGeo} theme={theme} />
               </GoogleMap>
+              {mapCtx && (
+                <div
+                  className="wf-ctx-menu"
+                  style={{ top: mapCtx.y, left: mapCtx.x }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <div className="wf-ctx-ref">
+                    {mapCtx.place.name}
+                    {mapCtx.place.region ? ` · ${mapCtx.place.region}` : ''}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectPlace(mapCtx.place.id)
+                      setMapCtx(null)
+                    }}
+                  >
+                    View place
+                  </button>
+                  {(() => {
+                    const first = getPassagesForPlace(mapCtx.place, all, 1)[0]
+                    return first ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAddToSermon?.(first.id)
+                          setMapCtx(null)
+                        }}
+                      >
+                        Add {first.bookName} {first.chapter}:{first.verse} to sermon
+                      </button>
+                    ) : null
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        void navigator.clipboard?.writeText(mapCtx.place.name)
+                      } catch {
+                        /* clipboard unavailable */
+                      }
+                      setMapCtx(null)
+                    }}
+                  >
+                    Copy name
+                  </button>
+                </div>
+              )}
               <div
                 style={{
                   position: 'absolute',
@@ -4469,9 +5233,14 @@ function MapTab({
                         <span className="map-passage-tag">{activeCharacter.approxDateRange}</span>
                       </div>
                     )}
-                    <button className="secondary" style={{ marginTop: '0.75rem' }} onClick={() => setActiveCharacter(null)}>
-                      <X size={14} /> {t('clearCharacter')}
-                    </button>
+                    <div className="map-card-actions">
+                      <button className="secondary" onClick={() => void shareRoute()}>
+                        <Share2 size={14} /> Share route
+                      </button>
+                      <button className="secondary" onClick={() => setActiveCharacter(null)}>
+                        <X size={14} /> {t('clearCharacter')}
+                      </button>
+                    </div>
                   </div>
 
                   <WikiMediaCard
@@ -4521,6 +5290,7 @@ function MapTab({
                   <div key={`place-${sidebarPlace.id}`} className="map-location-card map-card-pop">
                     <div className="map-location-region">{sidebarPlace.region}</div>
                     <h3>{sidebarPlace.name}</h3>
+                    {showModernNames && sidebarPlace.modernName && <div className="map-modern-name">Modern: {sidebarPlace.modernName}</div>}
                     <p>{sidebarPlace.description}</p>
                     {visiblePassages.length === 0 && (
                       <div className="map-passage-list">

@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react'
 import { applyHighlightsToHtml } from './htmlHighlights'
 import { MarkMenu } from './MarkMenu'
-import { Bookmark, Highlighter } from 'lucide-react'
-import { useI18n } from './i18n'
+import { NoteEditor } from './NoteEditor'
+import { createPortal } from 'react-dom'
+import { Bookmark, PenLine } from 'lucide-react'
 
 type ReaderSection = {
   key: string
@@ -39,9 +40,16 @@ type ReaderPassageStackProps = {
   highlightedVerseIds?: Set<string>
   highlightColors?: Record<string, string>
   bookCodeById?: Record<string, string>
+  bookNameById?: Record<string, string>
+  versionLabel?: string
+  noteByVerseId?: Record<string, string>
+  onSaveNote?: (verseId: string, body: string) => void
+  // Adds the verse to a sermon's trail in the Forge (picker opens upstream).
+  onAddToSermon?: (verseId: string) => void
+  // Reading-location bookmarks — one ribbon per book, stored upstream.
+  locMarkByBook?: Record<string, { chapter: number; label: string; at: number }>
+  onToggleLocMark?: (bookId: string, chapter: number, label: string) => void
 }
-
-const SWATCHES = ['#F5E98A', '#C7F5C8', '#C7D7F5', '#F5C7F5', '#F5E0C7']
 
 type HtmlSectionProps = {
   section: ReaderSection
@@ -60,15 +68,21 @@ function HtmlSection({
   highlightColors,
   onSelectVerse,
 }: HtmlSectionProps) {
-  const html = applyHighlightsToHtml(
-    section.content,
-    section.bookId,
-    section.chapter,
-    bookCodeById,
-    highlightedVerseIds,
-    bookmarkedVerseIds,
-    highlightColors,
-  )
+  const html = useMemo(() => {
+    try {
+      return applyHighlightsToHtml(
+        section.content,
+        section.bookId,
+        section.chapter,
+        bookCodeById,
+        highlightedVerseIds,
+        bookmarkedVerseIds,
+        highlightColors,
+      )
+    } catch {
+      return section.content
+    }
+  }, [section.content, section.bookId, section.chapter, bookCodeById, highlightedVerseIds, bookmarkedVerseIds, highlightColors])
 
   const handleClick = (e: ReactMouseEvent<HTMLElement>) => {
     const targetEl = (e.target as HTMLElement).closest('.yv-v[v]') as HTMLElement | null
@@ -104,9 +118,16 @@ function ReaderPassageStack({
   highlightedVerseIds,
   highlightColors,
   bookCodeById,
+  bookNameById,
+  versionLabel,
+  noteByVerseId,
+  onSaveNote,
+  onAddToSermon,
+  locMarkByBook,
+  onToggleLocMark,
 }: ReaderPassageStackProps) {
-  const { t } = useI18n()
   const [openMenuVerseId, setOpenMenuVerseId] = useState<string | null>(null)
+  const [noteEdit, setNoteEdit] = useState<{ localVerseId: string; body: string; reference: string; verseText?: string } | null>(null)
 
   useEffect(() => {
     setOpenMenuVerseId(null)
@@ -124,14 +145,46 @@ function ReaderPassageStack({
     return () => document.removeEventListener('mousedown', handler)
   }, [openMenuVerseId])
 
-  const [htmlMarkInfo, setHtmlMarkInfo] = useState<{ verseId: string; yvPassageId: string } | null>(null)
+  const [htmlMarkInfo, setHtmlMarkInfo] = useState<{ verseId: string; yvPassageId: string; text?: string } | null>(null)
   const [htmlMarkTop, setHtmlMarkTop] = useState<number | null>(null)
   const [htmlMarkLeft, setHtmlMarkLeft] = useState<number | null>(null)
 
-  const [contextMenu, setContextMenu] = useState<{ verseId: string; yvPassageId: string; x: number; y: number } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ verseId: string; yvPassageId: string; x: number; y: number; text?: string } | null>(null)
+  const [copiedToast, setCopiedToast] = useState(false)
+
+  const referenceFor = (yvPassageId: string) => {
+    const parts = yvPassageId.split('.')
+    const book = parts.shift() ?? ''
+    return `${bookNameById?.[book] ?? bookCodeById?.[book] ?? book} ${parts.join(':')}`
+  }
+
+  const copyVerse = (text: string, ref: string) => {
+    const body = `${text}\n— ${ref}${versionLabel ? ` (${versionLabel})` : ''}`
+    void navigator.clipboard?.writeText(body).catch(() => {})
+    setCopiedToast(true)
+    window.setTimeout(() => setCopiedToast(false), 1600)
+  }
+
+  const shareVerse = (text: string, ref: string) => {
+    const body = `${text}\n— ${ref}${versionLabel ? ` (${versionLabel})` : ''}`
+    if (navigator.share) {
+      void navigator.share({ text: body }).catch(() => {})
+    } else {
+      copyVerse(text, ref)
+    }
+  }
+
+  const htmlToText = (html: string) => {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    return div.textContent?.trim() ?? ''
+  }
   const touchTimerRef = useRef<number | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const longPressFiredRef = useRef(false)
+  const scrollingRef = useRef(false)
+  const scrollSettleTimerRef = useRef<number | null>(null)
+  const gestureFromScrollRef = useRef(false)
 
   const resolveVerseFromNode = (node: EventTarget | HTMLElement | null) => {
     const target = node as HTMLElement | null
@@ -143,7 +196,13 @@ function ReaderPassageStack({
       const bookId = article?.getAttribute('data-book-id')
       const chapter = Number(article?.getAttribute('data-chapter'))
       if (!verse || !bookId || Number.isNaN(chapter)) return null
-      return { verseId: `${bookId}.${chapter}.${verse}`, yvPassageId: `${bookId}.${chapter}.${verse}` }
+      const clone = verseEl.cloneNode(true) as HTMLElement
+      clone.querySelectorAll('.yv-vlbl, .vn').forEach((n) => n.remove())
+      return {
+        verseId: `${bookId}.${chapter}.${verse}`,
+        yvPassageId: `${bookId}.${chapter}.${verse}`,
+        text: clone.textContent?.trim() ?? '',
+      }
     }
     const card = target.closest('article[data-verse]') as HTMLElement | null
     if (card) {
@@ -152,22 +211,35 @@ function ReaderPassageStack({
       const bookId = section?.getAttribute('data-book-id')
       const chapter = Number(section?.getAttribute('data-chapter'))
       if (!verse || !bookId || Number.isNaN(chapter)) return null
-      return { verseId: `${bookId}.${chapter}.${verse}`, yvPassageId: `${bookId}.${chapter}.${verse}` }
+      const content = card.querySelector('.yv-reader-verse-content, .yv-reader-verse-flow-content')
+      return {
+        verseId: `${bookId}.${chapter}.${verse}`,
+        yvPassageId: `${bookId}.${chapter}.${verse}`,
+        text: content?.textContent?.trim() ?? '',
+      }
     }
     return null
   }
 
   const handleContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    // Android fires a native contextmenu on ~500ms holds even mid-scroll —
+    // suppress it when the gesture began during (or the page is still
+    // settling from) a scroll, or the menu pops open at random.
+    if (scrollingRef.current || gestureFromScrollRef.current) return
     const info = resolveVerseFromNode(e.target)
     if (!info) return
     e.preventDefault()
-    setContextMenu({ verseId: info.yvPassageId, yvPassageId: info.yvPassageId, x: e.clientX, y: e.clientY })
+    setContextMenu({ verseId: info.yvPassageId, yvPassageId: info.yvPassageId, x: e.clientX, y: e.clientY, text: info.text })
   }
 
   const LONG_PRESS_MS = 600
   const LONG_PRESS_MOVE_PX = 10
 
   const handleTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    // A touch that lands while the passage is still scrolling is a
+    // scroll-stop gesture, not the start of a long-press — don't arm.
+    gestureFromScrollRef.current = scrollingRef.current
+    if (gestureFromScrollRef.current) return
     const info = resolveVerseFromNode(e.target)
     if (!info) return
     const touch = e.touches[0]
@@ -178,7 +250,7 @@ function ReaderPassageStack({
       touchTimerRef.current = null
       touchStartRef.current = null
       longPressFiredRef.current = true
-      setContextMenu({ verseId: info.yvPassageId, yvPassageId: info.yvPassageId, x: touch.clientX, y: touch.clientY })
+      setContextMenu({ verseId: info.yvPassageId, yvPassageId: info.yvPassageId, x: touch.clientX, y: touch.clientY, text: info.text })
     }, LONG_PRESS_MS)
   }
 
@@ -203,6 +275,26 @@ function ReaderPassageStack({
       longPressFiredRef.current = false
       e.preventDefault()
     }
+    gestureFromScrollRef.current = false
+  }
+
+  // The browser fires touchcancel when it takes the gesture over as a scroll,
+  // and a scroll event fires for momentum under a held finger — both must
+  // kill a pending long-press or the menu pops open while scrolling.
+  const cancelLongPress = () => {
+    if (touchTimerRef.current) window.clearTimeout(touchTimerRef.current)
+    touchTimerRef.current = null
+    touchStartRef.current = null
+  }
+
+  const handleShellScroll = () => {
+    scrollingRef.current = true
+    cancelLongPress()
+    if (scrollSettleTimerRef.current) window.clearTimeout(scrollSettleTimerRef.current)
+    scrollSettleTimerRef.current = window.setTimeout(() => {
+      scrollSettleTimerRef.current = null
+      scrollingRef.current = false
+    }, 220)
   }
 
   useLayoutEffect(() => {
@@ -240,94 +332,74 @@ function ReaderPassageStack({
     }
     target.classList.add('selected')
     if (readerView === 'html') {
-      setHtmlMarkInfo({ verseId: selectedId, yvPassageId: `${section.bookId}.${section.chapter}.${verse}` })
+      const clone = target.cloneNode(true) as HTMLElement
+      clone.querySelectorAll('.yv-vlbl, .vn').forEach((n) => n.remove())
+      setHtmlMarkInfo({
+        verseId: selectedId,
+        yvPassageId: `${section.bookId}.${section.chapter}.${verse}`,
+        text: clone.textContent?.trim() ?? '',
+      })
     }
   }, [selectedId, sections, bookCodeById, passageShellRef, readerView, highlightedVerseIds, bookmarkedVerseIds, highlightColors])
 
+  const openNoteEditor = (localVerseId: string, yvPassageId?: string, verseText?: string) => {
+    if (!onSaveNote) return
+    setNoteEdit({
+      localVerseId,
+      body: noteByVerseId?.[localVerseId] ?? '',
+      reference: yvPassageId ? referenceFor(yvPassageId) : localVerseId,
+      verseText,
+    })
+    setContextMenu(null)
+    setOpenMenuVerseId(null)
+  }
+
+  const toLocalVerseId = (yvPassageId: string) => {
+    const parts = yvPassageId.split('.')
+    const book = parts.shift() ?? ''
+    return `${bookCodeById?.[book] ?? book}.${parts.join('.')}`
+  }
+
   function VerseMarkButton({
-    verseId,
     yvPassageId,
-    isBookmarked,
-    isHighlighted,
-    highlightColor,
+    localVerseId,
+    verseText,
   }: {
     verseId: string
     yvPassageId: string
+    localVerseId?: string
+    verseText?: string
     isBookmarked: boolean
     isHighlighted: boolean
     highlightColor?: string
   }) {
-    const isOpen = openMenuVerseId === verseId
-    const markIcon =
-      isBookmarked && isHighlighted ? (
-        <Bookmark size={14} fill={highlightColor} />
-      ) : isBookmarked ? (
-        <Bookmark size={14} fill='currentColor' />
-      ) : isHighlighted ? (
-        <Highlighter size={14} fill={highlightColor} />
-      ) : (
-        <Highlighter size={14} fill='none' />
-      )
+    const hasNote = Boolean(localVerseId && noteByVerseId?.[localVerseId])
+    // On touch devices the mark button is hidden — long-press is the
+    // gesture there. On fine pointers a note button joins it when the
+    // verse has a note.
+    const [isCoarse] = useState(
+      () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+    )
+
+    // The highlighter button was removed — the right-click context menu
+    // covers bookmark/highlight/note. The pencil stays as the visual
+    // indicator that a verse carries a note.
+    if (isCoarse || !hasNote || !localVerseId || !onSaveNote) return null
 
     return (
       <div className='yv-reader-verse-mark'>
         <button
           type='button'
-          className='yv-reader-verse-mark-button'
-          title={t('mark')}
-          aria-label={t('mark')}
+          className='yv-reader-verse-mark-button yv-reader-verse-note-button'
+          title='Edit note'
+          aria-label='Edit note'
           onClick={(e) => {
             e.stopPropagation()
-            setOpenMenuVerseId(isOpen ? null : verseId)
+            openNoteEditor(localVerseId, yvPassageId, verseText)
           }}
         >
-          {markIcon}
+          <PenLine size={14} />
         </button>
-        {isOpen && (
-          <div
-            className='yv-reader-verse-mark-menu'
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type='button'
-              onClick={(e) => {
-                e.stopPropagation()
-                onToggleBookmark?.(verseId, yvPassageId)
-                setOpenMenuVerseId(null)
-              }}
-            >
-              {isBookmarked ? t('removeBookmark') : t('bookmark')}
-            </button>
-            <div className='yv-reader-verse-mark-swatches'>
-              {SWATCHES.map((color) => (
-                <button
-                  key={color}
-                  type='button'
-                  className='yv-reader-verse-color-swatch'
-                  style={{ backgroundColor: color }}
-                  aria-label={color}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onToggleHighlight?.(verseId, yvPassageId, color)
-                    setOpenMenuVerseId(null)
-                  }}
-                />
-              ))}
-            </div>
-            {isHighlighted && (
-              <button
-                type='button'
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onToggleHighlight?.(verseId, yvPassageId)
-                  setOpenMenuVerseId(null)
-                }}
-              >
-                {t('removeHighlight')}
-              </button>
-            )}
-          </div>
-        )}
       </div>
     )
   }
@@ -348,6 +420,8 @@ function ReaderPassageStack({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={cancelLongPress}
+      onScroll={handleShellScroll}
     >
       <div className='yv-reader-passage-stack'>
         {sections.map((section) => (
@@ -365,6 +439,30 @@ function ReaderPassageStack({
                   <strong>{section.reference}</strong>
                   <span>{section.passageId}</span>
                 </div>
+                {onToggleLocMark && (() => {
+                  const mark = locMarkByBook?.[section.bookId.toUpperCase()]
+                  const markedHere = mark?.chapter === section.chapter
+                  return (
+                    <button
+                      type='button'
+                      className={`yv-loc-mark yv-loc-mark--header${markedHere ? ' marked' : ''}`}
+                      aria-label={markedHere ? 'Remove reading bookmark' : 'Bookmark this place'}
+                      title={
+                        markedHere
+                          ? `Bookmarked here — ${mark.label} · click to remove`
+                          : mark
+                            ? `Marked place: ${mark.label} · click to move it here`
+                            : 'Bookmark this place'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onToggleLocMark(section.bookId, section.chapter, section.reference)
+                      }}
+                    >
+                      <Bookmark size={24} fill={markedHere ? 'currentColor' : 'none'} />
+                    </button>
+                  )
+                })()}
               </div>
 
               {readerView === 'chapter' ? (
@@ -395,6 +493,8 @@ function ReaderPassageStack({
                               <VerseMarkButton
                                 verseId={yvVerseId}
                                 yvPassageId={yvVerseId}
+                                localVerseId={localVerseId}
+                                verseText={htmlToText(verse.strippedHtml)}
                                 isBookmarked={isBookmarked}
                                 isHighlighted={isHighlighted}
                                 highlightColor={highlightColor}
@@ -432,6 +532,8 @@ function ReaderPassageStack({
                               <VerseMarkButton
                                 verseId={yvVerseId}
                                 yvPassageId={yvVerseId}
+                                localVerseId={localVerseId}
+                                verseText={htmlToText(verse.html)}
                                 isBookmarked={isBookmarked}
                                 isHighlighted={isHighlighted}
                                 highlightColor={highlightColor}
@@ -470,6 +572,8 @@ function ReaderPassageStack({
             <VerseMarkButton
               verseId={htmlMarkInfo.verseId}
               yvPassageId={htmlMarkInfo.yvPassageId}
+              localVerseId={toLocalVerseId(htmlMarkInfo.yvPassageId)}
+              verseText={htmlMarkInfo.text}
               isBookmarked={bookmarkedVerseIds?.has(htmlMarkInfo.verseId) ?? false}
               isHighlighted={highlightedVerseIds?.has(htmlMarkInfo.verseId) ?? false}
               highlightColor={highlightColors?.[htmlMarkInfo.verseId]}
@@ -491,8 +595,32 @@ function ReaderPassageStack({
             onToggleHighlight(contextMenu.verseId, contextMenu.yvPassageId, color)
             setContextMenu(null)
           }}
+          hasNote={Boolean(noteByVerseId?.[toLocalVerseId(contextMenu.verseId)])}
+          onAddNote={onSaveNote ? () => openNoteEditor(toLocalVerseId(contextMenu.verseId), contextMenu.yvPassageId, contextMenu.text) : undefined}
+          onAddToSermon={onAddToSermon ? () => onAddToSermon(toLocalVerseId(contextMenu.verseId)) : undefined}
+          reference={referenceFor(contextMenu.yvPassageId)}
+          subtitle={versionLabel}
+          verseText={contextMenu.text}
+          onCopy={contextMenu.text ? () => copyVerse(contextMenu.text!, referenceFor(contextMenu.yvPassageId)) : undefined}
+          onShare={contextMenu.text ? () => shareVerse(contextMenu.text!, referenceFor(contextMenu.yvPassageId)) : undefined}
           onClose={() => setContextMenu(null)}
-          style={{ position: 'fixed', top: contextMenu.y, left: contextMenu.x, right: 'auto', zIndex: 1000 }}
+          style={{ position: 'fixed', top: contextMenu.y, left: contextMenu.x, right: 'auto' }}
+        />
+      )}
+
+      {copiedToast &&
+        createPortal(<div className='yv-copied-toast'>Copied to clipboard</div>, document.body)}
+
+      {noteEdit && (
+        <NoteEditor
+          localVerseId={noteEdit.localVerseId}
+          reference={noteEdit.reference}
+          subtitle={versionLabel}
+          verseText={noteEdit.verseText}
+          initialBody={noteEdit.body}
+          onSave={(body) => onSaveNote?.(noteEdit.localVerseId, body)}
+          onDelete={() => onSaveNote?.(noteEdit.localVerseId, '')}
+          onClose={() => setNoteEdit(null)}
         />
       )}
     </div>

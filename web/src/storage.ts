@@ -25,6 +25,7 @@ import {
   deleteUserBookmark,
   deleteUserFriend,
   deleteUserHighlight,
+  deleteUserMemory,
   deleteUserNote,
   deleteUserRecentSearch,
   deletePublicMemory,
@@ -32,16 +33,32 @@ import {
   getUserBookmarks,
   getUserFriends,
   getUserHighlights,
+  getUserMemories,
   getUserNotes,
   getUserPinnedVersionIds,
   getUserRecentSearches,
+  getUserSavedPaths,
+  getUserSermonSeries,
+  getUserSermons,
   savePublicMemory,
   saveUserBookmark,
   saveUserFriend,
   saveUserHighlight,
+  saveUserMemory,
   saveUserNote,
   saveUserRecentSearch,
 } from './cloudStorage'
+import { auth } from './firebase'
+import {
+  loadSermons,
+  loadSeries,
+  persistSermons,
+  persistSeries,
+  SERMONS_CHANGED_EVENT,
+  type Sermon,
+  type SermonSeries,
+} from './sermons'
+import { loadSavedPaths, persistSavedPaths, type SavedPath } from './paths'
 
 import { getPinnedVersionIds, setPinnedVersionIds } from './userProfile'
 import { osisToUsfm } from './usfm'
@@ -76,11 +93,12 @@ export function getYouVersionAccessToken(): string | null {
   return YouVersionPlatformConfiguration.accessToken ?? null
 }
 
-function itemTimestamp(item: { createdAt?: string; updatedAt?: string }): number {
-  return new Date(item.updatedAt || item.createdAt || 0).getTime()
+function itemTimestamp(item: { createdAt?: string | number; updatedAt?: string | number }): number {
+  const stamp = new Date(item.updatedAt || item.createdAt || 0).getTime()
+  return Number.isFinite(stamp) ? stamp : 0
 }
 
-function mergeById<T extends { id: string; createdAt?: string; updatedAt?: string }>(
+function mergeById<T extends { id: string; createdAt?: string | number; updatedAt?: string | number }>(
   local: T[],
   cloud: T[],
 ): T[] {
@@ -158,24 +176,51 @@ export function normalizeHighlights(highlights: Highlight[]): Highlight[] {
 }
 
 export async function syncUserData(userId: string) {
-  currentUserId = userId
+  // Firestore's rules key every user doc on request.auth.uid — which is the
+  // Firebase session uid, not the bare YouVersion id callers pass around
+  // (the bridge mints `yv_{id}`). Writing under the bare id was silently
+  // denied: data looked backed-up but never left the browser, and new
+  // sessions found an empty tree. Resolve the canonical uid here so every
+  // call site converges on the tree the rules actually accept.
+  const uid = auth.currentUser?.uid ?? userId
+  currentUserId = uid
   let cloudBookmarks: Bookmark[] = []
   let cloudFriends: Friend[] = []
   let cloudHighlights: Highlight[] = []
   let cloudNotes: Note[] = []
   let cloudRecent: RecentSearch[] = []
+  let cloudMemories: Memory[] = []
+  let cloudSermons: Sermon[] = []
+  let cloudSeries: SermonSeries[] = []
+  let cloudPaths: SavedPath[] = []
   let cloudPinnedVersionIds: number[] | null = null
   try {
-    ;[cloudBookmarks, cloudFriends, cloudHighlights, cloudNotes, cloudRecent, cloudPinnedVersionIds] = await Promise.all([
-      getUserBookmarks(userId),
-      getUserFriends(userId),
-      getUserHighlights(userId),
-      getUserNotes(userId),
-      getUserRecentSearches(userId),
-      getUserPinnedVersionIds(userId),
+    ;[
+      cloudBookmarks,
+      cloudFriends,
+      cloudHighlights,
+      cloudNotes,
+      cloudRecent,
+      cloudMemories,
+      cloudSermons,
+      cloudSeries,
+      cloudPaths,
+      cloudPinnedVersionIds,
+    ] = await Promise.all([
+      getUserBookmarks(uid),
+      getUserFriends(uid),
+      getUserHighlights(uid),
+      getUserNotes(uid),
+      getUserRecentSearches(uid),
+      getUserMemories(uid),
+      getUserSermons(uid),
+      getUserSermonSeries(uid),
+      getUserSavedPaths(uid),
+      getUserPinnedVersionIds(uid),
     ])
-  } catch {
+  } catch (e) {
     // If cloud access is not permitted, fall back to local-only sync.
+    console.warn('Cloud pull failed — staying local for this sync', e)
   }
 
   const mergedBookmarks = normalizeBookmarks(
@@ -191,12 +236,34 @@ export async function syncUserData(userId: string) {
   const mergedRecent = normalizeRecentSearches(
     mergeById(get<RecentSearch>(RECENT_SEARCHES_KEY), cloudRecent),
   )
+  const mergedMemories = mergeById(getMemories(), cloudMemories).sort(
+    (a, b) => itemTimestamp(b) - itemTimestamp(a),
+  )
+  // Sermon/series/path stores are keyed per login id — fold in whatever the
+  // app has under the synced id AND the signed-out 'anonymous' bucket
+  // (data made before sign-in should follow the account), then write the
+  // merge back under both keys so every view of the app sees it.
+  const localSermons = mergeById(loadSermons(userId), userId === 'anonymous' ? [] : loadSermons('anonymous'))
+  const mergedSermons = mergeById(localSermons, cloudSermons)
+  const localSeries = mergeById(loadSeries(userId), userId === 'anonymous' ? [] : loadSeries('anonymous'))
+  const mergedSeries = mergeById(localSeries, cloudSeries)
+  const localPaths = mergeById(loadSavedPaths(userId), userId === 'anonymous' ? [] : loadSavedPaths('anonymous'))
+  const mergedPaths = mergeById(localPaths, cloudPaths)
 
   set(BOOKMARKS_KEY, mergedBookmarks)
   set(FRIENDS_KEY, mergedFriends)
   set(HIGHLIGHTS_KEY, mergedHighlights)
   set(NOTES_KEY, mergedNotes)
   set(RECENT_SEARCHES_KEY, mergedRecent)
+  set(MEMORIES_KEY, mergedMemories)
+  // persist* writes local AND pushes the diff to the cloud under the authed
+  // uid — the merge+push-back for these stores rides along for free.
+  const localKeys = userId === 'anonymous' ? [userId] : [userId, 'anonymous']
+  for (const key of localKeys) {
+    persistSermons(key, mergedSermons)
+    persistSeries(key, mergedSeries)
+    persistSavedPaths(key, mergedPaths)
+  }
 
   const localPinnedVersionIds = getPinnedVersionIds(userId)
   const mergedPinnedVersionIds = Array.from(
@@ -208,11 +275,12 @@ export async function syncUserData(userId: string) {
 
   try {
     await Promise.all([
-      Promise.all(mergedBookmarks.map((b) => saveUserBookmark(userId, b))),
-      Promise.all(mergedFriends.map((f) => saveUserFriend(userId, f))),
-      Promise.all(mergedHighlights.map((h) => saveUserHighlight(userId, h))),
-      Promise.all(mergedNotes.map((n) => saveUserNote(userId, n))),
-      Promise.all(mergedRecent.map((r) => saveUserRecentSearch(userId, r))),
+      Promise.all(mergedBookmarks.map((b) => saveUserBookmark(uid, b))),
+      Promise.all(mergedFriends.map((f) => saveUserFriend(uid, f))),
+      Promise.all(mergedHighlights.map((h) => saveUserHighlight(uid, h))),
+      Promise.all(mergedNotes.map((n) => saveUserNote(uid, n))),
+      Promise.all(mergedRecent.map((r) => saveUserRecentSearch(uid, r))),
+      Promise.all(mergedMemories.map((m) => saveUserMemory(uid, m))),
     ])
   } catch {
     // Cloud write may fail for users without the right permissions; local data is already in sync.
@@ -220,6 +288,8 @@ export async function syncUserData(userId: string) {
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('bible-study-storage-hydrated'))
+    // Sermon/path lists reload on this, not on the hydrated event.
+    window.dispatchEvent(new CustomEvent(SERMONS_CHANGED_EVENT))
   }
 }
 
@@ -458,8 +528,47 @@ export function getNotes(): Note[] {
   return get<Note>(NOTES_KEY)
 }
 
+const DEFAULT_MARK_COLOR = '#F5E98A'
+
+// Bookmarks and highlights are unified into a single "saved mark" backed by
+// the highlight store — highlights are what sync to the YouVersion account.
+// Legacy local/cloud bookmark rows are converted on first read so nothing is
+// lost; BOOKMARKS_KEY is emptied afterwards so this runs once per batch.
+function migrateLegacyBookmarks() {
+  const legacy = get<Bookmark>(BOOKMARKS_KEY)
+  if (!legacy.length) return
+  const additions = legacy.map(
+    (b): Highlight => ({
+      id: b.id,
+      verseId: b.verseId,
+      label: b.label,
+      createdAt: b.createdAt,
+      versionId: b.versionId,
+      versionAbbreviation: b.versionAbbreviation,
+      color: b.color ?? DEFAULT_MARK_COLOR,
+    }),
+  )
+  setHighlights(normalizeHighlights([...additions, ...getHighlights()]))
+  for (const highlight of additions) {
+    void saveHighlightDB(highlight).catch(() => {})
+    if (currentUserId) void saveUserHighlight(currentUserId, highlight).catch(() => {})
+  }
+  set(BOOKMARKS_KEY, [])
+}
+
 export function getBookmarks(): Bookmark[] {
-  return normalizeBookmarks(get<Bookmark>(BOOKMARKS_KEY))
+  migrateLegacyBookmarks()
+  // Unified marks: bookmarks are a read view over the highlight store so all
+  // existing consumers show every saved verse.
+  return getHighlights().map((h) => ({
+    id: h.id,
+    verseId: h.verseId,
+    label: h.label ?? h.versionAbbreviation ?? 'Saved',
+    createdAt: h.createdAt,
+    versionId: h.versionId,
+    versionAbbreviation: h.versionAbbreviation,
+    color: h.color,
+  }))
 }
 
 export function setHighlights(value: Highlight[]) {
@@ -470,19 +579,55 @@ export function getHighlights(): Highlight[] {
   return normalizeHighlights(get<Highlight>(HIGHLIGHTS_KEY))
 }
 
+function getYouVersionHighlightsClient(): HighlightsClient | null {
+  const appKey = YouVersionPlatformConfiguration.appKey
+  if (!appKey || !YouVersionPlatformConfiguration.accessToken) return null
+  return new HighlightsClient(
+    new ApiClient({
+      appKey,
+      apiHost: 'rootedinchrist.faith/api/youversion',
+      installationId: YouVersionPlatformConfiguration.installationId,
+      timeout: 15000,
+    }),
+  )
+}
+
+// Best-effort push of a saved mark to the user's YouVersion account. Silently
+// no-ops when signed out, when the version isn't a YouVersion one, or when the
+// write_highlights scope hasn't been granted — the local mark always stands.
+export function pushHighlightToYouVersion(highlight: Highlight) {
+  const client = getYouVersionHighlightsClient()
+  const versionId = Number(highlight.versionId)
+  if (!client || !Number.isFinite(versionId) || versionId <= 0) return
+  const passageId = normalizePassageId(highlight.verseId)
+  const color = (highlight.color || DEFAULT_MARK_COLOR).replace(/^#/, '')
+  void client.createHighlight({ version_id: versionId, passage_id: passageId, color }).catch(() => {})
+}
+
+export function removeHighlightFromYouVersion(highlight: Highlight) {
+  const client = getYouVersionHighlightsClient()
+  const versionId = Number(highlight.versionId)
+  if (!client || !Number.isFinite(versionId) || versionId <= 0) return
+  const passageId = normalizePassageId(highlight.verseId)
+  void client.deleteHighlight(passageId, { version_id: versionId }).catch(() => {})
+}
+
 export function saveHighlight(highlight: Highlight): Highlight {
   const highlights = getHighlights()
   const next = [highlight, ...highlights.filter((h) => h.id !== highlight.id)]
   setHighlights(next)
   void saveHighlightDB(highlight).catch(() => {})
   if (currentUserId) void saveUserHighlight(currentUserId, highlight).catch(() => {})
+  pushHighlightToYouVersion(highlight)
   return highlight
 }
 
 export function deleteHighlight(id: string) {
+  const removed = getHighlights().find((h) => h.id === id)
   setHighlights(getHighlights().filter((h) => h.id !== id))
   void deleteHighlightDB(id).catch(() => {})
   if (currentUserId) void deleteUserHighlight(currentUserId, id).catch(() => {})
+  if (removed) removeHighlightFromYouVersion(removed)
 }
 
 export function isHighlighted(verseId: string, versionId?: string, versionAbbreviation?: string): { id: string; color: string } | undefined {
@@ -537,35 +682,18 @@ export function deleteNote(id: string) {
 }
 
 export function toggleBookmark(verseId: string, versionId?: string, versionAbbreviation?: string): boolean {
-  const bookmarks = getBookmarks()
-  const incomingKey = `${verseId}:${canonicalVersionKey(versionId, versionAbbreviation)}`
-  const exists = bookmarks.find((b) => bookmarkKey(b) === incomingKey)
-  if (exists) {
-    const next = bookmarks.filter((b) => b.id !== exists.id)
-    set(BOOKMARKS_KEY, next)
-    void deleteBookmarkDB(exists.id).catch(() => {})
-    if (currentUserId) void deleteUserBookmark(currentUserId, exists.id).catch(() => {})
+  // Unified marks: a bookmark toggle is a highlight toggle — removes the mark
+  // regardless of colour, saves with the default colour when absent.
+  const existing = isHighlighted(verseId, versionId, versionAbbreviation)
+  if (existing) {
+    deleteHighlight(existing.id)
     return false
   }
-  const bm: Bookmark = {
-    id: crypto.randomUUID(),
-    verseId,
-    label: versionAbbreviation || 'Bookmarked',
-    createdAt: new Date().toISOString(),
-    versionId,
-    versionAbbreviation,
-  }
-  const key = bookmarkKey(bm)
-  const next = [bm, ...bookmarks.filter((b) => bookmarkKey(b) !== key)]
-  set(BOOKMARKS_KEY, normalizeBookmarks(next))
-  void saveBookmarkDB(bm).catch(() => {})
-  if (currentUserId) void saveUserBookmark(currentUserId, bm).catch(() => {})
-  return true
+  return toggleHighlight(verseId, versionId, versionAbbreviation, DEFAULT_MARK_COLOR)
 }
 
 export function isBookmarked(verseId: string, versionId?: string, versionAbbreviation?: string): boolean {
-  const key = `${verseId}:${canonicalVersionKey(versionId, versionAbbreviation)}`
-  return getBookmarks().some((b) => bookmarkKey(b) === key)
+  return Boolean(isHighlighted(verseId, versionId, versionAbbreviation))
 }
 
 export function getRecentSearches(): RecentSearch[] {
@@ -610,6 +738,9 @@ export function saveMemory(memory: Memory): Memory[] {
     : [memory, ...memories]
   set(MEMORIES_KEY, next)
   if (currentUserId) {
+    // Private memories back up to the account too — shareLevel only decides
+    // whether a copy also lands in the public feed.
+    void saveUserMemory(currentUserId, memory).catch(() => {})
     if (memory.shareLevel === 'public') {
       void savePublicMemory(currentUserId, { ...memory, ownerUserId: currentUserId }).catch(() => {})
     } else {
@@ -622,7 +753,10 @@ export function saveMemory(memory: Memory): Memory[] {
 export function deleteMemory(id: string): Memory[] {
   const next = getMemories().filter((m) => m.id !== id)
   set(MEMORIES_KEY, next)
-  if (currentUserId) void deletePublicMemory(id).catch(() => {})
+  if (currentUserId) {
+    void deleteUserMemory(currentUserId, id).catch(() => {})
+    void deletePublicMemory(id).catch(() => {})
+  }
   return next
 }
 

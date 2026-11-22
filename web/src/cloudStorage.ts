@@ -1,6 +1,10 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc } from 'firebase/firestore'
 import { db } from './firebase'
-import { Bookmark, Comment, Friend, Highlight, Note, PublicMemory, Reaction, ReactionType, RecentSearch } from './types'
+import { Bookmark, Comment, Friend, Highlight, Memory, Note, PublicMemory, Reaction, ReactionType, RecentSearch } from './types'
+// Type-only imports — erased at compile time, so these create no runtime
+// cycle with sermons.ts/paths.ts (which call back into this module).
+import type { Sermon, SermonSeries } from './sermons'
+import type { SavedPath } from './paths'
 
 async function getCollection<T>(userId: string, name: string): Promise<T[]> {
   const snap = await getDocs(collection(db, 'users', userId, name))
@@ -98,6 +102,54 @@ export function deleteUserRecentSearch(userId: string, id: string): Promise<void
 
 export function clearUserRecentSearches(userId: string): Promise<void> {
   return clearCollection(userId, 'recentSearches')
+}
+
+export function getUserMemories(userId: string): Promise<Memory[]> {
+  return getCollection<Memory>(userId, 'memories')
+}
+
+export function saveUserMemory(userId: string, memory: Memory): Promise<void> {
+  return saveDoc(userId, 'memories', memory)
+}
+
+export function deleteUserMemory(userId: string, id: string): Promise<void> {
+  return deleteItem(userId, 'memories', id)
+}
+
+export function getUserSermons(userId: string): Promise<Sermon[]> {
+  return getCollection<Sermon>(userId, 'sermons')
+}
+
+export function saveUserSermon(userId: string, sermon: Sermon): Promise<void> {
+  return saveDoc(userId, 'sermons', sermon)
+}
+
+export function deleteUserSermon(userId: string, id: string): Promise<void> {
+  return deleteItem(userId, 'sermons', id)
+}
+
+export function getUserSermonSeries(userId: string): Promise<SermonSeries[]> {
+  return getCollection<SermonSeries>(userId, 'sermonSeries')
+}
+
+export function saveUserSermonSeries(userId: string, series: SermonSeries): Promise<void> {
+  return saveDoc(userId, 'sermonSeries', series)
+}
+
+export function deleteUserSermonSeries(userId: string, id: string): Promise<void> {
+  return deleteItem(userId, 'sermonSeries', id)
+}
+
+export function getUserSavedPaths(userId: string): Promise<SavedPath[]> {
+  return getCollection<SavedPath>(userId, 'savedPaths')
+}
+
+export function saveUserSavedPath(userId: string, path: SavedPath): Promise<void> {
+  return saveDoc(userId, 'savedPaths', path)
+}
+
+export function deleteUserSavedPath(userId: string, id: string): Promise<void> {
+  return deleteItem(userId, 'savedPaths', id)
 }
 
 export async function getPublicMemories(): Promise<PublicMemory[]> {

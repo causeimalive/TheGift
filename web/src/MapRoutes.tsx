@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGoogleMap, OverlayView } from '@react-google-maps/api'
 import { X } from 'lucide-react'
+import { loadGeoJsonOnce } from './mapGeoJson'
 
 type MapRoutesProps = {
   show: boolean
@@ -58,8 +59,7 @@ export default function MapRoutes({ show, theme, selectedRouteIds }: MapRoutesPr
     let cancelled = false
     const listeners: google.maps.MapsEventListener[] = []
 
-    fetch('/data/road-network.geojson')
-      .then((res) => res.json() as Promise<RouteCollection>)
+    loadGeoJsonOnce<RouteCollection>('/data/road-network.geojson')
       .then((data) => {
         if (cancelled) return
 

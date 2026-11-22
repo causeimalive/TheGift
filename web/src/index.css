@@ -18,6 +18,7 @@ button,
 :root,
 [data-theme='dark'] {
   --app-ui-scale: 1;
+  --app-tab-zoom: 1;
   --bg: #101318;
   --surface: #181d23;
   --muted: #2b333c;
@@ -26,6 +27,7 @@ button,
   --text-on-accent: #11140f;
   --accent: #d7be7d;
   --accent-2: #8fd3c8;
+  --amber: #e8a23d;
   --danger: #dd8b72;
   --success: #a7b86e;
   --highlight: rgba(215, 190, 125, 0.16);
@@ -65,6 +67,7 @@ html {
   --text-on-accent: #ffffff;
   --accent: #5f7438;
   --accent-2: #a98b54;
+  --amber: #b0772a;
   --danger: #b96f57;
   --success: #6f8b4b;
   --highlight: rgba(95, 116, 56, 0.16);
@@ -143,7 +146,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.75rem 1.5rem;
+  padding: calc(0.75rem + env(safe-area-inset-top, 0px)) calc(1.5rem + env(safe-area-inset-right, 0px)) 0.75rem calc(1.5rem + env(safe-area-inset-left, 0px));
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   border-bottom: 1px solid var(--muted);
   backdrop-filter: blur(12px);
@@ -154,7 +157,7 @@ body {
   font-size: 1.25rem;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 0.5rem;
   flex: 1 1 0;
   min-width: 0;
@@ -171,6 +174,9 @@ body {
   min-height: 0;
   overflow: hidden;
   display: flex;
+  /* Per-tab scale — set from Settings > Look & feel. Behaves like browser
+     zoom: everything inside scales, including px-sized UI. */
+  zoom: var(--app-tab-zoom, 1);
 }
 
 header {
@@ -359,8 +365,10 @@ main {
 }
 
 .saved-filter-toggle {
-  margin-top: -0.2rem;
-  opacity: 0.9;
+  /* Direct flex item of .search-header (flex-wrap) — the auto margin pins it
+     to the far right, including on its own line when the row wraps. */
+  margin-left: auto;
+  opacity: 0.95;
 }
 
 .saved-filter-toggle .search-mode-btn {
@@ -764,9 +772,33 @@ button.secondary {
 
 .network-scene-shell.light::before {
   background:
-    linear-gradient(transparent 0%, transparent 48%, rgba(45, 53, 37, 0.05) 49%, transparent 50%),
-    linear-gradient(90deg, transparent 0%, transparent 48%, rgba(45, 53, 37, 0.045) 49%, transparent 50%);
-  opacity: 0.24;
+    /* luminous warm center — the "light source" the parchment scene needs */
+    radial-gradient(circle at 50% 46%, rgba(255, 246, 220, 0.5), rgba(255, 246, 220, 0.14) 24%, transparent 42%),
+    /* mariner's-chart rings radiating from center — survey marks that give
+       the flat field a focal anchor */
+    repeating-radial-gradient(circle at 50% 46%, transparent 0 118px, rgba(120, 96, 48, 0.055) 118px 120px),
+    /* faint cardinal cross through the center */
+    linear-gradient(90deg, transparent calc(50% - 0.5px), rgba(120, 96, 48, 0.1) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+    linear-gradient(0deg, transparent calc(54% - 0.5px), rgba(120, 96, 48, 0.1) calc(54% - 0.5px) calc(54% + 0.5px), transparent calc(54% + 0.5px)),
+    /* existing fine grid */
+    linear-gradient(transparent 0%, transparent 48%, rgba(45, 53, 37, 0.07) 49%, transparent 50%),
+    linear-gradient(90deg, transparent 0%, transparent 48%, rgba(45, 53, 37, 0.065) 49%, transparent 50%);
+  background-size: auto, auto, auto, auto, 100% 64px, 64px 100%;
+  opacity: 0.4;
+}
+
+/* Paper grain — a fine woven texture over the light canvas so the field
+   reads as parchment with body, not a flat fill. Sits under the HTML
+   label overlay (z-index 2) so cards stay crisp. */
+.network-scene-shell.light::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(0deg, rgba(120, 96, 48, 0.03) 0 2px, transparent 2px 5px),
+    repeating-linear-gradient(90deg, rgba(120, 96, 48, 0.024) 0 3px, transparent 3px 7px);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .network-scene-canvas {
@@ -863,11 +895,11 @@ button.secondary {
 
 .network-scene-shell.light .network-scene-overview {
   background:
-    radial-gradient(circle at 50% 46%, rgba(219, 196, 143, 0.16), transparent 18%),
-    radial-gradient(circle at 18% 28%, rgba(111, 127, 61, 0.14), transparent 16%),
-    radial-gradient(circle at 82% 22%, rgba(154, 170, 87, 0.14), transparent 15%),
-    radial-gradient(circle at 64% 76%, rgba(185, 155, 94, 0.1), transparent 18%),
-    linear-gradient(180deg, rgba(255, 250, 242, 0.02), rgba(255, 250, 242, 0.18));
+    radial-gradient(circle at 50% 46%, rgba(190, 152, 82, 0.26), transparent 22%),
+    radial-gradient(circle at 18% 28%, rgba(111, 127, 61, 0.24), transparent 18%),
+    radial-gradient(circle at 82% 22%, rgba(154, 170, 87, 0.22), transparent 17%),
+    radial-gradient(circle at 64% 76%, rgba(169, 132, 68, 0.2), transparent 20%),
+    radial-gradient(circle at 50% 50%, transparent 28%, rgba(104, 80, 36, 0.22) 100%);
 }
 
 .network-scene-shell.light .network-scene-overview::before {
@@ -1081,11 +1113,67 @@ button.secondary {
   backdrop-filter: blur(6px);
 }
 
+/* ----- Bottom tab bar (phone + tablet, ≤1199px) ------------------------------
+   Primary navigation lives in the thumb zone as a fixed bottom bar on
+   every coarse-pointer-class layout: folded phone, unfolded inner
+   display, and tablet widths. Wider screens keep the centered header
+   tabs. */
+@media (max-width: 1199px) {
+  .app-header {
+    /* backdrop-filter creates a containing block for fixed descendants;
+       it must stay off so the bottom tab bar anchors to the viewport. */
+    backdrop-filter: none;
+  }
+
+  .tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    order: 3;
+    z-index: 96;
+    width: auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    flex-wrap: nowrap;
+    padding: 0.4rem 0.5rem calc(0.4rem + env(safe-area-inset-bottom, 0px));
+    gap: 0.3rem;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border-top: 1px solid var(--muted);
+  }
+
+  .tabs {
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.35rem 0.45rem;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    overflow: hidden;
+    justify-content: center;
+    gap: 0.25rem;
+  }
+
+  /* Clear the fixed tab bar so content never scrolls beneath it */
+  .app-main {
+    padding-bottom: 3.7rem;
+  }
+}
+
 @media (max-width: 720px) {
   .app-header {
     flex-wrap: wrap;
     align-items: flex-start;
-    padding: 0.6rem 0.9rem;
+    padding: calc(0.6rem + env(safe-area-inset-top, 0px)) calc(0.9rem + env(safe-area-inset-right, 0px)) 0.6rem calc(0.9rem + env(safe-area-inset-left, 0px));
     row-gap: 0.5rem;
   }
 
@@ -1093,6 +1181,11 @@ button.secondary {
     flex: 1 1 100%;
     width: 100%;
     font-size: 1.05rem;
+    /* Keep logo + action buttons grouped; space-between stranded the
+       buttons at the far edge and they jumped as auth-gated buttons
+       mounted. */
+    justify-content: flex-start;
+    gap: 0.75rem;
   }
 
   .brand-logo {
@@ -1103,34 +1196,6 @@ button.secondary {
   .brand-wordmark {
     height: 40px !important;
     width: auto !important;
-  }
-
-  .tabs {
-    position: static;
-    left: auto;
-    transform: none;
-    order: 3;
-    width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    flex-wrap: nowrap;
-    padding-bottom: 0.15rem;
-    gap: 0.3rem;
-  }
-
-  .tabs::-webkit-scrollbar {
-    height: 3px;
-  }
-
-  .tab {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0.35rem 0.45rem;
-    font-size: 0.72rem;
-    white-space: nowrap;
-    overflow: hidden;
-    justify-content: center;
-    gap: 0.25rem;
   }
 
   .header-tools {
@@ -1149,6 +1214,18 @@ button.secondary {
 
   .header-search input {
     min-width: 0;
+  }
+
+  /* Header quick-search only earns a header row on the map tab, where it
+     is the place/character search. Everywhere else the Search tab's own
+     bar handles it — keeps the folded header to a single row. */
+  .app:not([data-active-tab="map"]) .header-search-shell {
+    display: none;
+  }
+
+  /* On native the header-tools row exists only for that shell */
+  .app.is-native:not([data-active-tab="map"]) .header-tools {
+    display: none;
   }
 
   .app-main {
@@ -2429,6 +2506,130 @@ button.secondary {
   cursor: grabbing;
 }
 
+.map-era-filter {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  scrollbar-width: none;
+}
+.map-era-filter::-webkit-scrollbar { display: none; }
+.map-era-info {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 5.6rem;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-width: 28rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--muted));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--surface) 94%, var(--bg));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.map-era-info strong { color: var(--amber); font-size: 0.82rem; }
+.map-era-info span { color: var(--text); font-size: 0.75rem; line-height: 1.35; }
+.map-era-info small { color: var(--text-muted); font-size: 0.66rem; }
+.map-era-filter button {
+  flex: 0 0 auto;
+  border: none;
+  border-radius: 999px;
+  padding: 0.35rem 0.65rem;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.map-era-filter button.active {
+  background: color-mix(in srgb, var(--amber) 22%, var(--surface));
+  color: var(--amber);
+}
+.map-era-filter .map-era-modern {
+  margin-left: auto;
+  border-left: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.map-reset-btn {
+  position: absolute;
+  bottom: 3.35rem;
+  left: 0.75rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, var(--bg));
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.map-reset-btn:hover { border-color: var(--amber); color: var(--amber); }
+.map-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 4.2rem;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(90%, 28rem);
+  padding: 0.5rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, var(--bg));
+  color: var(--amber);
+  font-size: 0.75rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-modern-name {
+  margin: -0.25rem 0 0.5rem;
+  color: var(--amber);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.map-place-popup-actions,
+.map-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.75rem 0 0.5rem;
+}
+.map-place-popup-actions .secondary,
+.map-card-actions .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+}
+.map-passage-link {
+  cursor: pointer;
+  font: inherit;
+}
+.map-passage-link:hover {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
 @media (max-width: 720px) {
   .app[data-active-tab="map"] .app-main {
     overflow-y: hidden;
@@ -2595,9 +2796,23 @@ button.secondary {
 }
 
 .map-pin.active .map-pin-dot {
+  position: relative;
   background: color-mix(in srgb, var(--accent-2) 76%, #f0d57b);
   box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent-2) 28%, transparent);
   transform: scale(1.15);
+}
+.map-pin.active .map-pin-dot::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent-2) 70%, transparent);
+  animation: map-pin-pulse 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes map-pin-pulse {
+  0% { transform: scale(0.55); opacity: 0.95; }
+  100% { transform: scale(2.1); opacity: 0; }
 }
 
 .map-pin-label {
@@ -4976,7 +5191,8 @@ button.secondary {
 .hover-highlight .yv-reader-passage-html .yv-v:hover,
 .hover-highlight .yv-reader-verse-card:hover,
 .hover-highlight .yv-reader-verse-flow-item:hover {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 .yv-v.verse-hover,
@@ -4989,7 +5205,25 @@ button.secondary {
 .yv-reader-passage-html p.verse-hover .yv-v,
 .hover-highlight .yv-reader-passage-html p:has(.yv-v):hover,
 .hover-highlight .yv-reader-passage-html p:has(.yv-v):hover .yv-v {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+/* Immediate touch feedback — the phone equivalent of hover. */
+.yv-reader-verse-card:active,
+.yv-reader-verse-flow-item:active,
+.yv-reader-compare-verse-card:active,
+.yv-reader-compare-verse-flow-item:active,
+.yv-reader-passage-html .yv-v:active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.yv-reader-verse-card,
+.yv-reader-verse-flow-item,
+.yv-reader-compare-verse-card,
+.yv-reader-compare-verse-flow-item,
+.yv-reader-passage-html .yv-v {
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .yv-reader-passage {
@@ -5117,9 +5351,9 @@ button.secondary {
   padding-right: 4.75rem;
   padding-left: 0.45rem;
   border-radius: 0.35rem;
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  box-shadow: none;
+  border-left: 4px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .yv-reader-verse-card.bookmarked,
@@ -5136,7 +5370,7 @@ button.secondary {
 .yv-reader-verse-flow-item.selected.bookmarked,
 .yv-reader-compare-verse-card.selected.bookmarked,
 .yv-reader-compare-verse-flow-item.selected.bookmarked {
-  border-left-color: var(--accent);
+  border-left: 4px solid var(--accent);
   background: color-mix(in srgb, var(--accent-2) 20%, var(--surface));
 }
 
@@ -5154,8 +5388,8 @@ button.secondary {
   padding: 0.06rem 0.48rem 0.14rem 0.35rem;
   margin: -0.04rem 0;
   border-radius: 0.35rem;
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  box-shadow: inset 3px 0 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  box-shadow: inset 4px 0 0 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .yv-reader-verse-card.highlighted,
@@ -5902,22 +6136,32 @@ mark {
   color: var(--text-muted);
 }
 
+/* Version picker docks as a seamless segment at the right end of the
+   search bar — one merged pill instead of a separate control. */
 .search-translation-select {
   appearance: none;
   -webkit-appearance: none;
-  height: 2.45rem;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-height: 0;
   padding: 0 1.8rem 0 0.85rem;
-  border: 1px solid var(--muted);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--surface));
-  color: var(--text);
+  border: none;
+  border-left: 1px solid var(--muted);
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--accent);
   font-size: 0.85rem;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.55rem center;
   background-size: 1rem;
+}
+
+.search-bar .search-clear {
+  position: static;
+  flex: 0 0 auto;
 }
 
 .search-icon {
@@ -6401,7 +6645,7 @@ button.suggestion:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1.25rem 1.75rem;
+  padding: calc(1.25rem + env(safe-area-inset-top, 0px)) calc(1.75rem + env(safe-area-inset-right, 0px)) 1.25rem calc(1.75rem + env(safe-area-inset-left, 0px));
 }
 
 .landing-logo {
@@ -6897,12 +7141,17 @@ button.suggestion:hover {
 .mobile-wheel-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 150;
+  /* Must clear .app-header (z-index 99999): the bottom tab bar lives in
+     the header's stacking context and would otherwise paint over the
+     sheet's bottom rows (e.g. Psalm 119+ chapters in the grid). */
+  z-index: 110000;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   background: rgba(8, 10, 14, 0.56);
-  backdrop-filter: blur(8px);
+  /* Full-viewport blur is expensive on large foldable panels — keep it
+     subtle enough to render without stutter. */
+  backdrop-filter: blur(4px);
 }
 
 .mobile-wheel-sheet {
@@ -6994,232 +7243,180 @@ button.suggestion:hover {
   flex-direction: row;
 }
 
-.mobile-wheel-body.split > .mobile-wheel-viewport:first-child {
+.mobile-wheel-body.split > .mobile-picker-scroll:first-child {
   border-right: 1px solid var(--muted);
 }
 
-.mobile-wheel-viewport {
-  position: relative;
+/* Unintrusive filter row inside picker sheets */
+.mobile-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.6rem 0.9rem 0;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--muted);
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.mobile-picker-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+}
+
+.mobile-picker-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.92rem;
+  outline: none;
+}
+
+.mobile-picker-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.mobile-picker-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.mobile-picker-empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.mobile-picker-scroll {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-}
-
-.mobile-wheel-selection-band {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 4.2rem;
-  transform: translateY(-50%);
-  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 15%, transparent));
-  pointer-events: none;
-  z-index: 3;
-}
-
-.mobile-wheel-list-shell {
-  position: absolute;
-  inset: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  touch-action: pan-y;
-  scroll-snap-type: y mandatory;
-  padding: calc(50% - 2.1rem) 1.1rem;
-  mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%);
+  padding: 0.6rem 0.6rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
 }
 
-.mobile-wheel-list {
-  position: relative;
-  z-index: 1;
+.mobile-picker-list {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  gap: 0.1rem;
 }
 
-.mobile-wheel-item {
+.mobile-picker-row {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 4.2rem;
-  scroll-snap-align: center;
-  scroll-snap-stop: always;
-  background: transparent;
+  align-items: baseline;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.65rem 0.9rem;
   border: none;
-  color: var(--text-muted);
-  font-size: 1.18rem;
-  padding: 0.75rem 0.5rem;
-  text-align: center;
+  border-radius: 0.85rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.08rem;
+  text-align: left;
   cursor: pointer;
-  pointer-events: auto;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   -webkit-appearance: none;
   appearance: none;
   outline: none;
-  transition: transform 0.12s ease, opacity 0.12s ease, color 0.12s ease, filter 0.12s ease;
 }
 
-.mobile-wheel-item:focus,
-.mobile-wheel-item:focus-visible,
-.mobile-wheel-item:active {
-  outline: none;
-  box-shadow: none;
+.mobile-picker-row:active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.mobile-wheel-item.active {
+.mobile-picker-row.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
-  font-weight: 800;
-  transform: scale(1.18);
-  z-index: 3;
+  font-weight: 700;
 }
 
-.mobile-wheel-item:not(.active) {
-  opacity: 0.48;
-  filter: blur(0.8px);
-}
-
-.mobile-wheel-item:not(.active):hover {
-  opacity: 0.72;
-  filter: blur(0.2px);
-}
-
-.mobile-wheel-item small {
-  font-size: 0.82rem;
+.mobile-picker-subtitle {
+  margin-left: auto;
   color: var(--text-muted);
-  opacity: 0.8;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-@media (max-width: 860px) {
-  .yv-reader-nav {
-    display: none;
-  }
+.mobile-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr));
+  gap: 0.5rem;
+}
 
-  .yv-reader-resize-handle {
-    display: none;
-  }
+.mobile-picker-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0.4rem;
+  border: 1px solid var(--muted);
+  border-radius: 0.8rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.08rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+  transition: transform 0.1s ease, background 0.1s ease;
+}
 
-  .yv-reader-meta-panel-version,
-  .yv-reader-meta-panel-compare {
-    display: none;
-  }
+.mobile-picker-cell:active {
+  transform: scale(0.95);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 
-  .yv-reader-meta-panel-primary {
-    display: none;
-  }
+.mobile-picker-cell.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
 
-  .yv-reader-meta {
-    display: none;
-  }
-
-  .yv-reader-desktop-footer {
-    display: none;
-  }
-
-  .yv-reader-reader {
-    min-height: 0;
-  }
-
-  .yv-reader-passage-shell {
-    padding: 0 0 7.75rem;
-  }
-
-  .yv-reader-section {
-    padding: 0;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .yv-reader-section + .yv-reader-section {
-    margin-top: 0.75rem;
-    border-top: none;
-  }
-
-  .yv-reader-section-header {
-    margin: 0 0 0.75rem;
-    border-left: none;
-    border-radius: 1rem;
-    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
-    padding: 0.45rem 0.9rem;
-    justify-content: center;
-    text-align: center;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 96%, var(--bg)), color-mix(in srgb, var(--bg) 88%, var(--surface)));
-    box-shadow:
-      0 8px 18px rgba(15, 23, 42, 0.08),
-      0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent),
-      0 0 20px color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-
-  .yv-reader-section-header strong {
-    font-size: 0.95rem;
-  }
-
-  .yv-reader-section-header span {
-    font-size: 0.62rem;
-  }
-
-  .yv-reader-verse-stack {
-    gap: 0;
-  }
-
-  .yv-reader-verse-card {
-    display: block;
-    padding: 0.15rem 0.4rem;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .yv-reader-verse-number {
-    display: inline;
-    min-width: 0;
-    margin-right: 0.25rem;
-    font-size: 0.82rem;
-    color: var(--accent);
-  }
-
-  .yv-reader-verse-content {
-    display: inline;
-    min-width: 0;
-  }
-
-  .yv-reader-verse-content > p {
-    display: inline;
-    margin: 0;
-  }
-
-  .yv-reader-passage-shell {
-    padding: 0 0 10rem;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .yv-reader-mobile-chrome {
+/* Reader chrome docks onto the bottom tab bar as one merged unit at every
+   width — same interaction model as unfolded on portal and Windows.
+   Hidden state slides down behind the bar so it visually retreats
+   into it; showing slides it back up out of the bar. */
+.yv-reader-mobile-chrome {
     position: fixed;
-    left: 0.5rem;
-    right: 0.5rem;
-    bottom: calc(0.5rem + env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: calc(3.55rem + env(safe-area-inset-bottom, 0px));
     z-index: 90;
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
-    padding: 0.45rem;
+    padding: 0.45rem 0.45rem 0.6rem;
     pointer-events: none;
     opacity: 0;
-    transform: translateY(1rem);
-    transition: opacity 180ms ease, transform 220ms ease;
-    background: var(--bg);
-    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
-    border-radius: 1.2rem;
-    box-shadow:
-      0 0 28px color-mix(in srgb, var(--accent) 18%, transparent),
-      0 14px 28px rgba(0, 0, 0, 0.18);
+    transform: translateY(110%);
+    will-change: transform;
+    transition: opacity 200ms ease, transform 280ms cubic-bezier(0.22, 0.9, 0.24, 1);
+    background: color-mix(in srgb, var(--surface) 85%, var(--bg));
+    border: none;
+    border-top: 1px solid var(--muted);
+    border-radius: 1.2rem 1.2rem 0 0;
+    box-shadow: 0 -14px 28px rgba(0, 0, 0, 0.18);
   }
 
   .yv-reader-mobile-chrome > * {
@@ -7231,7 +7428,8 @@ button.suggestion:hover {
     transform: translateY(0);
   }
 
-  .mobile-reader-nav {
+/* Chrome component styles apply at every width. */
+.mobile-reader-nav {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: stretch;
@@ -7454,6 +7652,148 @@ button.suggestion:hover {
     justify-content: center;
     line-height: 0;
   }
+
+/* ── Desktop reader (portal / Windows, ≥1200px) ─────────────────────────
+   The reader behaves exactly like the unfolded band — auto-hiding pill
+   nav + tools docked at the bottom — but the app keeps its header tabs:
+   there is no bottom tab bar, so the chrome docks flush to the viewport. */
+@media (min-width: 1200px) {
+  /* Trim the outer frame so the passage claims as much of the screen as
+     possible. */
+  .yv-reader {
+    padding: 0.4rem;
+    gap: 0.5rem;
+  }
+
+  .yv-reader-mobile-chrome {
+    bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 1.2rem 1.2rem 0 0;
+  }
+
+  /* Chrome clearance at scroll end — only the chrome height, no tab bar. */
+  .app[data-active-tab="reader"] .yv-reader-passage-shell {
+    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Reclaimed width → a genuinely wide, comfortable reading column. */
+  .yv-reader-passage-shell {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+    border-radius: 1rem;
+  }
+
+  .yv-reader-section {
+    padding: 1.25rem 1.75rem;
+  }
+}
+
+@media (max-width: 720px) {
+  .yv-reader-nav {
+    display: none;
+  }
+
+  .yv-reader-resize-handle {
+    display: none;
+  }
+
+  .yv-reader-meta-panel-version,
+  .yv-reader-meta-panel-compare {
+    display: none;
+  }
+
+  .yv-reader-meta-panel-primary {
+    display: none;
+  }
+
+  .yv-reader-meta {
+    display: none;
+  }
+
+  .yv-reader-desktop-footer {
+    display: none;
+  }
+
+  .yv-reader-reader {
+    min-height: 0;
+  }
+
+  .yv-reader-passage-shell {
+    padding: 0 0 7.75rem;
+  }
+
+  .yv-reader-section {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .yv-reader-section + .yv-reader-section {
+    margin-top: 0.75rem;
+    border-top: none;
+  }
+
+  .yv-reader-section-header {
+    margin: 0 0 0.75rem;
+    border-left: none;
+    border-radius: 1rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
+    padding: 0.45rem 0.9rem;
+    justify-content: center;
+    text-align: center;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 96%, var(--bg)), color-mix(in srgb, var(--bg) 88%, var(--surface)));
+    box-shadow:
+      0 8px 18px rgba(15, 23, 42, 0.08),
+      0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent),
+      0 0 20px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  .yv-reader-section-header strong {
+    font-size: 0.95rem;
+  }
+
+  .yv-reader-section-header span {
+    font-size: 0.62rem;
+  }
+
+  .yv-reader-verse-stack {
+    gap: 0;
+  }
+
+  .yv-reader-verse-card {
+    display: block;
+    padding: 0.15rem 0.4rem;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .yv-reader-verse-number {
+    display: inline;
+    min-width: 0;
+    margin-right: 0.25rem;
+    font-size: 0.82rem;
+    color: var(--accent);
+  }
+
+  .yv-reader-verse-content {
+    display: inline;
+    min-width: 0;
+  }
+
+  .yv-reader-verse-content > p {
+    display: inline;
+    margin: 0;
+  }
+
+  .yv-reader-passage-shell {
+    padding: 0 0 calc(12.5rem + env(safe-area-inset-bottom, 0px));
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+
 }
 
 @media (max-width: 640px) {
@@ -7506,17 +7846,13 @@ button.suggestion:hover {
     border-radius: 1.25rem 1.25rem 0 0;
   }
 
-  .mobile-wheel-selection-band {
-    height: 4.5rem;
+  .mobile-picker-row {
+    font-size: 1.12rem;
   }
 
-  .mobile-wheel-item {
-    min-height: 4.5rem;
-    font-size: 1.2rem;
-  }
-
-  .mobile-wheel-item small {
-    font-size: 0.9rem;
+  .mobile-picker-cell {
+    min-height: 3.25rem;
+    font-size: 1.12rem;
   }
 }
 
@@ -7690,28 +8026,13 @@ button.suggestion:hover {
   transition: opacity 0.2s ease;
 }
 
-.app.is-native .brand-wordmark {
-  margin: 0 auto;
+/* Native header: logo on the left (like the portal/Windows builds) with the
+   theme/settings/sign-out actions pinned to the far right. */
+.app-header h1 .header-actions {
+  margin-left: auto;
 }
 
-.app.is-native .app-header h1 {
-  position: relative;
-  justify-content: center;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.app.is-native .header-actions {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-@media (max-width: 860px) {
+@media (max-width: 720px) {
   .yv-reader-passage-shell {
     touch-action: pan-y;
   }
@@ -8203,7 +8524,249 @@ dialog.header-settings-dialog::backdrop {
   gap: 0.4rem;
 }
 
-.yv-reader-verse-mark-menu button {
+.yv-reader-verse-mark-menu--fixed {
+  /* Rendered through a body portal — must clear .app-header (99999), which
+     also contains the bottom tab bar. */
+  z-index: 110000;
+  min-width: 11rem;
+}
+
+.yv-mark-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110000;
+  background: color-mix(in srgb, #000 45%, transparent);
+  display: flex;
+  align-items: flex-end;
+  animation: yv-mark-fade-in 160ms ease;
+}
+
+@keyframes yv-mark-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.yv-mark-sheet {
+  width: 100%;
+  max-height: 72vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.35rem 1rem calc(0.85rem + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 40%, var(--muted));
+  border-radius: 1.2rem 1.2rem 0 0;
+  box-shadow: 0 -16px 32px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  animation: yv-mark-sheet-in 220ms cubic-bezier(0.22, 0.9, 0.24, 1);
+  will-change: transform;
+}
+
+@keyframes yv-mark-sheet-in {
+  from { transform: translateY(46%); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.yv-mark-sheet-handle {
+  align-self: center;
+  width: 2.6rem;
+  height: 0.28rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+
+.yv-mark-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.yv-mark-sheet-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  font-size: 1.05rem;
+}
+
+.yv-mark-sheet-version {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--muted));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.yv-mark-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.yv-mark-sheet-close:active,
+.yv-mark-sheet-close:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.yv-mark-sheet-preview,
+.yv-mark-verse-preview {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* The portal-style popover is used at every width — give it a comfortable
+   measure and keep its targets touch-sized on coarse pointers. */
+.yv-mark-verse-preview {
+  max-width: 17rem;
+  font-style: italic;
+}
+
+@media (pointer: coarse) {
+  .yv-reader-verse-mark-menu--fixed {
+    min-width: 13rem;
+    padding: 0.6rem;
+  }
+
+  .yv-reader-verse-mark-menu--fixed .yv-mark-swatch {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+
+  .yv-reader-verse-mark-menu--fixed .yv-mark-action {
+    min-height: 2.75rem;
+    font-size: 0.95rem;
+  }
+}
+
+.yv-mark-swatches {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.15rem 0;
+  flex-wrap: wrap;
+}
+
+.yv-mark-swatch {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+
+.yv-mark-swatch:active {
+  transform: scale(0.92);
+}
+
+.yv-mark-swatch.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.yv-mark-actions {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 16%, transparent);
+}
+
+.yv-mark-action {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 3.1rem;
+  padding: 0 0.4rem;
+  border: none;
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yv-mark-action svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.yv-mark-action:active,
+.yv-mark-action:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.yv-reader-verse-mark-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 18%, transparent);
+  font-size: 0.85rem;
+}
+
+.yv-reader-verse-mark-header span {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.yv-reader-verse-mark-menu--fixed .yv-mark-swatch {
+  width: 1.9rem;
+  height: 1.9rem;
+}
+
+.yv-reader-verse-mark-menu--fixed .yv-mark-action {
+  min-height: 2.3rem;
+  font-size: 0.88rem;
+  gap: 0.6rem;
+}
+
+.yv-reader-verse-mark-menu--fixed .yv-mark-action svg {
+  width: 15px;
+  height: 15px;
+}
+
+.yv-copied-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 110001;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--muted));
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  animation: yv-mark-fade-in 160ms ease;
+  pointer-events: none;
+}
+
+.yv-reader-verse-mark-menu button,
+.yv-mark-sheet > button {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -8239,8 +8802,4710 @@ dialog.header-settings-dialog::backdrop {
   flex-shrink: 0;
 }
 
+.verse-note-body {
+  margin: 0.25rem 0 0.35rem;
+  padding: 0.45rem 0.6rem;
+  border-left: 3px solid var(--accent);
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.yv-note-editor-backdrop {
+  position: fixed;
+  inset: 0;
+  /* Must sit above .app-header (z-index 99999): the bottom tab bar lives
+     inside the header's stacking context, so anything lower renders under
+     the tab bar. */
+  z-index: 110000;
+  background: color-mix(in srgb, #000 45%, transparent);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.yv-note-editor {
+  width: min(34rem, 100%);
+  max-height: 78vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.35rem 1rem calc(0.85rem + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 40%, var(--muted));
+  border-radius: 1.2rem 1.2rem 0 0;
+  box-shadow: 0 -16px 32px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  animation: yv-mark-sheet-in 220ms cubic-bezier(0.22, 0.9, 0.24, 1);
+  will-change: transform;
+}
+
+.yv-note-verse-preview {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--accent);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  font-style: italic;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.yv-note-draft-pill {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--muted));
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.yv-note-editor-field {
+  position: relative;
+  display: flex;
+}
+
+.yv-note-editor-text {
+  width: 100%;
+  resize: none;
+  min-height: 6rem;
+  padding: 0.7rem 0.8rem 1.5rem;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.55;
+  overflow-y: auto;
+}
+
+.yv-note-editor-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.yv-note-editor-count {
+  position: absolute;
+  right: 0.6rem;
+  bottom: 0.4rem;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.yv-note-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.yv-note-editor-spacer {
+  flex: 1;
+}
+
+.yv-note-editor-cancel,
+.yv-note-editor-save,
+.yv-note-editor-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 1rem;
+  min-height: 2.75rem;
+  border-radius: 0.6rem;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.yv-note-editor-cancel {
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.yv-note-editor-delete {
+  border: none;
+  background: transparent;
+  color: #d06060;
+}
+
+.yv-note-editor-delete:active,
+.yv-note-editor-delete:hover {
+  background: color-mix(in srgb, #d06060 12%, transparent);
+}
+
+.yv-note-editor-save {
+  border: none;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 600;
+}
+
+.yv-note-editor-save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .yv-reader-verse-color-swatch:hover,
 .yv-reader-verse-color-swatch:active {
   transform: scale(1.1);
   border-color: var(--accent);
+}
+
+/* ==========================================================================
+   Foldables, tablets & expanded screens
+   ========================================================================== */
+
+/* Unfolded/tablet reader: split the nav into Books | Chapters | Passage.
+   The split is driven by a container query on the resizable nav pane,
+   so it engages whenever the pane is wide enough and collapses back to
+   the stacked layout when the user drags it narrow. */
+@media (min-width: 721px) {
+  .yv-reader-body {
+    grid-template-columns: minmax(19.5rem, var(--yv-nav-width, 300px)) 1rem minmax(0, 1fr);
+  }
+
+  .yv-reader-nav {
+    container-type: inline-size;
+  }
+
+  @container (min-width: 17rem) {
+    .yv-reader-nav-stack {
+      flex-direction: row;
+      gap: 0.6rem;
+    }
+
+    .yv-reader-book-container {
+      flex: 1.35 1 0;
+      min-width: 0;
+    }
+
+    .yv-reader-chapter-container {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .yv-reader-chapter-container .yv-reader-nav-section {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .yv-reader-chapter-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 0.2rem;
+      align-content: start;
+    }
+
+    .yv-reader-chapter-list-scrollable {
+      max-height: none;
+    }
+  }
+}
+
+/* Fluid scripture typography: the default scales with the viewport; a
+   user-chosen size (pinch gesture / settings) still wins because it is
+   written as an inline absolute rem value on the passage shell. */
+.yv-reader-passage-shell {
+  --reader-font-size: clamp(1rem, 0.92rem + 0.35vw, 1.18rem);
+}
+
+/* ----- Medium tier: collapsed-hero and 2-col grids on small tablets ----- */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .landing-feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) {
+  .landing-hero {
+    grid-template-columns: 1fr;
+    max-width: 44rem;
+  }
+}
+
+/* ----- Expanded tier: unfolded phones, tablets, desktop ----- */
+@media (min-width: 1200px) {
+  /* Full-width reading: portal/Windows fill the screen edge to edge. */
+  .yv-reader-passage-stack {
+    align-items: stretch;
+  }
+
+  .yv-reader-passage-stack > .yv-reader-section {
+    width: 100%;
+  }
+
+  /* Search detail pane gets a little more room */
+  .sidebar {
+    width: clamp(24rem, 28vw, 30rem);
+  }
+
+  /* Larger chapter-nav targets within thumb reach at the screen edges */
+  .yv-reader-footer-nav .yv-reader-chapter-nav-button {
+    min-height: 2.75rem;
+  }
+}
+
+/* ----- Book posture: device half-opened, hinge vertical ------------------
+   Detected via the Viewport Segments API (two side-by-side segments).
+   The reader aligns its columns to the physical pages so the crease
+   becomes the gutter: navigation on the left page, scripture on the
+   right page — nothing interactive sits under the hinge. */
+@media (horizontal-viewport-segments: 2) and (min-width: 721px) {
+  .app[data-active-tab="reader"] .yv-reader-body {
+    grid-template-columns:
+      calc(env(viewport-segment-width 0 0) - 0.85rem)
+      calc(env(viewport-segment-left 0 1) - env(viewport-segment-width 0 0))
+      calc(env(viewport-segment-width 0 1) - 0.85rem);
+  }
+
+  .app[data-active-tab="reader"] .yv-reader-resize-handle {
+    color: transparent;
+    pointer-events: none;
+  }
+
+  /* Map sidebar hugs the outer (right) page edge, clear of the hinge */
+  .app[data-active-tab="map"] .map-sidebar {
+    margin-left: 0.5rem;
+  }
+}
+
+/* ----- Tabletop / Flex mode: device bent like a laptop --------------------
+   Two vertically stacked viewport segments. The map canvas is confined
+   to the top segment (viewing) and the sidebar becomes a controls sheet
+   pinned inside the bottom segment (interaction). */
+@media (vertical-viewport-segments: 2) {
+  .app {
+    --app-header-height: 5.5rem;
+  }
+
+  .app.is-native {
+    --app-header-height: 4.25rem;
+  }
+
+  .app[data-active-tab="map"] .app-main {
+    flex: 0 0 auto;
+    height: calc(env(viewport-segment-height 0 0) - var(--app-header-height));
+    overflow: hidden;
+  }
+
+  .app[data-active-tab="map"] .map-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .app[data-active-tab="map"] .map-canvas-card,
+  .app[data-active-tab="map"] .map-canvas {
+    min-height: 0;
+  }
+
+  .app[data-active-tab="map"] .map-canvas {
+    flex: 1 1 auto;
+  }
+
+  .app[data-active-tab="map"] .map-sidebar {
+    position: fixed;
+    top: calc(env(viewport-segment-top 0 1) + 0.5rem);
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    z-index: 11;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    padding: 0.5rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--muted));
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
+    transform: none;
+  }
+
+  .app[data-active-tab="map"] .map-sidebar.closed {
+    width: auto;
+    max-width: none;
+    opacity: 0;
+    transform: translateY(0.4rem);
+    pointer-events: none;
+  }
+
+  .app[data-active-tab="map"] .map-sidebar-inner {
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* Keep app content clear of the gesture/nav bar on edge-to-edge devices */
+.app {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Touch devices: 44px minimum targets + immediate pressed feedback.
+   Scoped to coarse pointers so desktop/mouse layouts are untouched. */
+@media (pointer: coarse) {
+  .yv-reader-meta-icon-button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .yv-reader-meta-icon-button svg {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+
+  .theme-toggle {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .mobile-wheel-sheet-close {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .yv-reader-chapter-nav-button,
+  .mobile-reader-nav-pill {
+    min-height: 2.75rem;
+  }
+
+  .yv-chapter-pill {
+    min-height: 2.4rem;
+  }
+
+  .tab:active,
+  .theme-toggle:active,
+  .yv-reader-meta-icon-button:active,
+  .yv-reader-chapter-nav-button:active,
+  .mobile-reader-nav-pill:active {
+    transform: scale(0.97);
+  }
+}
+
+/* ----- Tablet / unfolded band (721–1199px): mobile-style reader chrome ------
+   Same chrome as the folded layout: the auto-hiding pill nav + tool bar
+   docked above the bottom tab bar. The static desktop footer is hidden
+   and the header keeps brand + actions grouped on the left. */
+@media (min-width: 721px) {
+  /* Header: keep brand + action buttons grouped on the left instead of
+     space-between spreading them across the header — they visibly jumped
+     as auth-gated buttons mounted. Search stays pinned to the right. */
+  .app-header h1 {
+    justify-content: flex-start;
+    gap: 0.75rem;
+    flex: 0 1 auto;
+  }
+
+  .header-actions {
+    flex: 0 0 auto;
+  }
+
+  .header-tools {
+    flex: 0 1 auto;
+    margin-left: auto;
+  }
+
+  .header-search-shell {
+    flex: 0 1 12rem;
+    min-width: 8rem;
+  }
+
+  /* Theme/settings/logout pinned to the far top-right: h1 is transparent
+     to layout so the logo and action cluster join the header's flex row
+     directly — logo first, tools/search next, actions last. */
+  .app-header h1 {
+    display: contents;
+  }
+
+  .app-header h1 .header-actions {
+    order: 3;
+    margin-left: 0.4rem;
+  }
+
+  .app-header .header-tools {
+    order: 2;
+    margin-left: auto;
+  }
+
+  /* The unfolded band uses the same mobile chrome (pill nav + tool bar
+     that hides on scroll down and returns on scroll up) as the folded
+     layout, so the side nav and static desktop footer are redundant. */
+  .yv-reader-nav,
+  .yv-reader-resize-handle {
+    display: none;
+  }
+
+  .yv-reader-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .yv-reader-desktop-footer {
+    display: none;
+  }
+
+  /* Clear the auto-hiding chrome so the last verses can scroll above it */
+  .yv-reader-passage-shell {
+    padding-bottom: calc(10.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Book posture: pin the fixed tab bar to the left page so no tab sits
+   under the hinge, and keep the reader + chrome on the right page. */
+@media (horizontal-viewport-segments: 2) and (min-width: 721px) {
+  .app .tabs {
+    left: 0;
+    right: auto;
+    width: env(viewport-segment-width 0 0);
+  }
+
+  /* Reader nav is hidden on this band — keep the passage and chrome on
+     the right page so scripture never flows under the hinge. */
+  .app[data-active-tab="reader"] .yv-reader-body {
+    grid-template-columns: env(viewport-segment-width 0 0) 0 minmax(0, 1fr);
+  }
+
+  .app[data-active-tab="reader"] .yv-reader-reader {
+    grid-column: 3;
+  }
+
+  .app[data-active-tab="reader"] .yv-reader-mobile-chrome {
+    left: env(viewport-segment-left 0 1);
+  }
+}
+
+/* ≥1200 book posture: tabs are still header tabs here, so center them on
+   the left page instead of pinning a bottom bar. */
+@media (horizontal-viewport-segments: 2) and (min-width: 1200px) {
+  .app .tabs {
+    left: calc(env(viewport-segment-width 0 0) / 2);
+    right: auto;
+    width: auto;
+  }
+}
+
+/* ============================================================
+   Detail sidebar — gold-standard pass
+   ============================================================ */
+.detail-hero-ref {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+}
+
+.detail-hero-ref strong {
+  color: var(--accent);
+}
+
+.detail-note-pill {
+  gap: 0.3rem;
+}
+
+.detail-hero-text {
+  font-size: 1.1rem;
+  line-height: 1.85;
+  margin-top: 0.8rem;
+}
+
+.detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+
+.detail-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.15rem;
+  padding: 0 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--muted));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.detail-action:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+  color: var(--accent);
+}
+
+.detail-action:active {
+  transform: scale(0.96);
+}
+
+.detail-action svg {
+  color: var(--accent);
+}
+
+.detail-action-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.detail-action-primary svg,
+.detail-action-primary:hover,
+.detail-action-primary:hover svg {
+  color: var(--text-on-accent);
+}
+
+.detail-action.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.detail-action-icon {
+  padding: 0;
+  width: 2.15rem;
+  justify-content: center;
+}
+
+.detail-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.detail-section-title svg {
+  color: var(--accent);
+}
+
+.detail-empty-icon {
+  display: block;
+  margin: 0 auto 0.7rem;
+  color: color-mix(in srgb, var(--accent) 60%, var(--text-muted));
+  opacity: 0.85;
+}
+
+.detail-related-card {
+  transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.detail-related-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--muted));
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+}
+
+.detail-card {
+  transition: border-color 160ms ease;
+}
+
+.detail-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--muted));
+}
+
+/* Compact icon actions inside saved/mark/note cards — replaces the chunky
+   .secondary buttons that broke the ref row layout. */
+.verse-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.verse-card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 130ms ease, background 130ms ease, border-color 130ms ease;
+}
+
+.verse-card-action:hover,
+.verse-card-action:active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent);
+}
+
+.verse-card-action.danger:hover,
+.verse-card-action.danger:active {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+/* Desktop/fine-pointer variant — large centered popup instead of the
+   touch bottom sheet. */
+.yv-note-editor-backdrop--center {
+  align-items: center;
+  padding: 1.5rem;
+}
+
+/* Verse notes use the same large window as the Forge logs. */
+.yv-note-editor--modal {
+  width: min(68rem, 96vw);
+  max-height: min(44rem, 88vh);
+  padding: 1.15rem 1.4rem 1.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--muted));
+  border-radius: 1.2rem;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.38);
+  gap: 0.8rem;
+  animation: yv-note-modal-in 180ms cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+@keyframes yv-note-modal-in {
+  from { transform: translateY(10px) scale(0.97); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.yv-note-editor--modal .yv-mark-sheet-heading {
+  font-size: 1.15rem;
+}
+
+.yv-note-editor--modal .yv-note-verse-preview {
+  font-size: 0.98rem;
+}
+
+.yv-note-editor--modal .yv-note-editor-text {
+  min-height: 12rem;
+  font-size: 1.05rem;
+}
+
+.yv-note-editor--modal .yv-note-editor-actions button {
+  min-height: 2.3rem;
+  padding: 0 1.05rem;
+}
+
+/* Note shortcut button beside the verse mark button on fine-pointer devices. */
+.yv-reader-verse-mark {
+  gap: 0.25rem;
+}
+
+.yv-reader-verse-note-button {
+  border-color: color-mix(in srgb, var(--accent-2) 55%, var(--muted));
+  background: color-mix(in srgb, var(--accent-2) 14%, var(--surface));
+}
+
+/* Kill the WebView's default blue tap flash inside the reader — the app's own
+   :active/hover/selected states provide the feedback instead. */
+.yv-reader,
+.yv-reader * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ----- Unfolded phones / small tablets: two-pane search ------------------
+   The ≤1199px single-column rules collapse .app-main to one column and hide
+   the detail sidebar. An unfolded foldable has room for the list+detail
+   split again — restore it for the search tab only. */
+@media (min-width: 721px) and (max-width: 1199px) {
+  .app[data-active-tab="search"] .app-main {
+    flex-direction: row;
+    overflow: hidden;
+  }
+
+  .app[data-active-tab="search"] .panel {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 1rem;
+  }
+
+  .app[data-active-tab="search"] .verse-sidebar {
+    display: flex;
+    width: clamp(19rem, 42vw, 25rem);
+    flex: none;
+    border-left: 1px solid var(--muted);
+    border-top: none;
+    overflow-y: auto;
+  }
+}
+
+/* Book posture on the search tab: the hinge becomes the gutter — verse list
+   on the left page, detail pane exactly on the right page. */
+@media (horizontal-viewport-segments: 2) and (min-width: 721px) {
+  .app[data-active-tab="search"] .app-main {
+    flex-direction: row;
+    overflow: hidden;
+  }
+
+  .app[data-active-tab="search"] .panel {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .app[data-active-tab="search"] .verse-sidebar {
+    display: flex;
+    width: env(viewport-segment-width 0 1);
+    flex: none;
+    border-left: none;
+    border-top: none;
+    overflow-y: auto;
+  }
+}
+
+/* Journey player overlay (Wayfinder tab) */
+.journey-player {
+  position: absolute;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: min(34rem, calc(100% - 2rem));
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+.journey-player-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+.journey-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.journey-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-2) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-2) 30%, transparent);
+  color: var(--accent-2);
+}
+.journey-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.journey-btn.journey-play {
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 0.72rem;
+}
+.journey-btn.journey-play:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: transparent;
+}
+.journey-track-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.journey-track {
+  position: relative;
+  height: 1.4rem;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.journey-track-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.journey-track-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 300ms ease;
+}
+.journey-dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--muted) 85%, var(--text));
+  border: 1px solid var(--surface);
+  transition: transform 160ms ease, background 160ms ease;
+}
+.journey-dot.passed {
+  background: var(--accent);
+}
+.journey-dot.active {
+  background: var(--accent-2);
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-2) 20%, transparent);
+}
+.journey-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.journey-meta-ref {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+.journey-meta-sub {
+  font-size: 0.68rem;
+  color: var(--text);
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .journey-track-fill,
+  .journey-dot {
+    transition: none;
+  }
+}
+
+.journey-meta-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1;
+}
+.journey-meta-text {
+  font-size: 0.7rem;
+  color: var(--text);
+  opacity: 0.75;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 26rem;
+}
+.journey-read {
+  flex-shrink: 0;
+  align-self: center;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.32rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.journey-read:hover {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.votd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-2) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--surface));
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.votd-pill:hover {
+  border-color: var(--accent-2);
+}
+.votd-pill img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+@media (max-width: 720px) {
+  .journey-meta-text {
+    display: none;
+  }
+  .journey-player {
+    width: calc(100% - 1rem);
+    bottom: 0.5rem;
+    padding: 0.45rem 0.55rem;
+    gap: 0.5rem;
+  }
+}
+
+/* Browse mode: version → book → chapter → verse drill-down (Wayfinder) */
+.browse-rail {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: min(38rem, calc(100% - 1.5rem));
+  padding: 0.55rem 0.75rem 0.5rem;
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 75%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+.browse-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.browse-crumb {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.1rem 0.15rem;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.browse-crumb:hover {
+  text-decoration: underline;
+}
+.browse-crumb.active,
+.browse-crumb-current {
+  color: var(--text);
+  cursor: default;
+}
+.browse-crumb.active:hover {
+  text-decoration: none;
+}
+.browse-sep {
+  color: var(--text);
+  opacity: 0.4;
+  font-size: 0.8rem;
+}
+.browse-items {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding-bottom: 0.15rem;
+  scrollbar-width: thin;
+}
+.browse-chip {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.browse-chip:hover {
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--surface));
+}
+.browse-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--accent);
+}
+.browse-chip.dim,
+.browse-version-item.dim {
+  opacity: 0.45;
+}
+.browse-chip.dim:hover,
+.browse-version-item.dim:hover {
+  opacity: 0.85;
+}
+.browse-hint {
+  font-size: 0.68rem;
+  color: var(--text);
+  opacity: 0.55;
+  display: flex;
+  align-items: center;
+  min-height: 1.1rem;
+}
+.browse-version-wrap {
+  position: relative;
+}
+.browse-version-menu {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 50000000;
+  width: min(17rem, 80vw);
+  border-radius: 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.browse-version-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.55rem 0.7rem;
+  border: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  outline: none;
+}
+.browse-version-list {
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.browse-version-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.browse-version-item:hover {
+  background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+}
+.browse-version-item.active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.browse-version-empty {
+  padding: 0.7rem;
+  font-size: 0.75rem;
+  color: var(--text);
+  opacity: 0.6;
+  text-align: center;
+}
+/* Rail level cards — anchored crumbs that open the same styled cards as the
+   top-right translation menu, but upward since the rail sits at the bottom. */
+.browse-crumb-menu {
+  position: relative;
+  display: inline-flex;
+}
+.browse-crumb-pick {
+  border-radius: 0.4rem;
+  padding: 0.15rem 0.35rem;
+}
+.browse-crumb-pick.open {
+  color: var(--accent);
+}
+.rail-menu {
+  top: auto;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+}
+.rail-menu-wide {
+  width: min(24rem, 90vw);
+}
+.rail-menu-scroll {
+  padding: 0.4rem 0.5rem;
+}
+.rail-menu-cap {
+  display: block;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  padding: 0.35rem 0.15rem 0.2rem;
+}
+.rail-book-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.2rem;
+}
+.rail-book {
+  border: none;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.72rem;
+  text-align: left;
+  padding: 0.3rem 0.45rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-tap-highlight-color: transparent;
+}
+.rail-book:hover {
+  background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+}
+.rail-book.active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.rail-ch-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 0.2rem;
+}
+.rail-ch {
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.3rem 0;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rail-ch:hover {
+  border-color: var(--accent-2);
+}
+.rail-ch.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.rail-menu-foot {
+  display: flex;
+  gap: 0.3rem;
+  padding: 0.4rem 0.5rem;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.rail-menu-footbtn {
+  flex: 1;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.32rem 0.4rem;
+  cursor: pointer;
+}
+.rail-menu-footbtn:hover {
+  border-color: var(--accent-2);
+}
+.rail-menu-footbtn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 720px) {
+  .browse-rail {
+    bottom: 0.5rem;
+    width: calc(100% - 0.75rem);
+    padding: 0.4rem 0.55rem 0.4rem;
+  }
+  .browse-version-menu {
+    left: auto;
+    right: 0;
+  }
+}
+
+/* Wayfinder stage: 3D map as the centerpiece, everything else floats around it */
+.wayfinder-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden;
+  border-radius: 0.9rem;
+}
+.wayfinder-scene {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, transparent), var(--bg));
+}
+.wayfinder-hud {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.6rem;
+  right: 0.6rem;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: none;
+}
+.wayfinder-hud > * {
+  pointer-events: auto;
+}
+.wayfinder-hud-left,
+.wayfinder-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.wayfinder-hud-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.wayfinder-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  color: var(--text);
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.wayfinder-hud-btn:hover,
+.wayfinder-hud-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+.wf-toggle {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.wf-toggle:hover {
+  border-color: var(--accent-2);
+}
+.wf-toggle.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+.wayfinder-dock {
+  position: absolute;
+  top: 4rem;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  width: min(21rem, calc(100% - 1.2rem));
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  padding: 0.65rem;
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transform: translateX(calc(-100% - 1.5rem));
+  transition: transform 240ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  scrollbar-width: thin;
+}
+.wayfinder-dock.open {
+  transform: translateX(0);
+}
+.wayfinder-edge-tab {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.85rem 0.32rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-left: none;
+  border-radius: 0 0.65rem 0.65rem 0;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--text);
+  cursor: pointer;
+}
+.wayfinder-edge-tab:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wayfinder-edge-tab-chev {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.wayfinder-edge-tab-label {
+  writing-mode: vertical-rl;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.wayfinder-detail {
+  position: absolute;
+  top: 4rem;
+  right: 0.6rem;
+  bottom: 0.6rem;
+  width: min(23rem, calc(100% - 1.2rem));
+  z-index: 40;
+  overflow-y: auto;
+  padding: 0.9rem;
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  scrollbar-width: thin;
+}
+.wayfinder-detail-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
+}
+.wayfinder-detail-close:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 720px) {
+  .wayfinder-hud {
+    top: 0.4rem;
+    left: 0.4rem;
+    right: 0.4rem;
+    gap: 0.35rem;
+  }
+  .wayfinder-hud-title {
+    display: none;
+  }
+  .wayfinder-dock {
+    top: auto;
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    width: auto;
+    max-height: 55%;
+    transform: translateY(calc(100% + 1.5rem));
+  }
+  .wayfinder-dock.open {
+    transform: translateY(0);
+  }
+  .wayfinder-detail {
+    top: auto;
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    width: auto;
+    max-height: 62%;
+  }
+}
+
+/* Star card stack: the pinned selected card with an optional hover "peek"
+   card below it — fixed position keeps them still (and clickable) no matter
+   where the camera flies */
+.star-card-stack {
+  position: absolute;
+  /* sits below the floating wayfinder-hud bar (top 0.6rem + ~2.8rem tall) */
+  top: 3.7rem;
+  right: 0.75rem;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: stretch;
+  /* Fixed stack width — the pinned card and the peek card match exactly. */
+  width: min(24rem, calc(100vw - 1.5rem));
+}
+.star-card-stack .star-card {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.star-card-dock {
+  position: static;
+}
+/* Person story card — the stage-level dock that opens when a person is
+   picked from the Atlas list. Bottom-center keeps it clear of the scene's
+   top-right card stack; capped height keeps the timeline scrollable. */
+.person-story-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 0.75rem;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(26rem, calc(100vw - 1.5rem));
+  max-height: 54%;
+  overflow-y: auto;
+}
+.person-story-dock .star-card {
+  width: 100%;
+  max-width: none;
+}
+/* Ambient verse whisper — a scripture fragment that breathes in at the
+   field's edge every few minutes, then drifts away. Clicking selects its
+   star. Lifetime is driven by the animation; onAnimationEnd dismisses. */
+.ambient-whisper {
+  position: absolute;
+  left: 1.1rem;
+  bottom: 1.1rem;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-width: min(24rem, 70vw);
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--amber, #c8955a) 40%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  animation: ambient-whisper-breathe 9s ease forwards;
+  pointer-events: auto;
+}
+.ambient-whisper-text {
+  font-size: 0.78rem;
+  font-style: italic;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ambient-whisper-ref {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+/* TEMP: ambient event trigger bar — bottom-right corner, for tuning. */
+.ambient-fx {
+  position: absolute;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  z-index: 36;
+  display: flex;
+  gap: 0.3rem;
+}
+.ambient-fx button {
+  width: 1.9rem;
+  height: 1.9rem;
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.ambient-fx button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+/* Level-dive flash — the quick zoom-through pulse when drilling from one
+   "place" into the next (version → books → chapters → verses). */
+.wayfinder-dive {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  animation: wayfinder-dive 0.7s ease-out forwards;
+}
+.wayfinder-dive.dark {
+  background: radial-gradient(circle at 50% 50%, rgba(255, 236, 190, 0.5) 0%, rgba(180, 140, 80, 0.18) 38%, transparent 68%);
+}
+.wayfinder-dive.light {
+  background: radial-gradient(circle at 50% 50%, rgba(255, 248, 228, 0.75) 0%, rgba(190, 150, 90, 0.25) 38%, transparent 68%);
+}
+@keyframes wayfinder-dive {
+  0% { opacity: 0.9; transform: scale(0.55); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+@keyframes ambient-whisper-breathe {
+  0% { opacity: 0; transform: translateY(8px); }
+  8% { opacity: 1; transform: translateY(0); }
+  82% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-6px); }
+}
+/* Verse cards get a wider dock than the compact star cards — scripture
+   text needs the room to breathe. Doubled class beats --wide's 24rem on
+   linked-verse satellites that carry both modifiers. */
+.star-card.star-card--verse {
+  max-width: min(16rem, calc(100vw - 1rem));
+}
+/* The stack itself widens when the pinned or peeked card is a verse — the
+   24rem compact measure is for metadata, not scripture. */
+.star-card-stack:has(.star-card--verse) {
+  width: min(16rem, calc(100vw - 1.5rem));
+}
+/* Halve the verse card footprint — tighter type and padding than the
+   metadata cards, scripture still reads fine at this measure. */
+.star-card--verse .star-card-detail {
+  font-size: 0.66rem;
+  line-height: 1.4;
+}
+.star-card.star-card--verse {
+  padding: 0.5rem 0.6rem;
+}
+@media (max-width: 640px) {
+  .star-card-stack {
+    /* the hud wraps to two rows on narrow screens */
+    top: 5.4rem;
+    right: 0.5rem;
+    left: 0.5rem;
+    width: auto;
+    align-items: stretch;
+  }
+  .star-card-dock {
+    display: flex;
+    justify-content: center;
+  }
+}
+/* The peek card — hovered-star details while a selection is pinned. Slightly
+   smaller and translucent so it reads as "preview", not a second selection. */
+.star-card-peek .star-card {
+  max-height: min(38vh, 20rem);
+  opacity: 0.94;
+  border-style: dashed;
+}
+.star-card {
+  position: relative;
+  min-width: 14rem;
+  max-width: 19rem;
+  max-height: min(82vh, 38rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.75rem;
+  background: rgba(10, 14, 26, 0.88);
+  border: 1px solid;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 18px rgba(140, 160, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+  font-family: inherit;
+}
+.star-card.light {
+  background: rgba(255, 250, 242, 0.95);
+  box-shadow: 0 10px 26px rgba(77, 58, 28, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+/* Ember cards carry descriptions, wiki extracts and story timelines — they
+   get a wider dock than the compact star cards. */
+.star-card--wide {
+  max-width: min(24rem, calc(100vw - 1rem));
+  max-height: min(92vh, 52rem);
+}
+.star-card-kind {
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  opacity: 0.9;
+  padding-right: 1.2rem;
+}
+.star-card-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f2f4ff;
+  margin-top: 0.1rem;
+  line-height: 1.2;
+}
+.star-card.light .star-card-title {
+  color: #1a2033;
+}
+.star-card-detail {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: rgba(235, 238, 255, 0.78);
+  margin-top: 0.35rem;
+}
+.star-card.light .star-card-detail {
+  color: rgba(30, 38, 60, 0.8);
+}
+.star-card-read {
+  margin-top: 0.5rem;
+  margin-right: 0.4rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 0.22rem 0.5rem;
+  border-radius: 0.45rem;
+  border: 1px solid;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.star-card-read:hover {
+  background: rgba(140, 160, 255, 0.12);
+}
+.star-card-close {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.35rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(235, 238, 255, 0.6);
+  font-size: 0.95rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.star-card.light .star-card-close {
+  color: rgba(30, 38, 60, 0.6);
+}
+.star-card-close:hover {
+  color: #fff;
+}
+.star-card.light .star-card-close:hover {
+  color: #1a2033;
+}
+
+/* Nearest-related hint chips floating at neighboring stars */
+.star-chip {
+  transform: translate(-50%, 130%);
+  font-size: 0.6rem;
+  font-weight: 600;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid;
+  background: rgba(10, 14, 26, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 120ms ease, box-shadow 120ms ease;
+  pointer-events: auto;
+  font-family: inherit;
+}
+.star-chip:hover {
+  opacity: 1;
+  box-shadow: 0 0 10px rgba(140, 160, 255, 0.35);
+}
+.star-chip.light {
+  background: rgba(255, 250, 242, 0.92);
+  box-shadow: 0 2px 8px rgba(77, 58, 28, 0.22);
+}
+.star-chip.light:hover {
+  box-shadow: 0 0 10px rgba(150, 96, 30, 0.4);
+}
+
+.star-card-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  margin: 4px 0 2px;
+  border: 1px solid rgba(255, 224, 160, 0.35);
+}
+
+.browse-return {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  font-weight: 700;
+}
+
+/* The return trail gets its own row in the rail — a labeled, horizontally
+   scrollable strip of numbered waypoint pills joined by faint lines. */
+.browse-trail-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-top: 0.3rem;
+  margin-top: 0.3rem;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.browse-trail-hint {
+  flex: none;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  opacity: 0.75;
+}
+.browse-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 0.1rem;
+}
+.browse-trail-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--accent-2);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.15rem 0.55rem 0.15rem 0.35rem;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.browse-trail-star:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+}
+.browse-trail-star:not(:first-child) {
+  position: relative;
+}
+.browse-trail-star .browse-trail-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-size: 0.62rem;
+  flex: none;
+}
+.browse-trail-star .browse-trail-dot {
+  color: var(--accent);
+  font-size: 0.65rem;
+  flex: none;
+}
+.browse-trail-star.latest {
+  border-color: var(--accent);
+}
+.browse-trail-star.latest .browse-trail-dot {
+  text-shadow: 0 0 6px var(--accent);
+}
+.browse-trail-star .browse-trail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 8.5rem;
+}
+.browse-trail-star:hover .browse-trail-label {
+  text-decoration: underline;
+}
+
+/* Guided-journey dots are buttons — neutralize default button chrome. */
+.journey-dot-btn {
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.journey-dot-btn:hover {
+  transform: translate(-50%, -50%) scale(1.4);
+}
+.bubble-list-item.active {
+  outline: 1px solid var(--accent);
+  background: var(--surface);
+}
+
+/* Version-card extras: John 3:16 sample + translation compare */
+.ver-extra {
+  margin-top: 0.5rem;
+  border-top: 1px solid rgba(150, 160, 220, 0.25);
+  padding-top: 0.45rem;
+}
+.ver-sample-ref {
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(235, 238, 255, 0.55);
+}
+.star-card.light .ver-sample-ref {
+  color: rgba(30, 38, 60, 0.55);
+}
+.ver-sample-text {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  font-style: italic;
+  color: rgba(235, 238, 255, 0.82);
+  margin-top: 0.25rem;
+}
+.star-card.light .ver-sample-text {
+  color: rgba(30, 38, 60, 0.85);
+}
+.ver-compare-btn {
+  margin-top: 0.45rem;
+  font-size: 0.66rem;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 214, 130, 0.5);
+  background: transparent;
+  color: rgba(255, 214, 130, 0.9);
+  cursor: pointer;
+}
+.ver-compare-btn:hover {
+  background: rgba(255, 214, 130, 0.12);
+}
+.star-card.light .ver-compare-btn {
+  border-color: rgba(160, 110, 30, 0.6);
+  color: rgba(160, 110, 30, 0.95);
+}
+.ver-compare-cols {
+  display: flex;
+  gap: 0.7rem;
+  margin-top: 0.3rem;
+}
+.ver-compare-col {
+  flex: 1;
+  min-width: 0;
+}
+.ver-compare-abbr {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(255, 214, 130, 0.9);
+}
+.star-card.light .ver-compare-abbr {
+  color: rgba(160, 110, 30, 0.95);
+}
+/* Translation profile — year · philosophy · family · language on the
+   version star card. */
+.ver-profile {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(255, 214, 130, 0.8);
+  margin-bottom: 0.4rem;
+}
+.star-card.light .ver-profile {
+  color: rgba(150, 100, 24, 0.95);
+}
+.ver-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+.ver-action-btn {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 0.28rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 214, 130, 0.4);
+  background: transparent;
+  color: rgba(235, 238, 255, 0.85);
+  cursor: pointer;
+}
+.ver-action-btn:hover {
+  border-color: rgba(255, 214, 130, 0.7);
+  color: rgba(255, 214, 130, 0.95);
+}
+.ver-action-btn.pinned {
+  border-color: rgba(255, 214, 130, 0.65);
+  color: rgba(255, 214, 130, 0.95);
+  background: rgba(255, 214, 130, 0.12);
+}
+.star-card.light .ver-action-btn {
+  border-color: rgba(150, 100, 24, 0.4);
+  color: rgba(30, 38, 60, 0.85);
+}
+.star-card.light .ver-action-btn:hover {
+  border-color: rgba(150, 100, 24, 0.75);
+  color: rgba(150, 100, 24, 0.95);
+}
+.star-card.light .ver-action-btn.pinned {
+  border-color: rgba(150, 100, 24, 0.7);
+  color: rgba(150, 100, 24, 0.95);
+  background: rgba(150, 100, 24, 0.1);
+}
+.ver-compare-hint {
+  margin-top: 0.3rem;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(235, 238, 255, 0.5);
+}
+.star-card.light .ver-compare-hint {
+  color: rgba(30, 38, 60, 0.55);
+}
+
+.map-pulse {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.map-pulse-dot,
+.map-pulse-ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.map-pulse-dot {
+  width: 14px;
+  height: 14px;
+  background: var(--pulse-color, #d7be7d);
+  box-shadow: 0 0 16px var(--pulse-color, #d7be7d);
+  animation:
+    map-pulse-dot-in 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both,
+    map-pulse-dot-breathe 2.8s ease-in-out 0.7s infinite;
+}
+
+.map-pulse-ring {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid var(--pulse-color, #d7be7d);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--pulse-color, #d7be7d) 55%, transparent);
+  opacity: 0;
+  animation: map-pulse-ring 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.map-pulse-halo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--pulse-color, #d7be7d);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  animation: map-pulse-halo 2.8s ease-out 1.4s infinite;
+}
+
+.map-pulse-ring-2 { animation-delay: 0.55s; }
+.map-pulse-ring-3 { animation-delay: 1.1s; }
+
+@keyframes map-pulse-ring {
+  0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(7.5); opacity: 0; }
+}
+
+@keyframes map-pulse-halo {
+  0% { transform: translate(-50%, -50%) scale(1.1); opacity: 0.5; }
+  100% { transform: translate(-50%, -50%) scale(3.4); opacity: 0; }
+}
+
+@keyframes map-pulse-dot-in {
+  from { transform: translate(-50%, -50%) scale(0); }
+  to { transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes map-pulse-dot-breathe {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.22); }
+}
+
+/* Trail stop markers — tiny numbered waypoint dots along the dust. The event
+   name stays hidden until the marker is hovered or it's the active stop, so
+   a long trail reads as a route map, not a wall of floating labels. */
+.trail-stop-marker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: rgba(6, 10, 24, 0.72);
+  box-shadow: 0 0 7px rgba(0, 0, 0, 0.55), 0 0 4px currentColor;
+  cursor: default;
+  pointer-events: auto;
+}
+.trail-stop-marker .trail-stop-num {
+  font-size: 0.5rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.trail-stop-marker .trail-stop-tag {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.35rem);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.55rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: inherit;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.8);
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+}
+.trail-stop-marker:hover .trail-stop-tag,
+.trail-stop-marker.active .trail-stop-tag {
+  opacity: 1;
+}
+.trail-stop-marker.active {
+  box-shadow: 0 0 10px currentColor, 0 0 5px currentColor;
+  transform: scale(1.25);
+}
+.network-scene-shell.light .trail-stop-marker {
+  background: rgba(255, 250, 242, 0.92);
+  box-shadow: 0 0 5px rgba(77, 58, 28, 0.35), 0 0 4px currentColor;
+}
+.network-scene-shell.light .trail-stop-marker .trail-stop-tag {
+  text-shadow: 0 1px 3px rgba(255, 250, 242, 0.95), 0 0 6px rgba(255, 250, 242, 0.85);
+}
+
+/* Clear-session-trail button at the end of the trail row. */
+.browse-trail-clear {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  line-height: 1;
+  padding: 0.22rem 0.45rem;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 120ms ease, border-color 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.browse-trail-clear:hover {
+  opacity: 1;
+  border-color: var(--accent);
+}
+
+/* Footsteps/trails menu in the HUD — trail-type toggles, per-stop removal,
+   and the save-as-path action, reusing the version-menu shell. */
+.trail-menu {
+  left: auto;
+  right: 0;
+  width: min(19rem, 86vw);
+}
+.trail-menu-toggles {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.trail-menu-toggle {
+  flex: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.28rem 0.4rem;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, border-color 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.trail-menu-toggle.on {
+  opacity: 1;
+  border-color: var(--accent);
+}
+.trail-menu-list {
+  max-height: 12rem;
+}
+.trail-menu-stop {
+  display: flex;
+  align-items: center;
+}
+.trail-menu-stop-label {
+  flex: 1;
+  text-align: left;
+  padding: 0.45rem 0.3rem 0.45rem 0.7rem;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.trail-menu-stop-label:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.trail-menu-stop-del {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.72rem;
+  padding: 0.45rem 0.6rem;
+  cursor: pointer;
+  opacity: 0.6;
+}
+.trail-menu-stop-del:hover {
+  opacity: 1;
+}
+.trail-menu-actions {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.trail-menu-action {
+  flex: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.35rem 0.4rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.trail-menu-action:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.trail-menu-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.trail-menu-action.danger {
+  color: #e08080;
+}
+.trail-menu-actions input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.75rem;
+  padding: 0.35rem 0.5rem;
+  outline: none;
+}
+/* Saved-path rows inside the Journeys dock section. */
+.trail-saved-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+.trail-saved-row .bubble-list-item {
+  flex: 1;
+}
+.trail-saved-del {
+  flex: none;
+  align-self: center;
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.75rem;
+  padding: 0.3rem 0.45rem;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.trail-saved-del:hover {
+  opacity: 1;
+}
+.trail-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  margin-right: 0.3rem;
+  box-shadow: 0 0 6px currentColor;
+  vertical-align: baseline;
+}
+.trail-menu-note {
+  margin: 0;
+  padding: 0.35rem 0.7rem 0.55rem;
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: var(--accent-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+/* Journey group captions inside the dock accordion. */
+.journey-group-head {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  opacity: 0.75;
+  margin: 0.55rem 0 0.15rem 0.15rem;
+}
+.journey-group-head:first-child {
+  margin-top: 0;
+}
+
+/* ── The Forge — sermon studio ─────────────────────────────────────────── */
+.forge {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 1rem 1.25rem;
+  overflow: hidden;
+}
+.forge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.9rem;
+}
+.forge-head h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.forge-head p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--accent-2);
+}
+.forge-body {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+  min-height: 0;
+}
+.forge-list {
+  width: 17rem;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  overflow-y: auto;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+}
+.forge-new {
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.6rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-new:hover {
+  border-color: var(--accent);
+}
+.forge-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0.7rem 0.8rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-item.active {
+  border-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 9%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+.forge-item-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.forge-item small {
+  font-size: 0.72rem;
+  color: var(--accent-2);
+}
+.forge-empty {
+  font-size: 0.78rem;
+  color: var(--accent-2);
+  opacity: 0.8;
+  margin: 0.5rem 0;
+}
+.forge-editor {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.forge-title {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.6rem 0.75rem;
+  outline: none;
+}
+.forge-title:focus {
+  border-color: var(--accent);
+}
+.forge-block {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.8rem;
+  background: var(--surface);
+  padding: 0.85rem 0.95rem;
+}
+.forge-block h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+}
+.forge-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.forge-block-head h3 {
+  margin: 0;
+}
+/* Right-side tool cluster — keeps sort/outline/seed as one group so
+   space-between can't scatter them across the header. */
+.forge-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.forge-seed {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.45rem;
+  background: var(--surface);
+  color: var(--accent-2);
+  font-size: 0.7rem;
+  padding: 0.25rem 0.4rem;
+  max-width: 12rem;
+}
+.forge-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  padding: 0.5rem 0.65rem;
+  outline: none;
+}
+.forge-search:focus {
+  border-color: var(--accent);
+}
+/* Add-stop bar — the scripture search and the text-note button sit side by
+   side since both append a stop to the trail. */
+.forge-addbar {
+  display: flex;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+.forge-addbar .forge-search {
+  flex: 1;
+  min-width: 0;
+}
+.forge-addnote {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--amber) 14%, var(--surface));
+  color: var(--amber);
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 0 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-addnote:hover {
+  background: color-mix(in srgb, var(--amber) 24%, var(--surface));
+  border-color: var(--amber);
+}
+.forge-results {
+  margin-top: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.55rem;
+  overflow: hidden;
+}
+.forge-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 0.45rem 0.65rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-result:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.forge-result span {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.forge-result small {
+  font-size: 0.68rem;
+  color: var(--accent-2);
+}
+/* The trail block is now the center dock — it wraps the sermon meta
+   header and stretches flush with the flanking list/notes panels. */
+.forge-trailblock {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 16rem;
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  border-color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.forge-trailblock .forge-block-head {
+  border-top: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+}
+.forge-trail {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0 0.25rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1;
+  min-height: 8rem;
+  overflow-y: auto;
+}
+.forge-stop {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.45rem;
+}
+.forge-stop-label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  padding: 0.25rem 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-stop-num {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+  font-size: 0.62rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
+.forge-stop-actions {
+  display: flex;
+  gap: 0.1rem;
+}
+.forge-stop-actions button {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.7rem;
+  padding: 0.2rem 0.3rem;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.forge-stop-actions button:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--accent);
+}
+.forge-stop-actions button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.forge-notes {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  font-family: inherit;
+  line-height: 1.6;
+  padding: 0.6rem 0.7rem;
+  resize: vertical;
+  outline: none;
+}
+.forge-notes:focus {
+  border-color: var(--accent);
+}
+/* Compact icon toolbar — sermon actions sit inline with the title. */
+.forge-meta-top {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+.forge-meta-top .forge-title { flex: 1; min-width: 0; }
+.forge-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 0.3rem;
+  flex: none;
+}
+.forge-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--accent-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-act svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.forge-act:hover:not(:disabled) {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+.forge-act.primary {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+}
+.forge-act.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+  border-color: var(--amber);
+}
+.forge-act.danger:hover:not(:disabled) {
+  color: #e08080;
+  border-color: #e08080;
+}
+.forge-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.forge-delete:hover {
+  color: #e08080;
+  border-color: #e08080;
+}
+/* Persistent Notes & Thoughts rail — visible next to the editor on wide
+   screens; entries drag onto the trail to fill stop notes / add stops. */
+.forge-notesrail {
+  width: 19rem;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+}
+.forge-notesrail-cap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0 0.15rem;
+}
+.forge-notesrail-cap span {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--amber);
+}
+.forge-notesrail-cap small {
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: var(--accent-2);
+}
+.forge-notesrail-search {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--text);
+  font-size: 0.74rem;
+  padding: 0.42rem 0.6rem;
+  outline: none;
+}
+.forge-notesrail-search:focus {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.forge-notesrail-search::placeholder {
+  color: var(--accent-2);
+  opacity: 0.75;
+}
+.forge-notesrail-group {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.forge-notesrail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-right: 0.15rem;
+}
+.forge-notesrail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.1rem;
+}
+.forge-notesrail-head span {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.forge-notesrail-head button {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 16%, var(--surface));
+  color: var(--amber);
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-notesrail-head button:hover {
+  background: color-mix(in srgb, var(--amber) 26%, var(--surface));
+  border-color: var(--amber);
+}
+.forge-note-card {
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.55rem;
+  padding: 0.5rem 0.6rem;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  cursor: grab;
+  transition: border-color 0.15s ease;
+}
+.forge-note-card:hover { border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+.forge-note-card:active { cursor: grabbing; }
+.forge-note-title {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--text);
+}
+.forge-note-card p {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.forge-note-card time {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+}
+.forge-note-pill {
+  display: inline-block;
+  margin-bottom: 0.3rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  color: var(--amber);
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+.forge-block.logdrop {
+  border-color: var(--amber);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent), 0 0 1rem color-mix(in srgb, var(--amber) 12%, transparent);
+}
+@media (max-width: 1100px) {
+  .forge-notesrail { display: none; }
+}
+@media (max-width: 720px) {
+  .forge-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .forge-list {
+    width: 100%;
+    flex: none;
+    max-height: 13rem;
+  }
+  .forge-editor {
+    overflow: visible;
+    max-width: none;
+  }
+}
+
+/* Wayfinder right-click menu — verse actions under the cursor. */
+.wf-ctx-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 10.5rem;
+  border-radius: 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  padding: 0.3rem 0;
+}
+.wf-ctx-ref {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  padding: 0.3rem 0.75rem 0.4rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  margin-bottom: 0.25rem;
+}
+.wf-ctx-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  padding: 0.45rem 0.75rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.wf-ctx-menu button:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.wf-ctx-menu .wf-ctx-danger {
+  color: var(--danger);
+}
+.wf-ctx-menu .wf-ctx-danger:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+/* "Editing entry" state in the log composer. */
+.forge-log-editing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+  padding: 0.22rem 0.55rem;
+}
+.forge-log-editing button {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+.forge-log-editing button:hover {
+  color: var(--danger);
+}
+
+/* Add-to-sermon picker modal. */
+.sermon-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+}
+.sermon-picker {
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: min(28rem, calc(100vh - 4rem));
+  display: flex;
+  flex-direction: column;
+  border-radius: 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.sermon-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 0.8rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.sermon-picker-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+}
+.sermon-picker-heading svg {
+  color: var(--accent);
+}
+.sermon-picker-ref {
+  font-size: 0.72rem;
+  color: var(--accent-2);
+}
+.sermon-picker-close {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  cursor: pointer;
+  padding: 0.25rem;
+  display: grid;
+  place-items: center;
+}
+.sermon-picker-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sermon-picker-empty {
+  margin: 0.7rem 0.4rem;
+  font-size: 0.78rem;
+  color: var(--accent-2);
+}
+.sermon-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--text);
+  padding: 0.5rem 0.65rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sermon-picker-item:hover {
+  border-color: var(--accent);
+}
+.sermon-picker-item-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.sermon-picker-item small {
+  font-size: 0.68rem;
+  color: var(--accent-2);
+}
+.sermon-picker-newbtn {
+  margin: 0.4rem;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.55rem;
+  cursor: pointer;
+}
+.sermon-picker-inbox {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.sermon-picker-inbox svg {
+  vertical-align: -1px;
+  margin-right: 0.25rem;
+  color: var(--accent);
+}
+.sermon-picker-week {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--accent);
+}
+.sermon-picker-series {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sermon-picker-series-cap {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  padding: 0.45rem 0.35rem 0.1rem;
+}
+.forge-section-cap {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+  padding: 0.45rem 0.2rem 0.15rem;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  margin-top: 0.3rem;
+}
+.forge-stop-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.25rem;
+}
+.forge-stop-section {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  padding: 0.2rem 0.45rem;
+}
+.forge-stop-section:focus {
+  outline: none;
+  border-color: var(--accent);
+  color: var(--text);
+}
+.forge-move-to {
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.4rem;
+  background: var(--surface);
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  padding: 0.2rem 0.35rem;
+  cursor: pointer;
+}
+.forge-duplicate {
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+}
+.forge-duplicate:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.forge-new-wrap {
+  position: relative;
+  flex: 1;
+}
+.forge-new-wrap .forge-new {
+  width: 100%;
+}
+.forge-new-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  left: 0;
+  right: 0;
+  z-index: 50000000;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.35rem;
+  border-radius: 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+.forge-new-menu button {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  text-align: left;
+  border: none;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  padding: 0.5rem 0.6rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.forge-new-menu button:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.forge-new-menu button small {
+  font-size: 0.68rem;
+  color: var(--accent-2);
+}
+.forge-item-renaming {
+  padding: 0.3rem 0.45rem;
+}
+.forge-rename {
+  width: 100%;
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 0.35rem 0.45rem;
+}
+.forge-rename:focus {
+  outline: none;
+}
+.forge-undo {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+  font-size: 0.8rem;
+  color: var(--text);
+}
+.forge-undo button {
+  border: none;
+  border-radius: 0.45rem;
+  background: var(--accent);
+  color: var(--accent-contrast, #fff);
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+}
+/* Timestamped log entries for Notes & Thoughts */
+.forge-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.forge-log-searchrow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.forge-log-search {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--text);
+  font-size: 0.78rem;
+  padding: 0.42rem 0.6rem;
+  outline: none;
+}
+.forge-log-search:focus {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.forge-log-search::placeholder {
+  color: var(--accent-2);
+  opacity: 0.75;
+}
+.forge-log-searchcount {
+  flex: none;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--accent-2);
+}
+.forge-log-titleinput {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.42rem 0.6rem;
+  outline: none;
+}
+.forge-log-titleinput:focus {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.forge-log-titleinput::placeholder {
+  color: var(--accent-2);
+  opacity: 0.75;
+}
+.forge-log-title {
+  margin-bottom: 0.2rem;
+  font-size: 0.84rem;
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--text);
+}
+.forge-log-count {
+  margin-left: 0.45rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  color: var(--accent-2);
+}
+.forge-log-entry {
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+.forge-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+.forge-log-head time {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+}
+.forge-log-del {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 0 0.1rem;
+  opacity: 0.6;
+}
+.forge-log-del:hover {
+  opacity: 1;
+}
+.forge-log-move-wrap {
+  position: relative;
+  align-self: center;
+}
+.forge-log-move-btn {
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.22rem 0.6rem;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.forge-log-move-btn:hover,
+.forge-log-move-btn.open {
+  opacity: 1;
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.forge-log-move-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+}
+.forge-log-move-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 11rem;
+  max-width: 16rem;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+}
+.forge-log-move-cap {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0.25rem 0.45rem 0.3rem;
+}
+.forge-log-move-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: none;
+  border: none;
+  border-radius: 0.4rem;
+  color: var(--text);
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.forge-log-move-menu button:hover {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+.forge-log-body {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.forge-log-empty {
+  margin: 0.2rem 0;
+  font-size: 0.74rem;
+  color: var(--accent-2);
+  opacity: 0.8;
+}
+/* Entries scroll in their own list; the composer stays docked below. */
+.forge-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.forge-log-new {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.forge-log-input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-family: inherit;
+  padding: 0.45rem 0.6rem;
+}
+.forge-log-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.forge-log-add {
+  border: 1px solid var(--accent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 0.45rem 0.7rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.forge-log-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sermon-picker-newbtn:hover {
+  border-color: var(--accent);
+}
+.sermon-picker-new {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.sermon-picker-new input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  padding: 0.45rem 0.55rem;
+  outline: none;
+}
+.sermon-picker-new button {
+  border: none;
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 0 0.8rem;
+  cursor: pointer;
+}
+.sermon-picker-new button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Forge — series groups, plan form, meta row, per-stop notes. */
+.forge-list-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.forge-list-actions .forge-new {
+  flex: 1;
+}
+.forge-new-series {
+  flex: 0 0 auto;
+}
+.forge-plan {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  padding: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.forge-plan input {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.76rem;
+  padding: 0.4rem 0.5rem;
+  outline: none;
+}
+.forge-plan input:focus {
+  border-color: var(--accent);
+}
+.forge-plan-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.forge-plan-row label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-2);
+}
+.forge-plan-row input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.forge-plan-go {
+  border: 1px solid var(--accent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 0.45rem;
+  cursor: pointer;
+}
+.forge-plan-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.forge-series {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  padding-left: 0.45rem;
+  margin-top: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.forge-series-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.forge-series-del {
+  border: none;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.65rem;
+  cursor: pointer;
+  opacity: 0.5;
+  padding: 0.15rem 0.3rem;
+}
+.forge-series-del:hover {
+  opacity: 1;
+}
+.forge-series-add {
+  border: 1px dashed color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  padding: 0.3rem;
+  cursor: pointer;
+}
+.forge-series-add:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.forge-loose-head {
+  margin-top: 0.7rem;
+}
+.forge-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.forge-meta-row {
+  display: flex;
+  gap: 0.6rem;
+}
+.forge-meta-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-2);
+}
+.forge-meta-field input,
+.forge-meta-field select {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.78rem;
+  padding: 0.45rem 0.55rem;
+  outline: none;
+}
+.forge-meta-field input:focus,
+.forge-meta-field select:focus {
+  border-color: var(--accent);
+}
+.forge-week {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+.forge-stop {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.2rem;
+  padding: 0.35rem 0.4rem 0.4rem 0.45rem;
+}
+.forge-stop-main {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.forge-stop-note {
+  border: none;
+  border-top: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent);
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.72rem;
+  font-style: italic;
+  padding: 0.35rem 0.1rem 0.1rem 1.6rem;
+  outline: none;
+}
+.forge-stop-note::placeholder {
+  opacity: 0.55;
+}
+.forge-stop-note:focus {
+  color: var(--text);
+}
+
+/* Expanded note editor — the full writing surface a stop's ✎ opens. */
+.forge-stop-noteedit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.6rem 0.6rem 1.6rem;
+  border-top: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.forge-stop-quote {
+  margin: 0;
+  padding-left: 0.6rem;
+  border-left: 2px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  font-size: 0.74rem;
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.forge-stop-notearea,
+.forge-stop-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  padding: 0.5rem 0.6rem;
+  resize: vertical;
+  outline: none;
+}
+.forge-stop-notearea:focus,
+.forge-stop-textarea:focus {
+  border-color: var(--accent);
+}
+.forge-stop-textarea {
+  margin-top: 0.4rem;
+  margin-left: 1.6rem;
+  width: calc(100% - 1.6rem);
+}
+.forge-stop-textlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--amber);
+  padding: 0.2rem 0;
+}
+.forge-stop-actions .on {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+.forge-headbtn {
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.forge-headbtn:hover:not(:disabled) {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+.forge-headbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.forge-trail-count {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--accent-2);
+  letter-spacing: 0.04em;
+  margin-left: 0.35rem;
+  text-transform: uppercase;
+}
+
+/* Rail Index — the cascade sheet every crumb opens */
+.rail-index {
+  position: fixed;
+  bottom: 5.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(64rem, 96vw);
+  max-height: 66vh;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 0.9rem;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  z-index: 50000000;
+}
+.rail-index-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.rail-index-close {
+  background: none;
+  border: none;
+  color: var(--dim);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.rail-index-close:hover { color: var(--text); }
+.rail-index-cols {
+  display: grid;
+  grid-template-columns: 1.15fr 1.5fr 0.8fr 0.8fr;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.rail-index-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.6rem 0.65rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+.rail-index-col:first-child { border-left: none; }
+.rail-index-col.focus { background: rgba(255, 255, 255, 0.035); }
+.rail-index-cap {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 0.4rem;
+}
+.rail-index-list {
+  overflow-y: auto;
+  min-height: 4rem;
+  max-height: 48vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding-right: 0.2rem;
+}
+.rail-index-empty {
+  font-size: 0.75rem;
+  color: var(--dim);
+  font-style: italic;
+  margin: 0.4rem 0;
+}
+@media (max-width: 720px) {
+  .rail-index-cols { grid-template-columns: 1fr 1.4fr 0.7fr 0.7fr; }
+}
+
+/* Forge — drag & drop stops */
+.forge-stop { transition: box-shadow 0.12s ease; }
+.forge-stop[draggable='true'] { cursor: grab; }
+.forge-stop.drop-hint { box-shadow: inset 0 3px 0 var(--amber); }
+.forge-stop-grip {
+  color: var(--dim);
+  font-size: 0.72rem;
+  letter-spacing: -0.18em;
+  cursor: grab;
+  user-select: none;
+  margin-right: 0.15rem;
+}
+
+/* Forge — log verse links */
+.forge-log-verse {
+  background: rgba(255, 170, 60, 0.12);
+  border: 1px solid rgba(255, 170, 60, 0.35);
+  color: var(--amber);
+  border-radius: 0.5rem;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.forge-log-verse:hover { background: rgba(255, 170, 60, 0.22); }
+.forge-log-compose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.forge-log-attachbtn {
+  background: none;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  color: var(--dim);
+  border-radius: 0.5rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.forge-log-attachbtn:hover { color: var(--amber); border-color: var(--amber); }
+.forge-log-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: rgba(255, 170, 60, 0.12);
+  border: 1px solid rgba(255, 170, 60, 0.35);
+  color: var(--amber);
+  border-radius: 0.5rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.72rem;
+}
+.forge-log-attach button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0;
+}
+.forge-log-attachsearch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-top: 0.35rem;
+}
+.forge-log-attachsearch input {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 0.5rem;
+  color: var(--text);
+  padding: 0.35rem 0.55rem;
+  font-size: 0.8rem;
+}
+.forge-log-attachsearch button {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.4rem;
+  color: var(--text);
+  text-align: left;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.forge-log-attachsearch button:hover { border-color: var(--amber); }
+
+/* Forge — per-card delete (inside right edge) */
+.forge-item {
+  position: relative;
+  padding-right: 2.1rem;
+}
+.forge-item-del {
+  position: absolute;
+  right: 0.35rem;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--dim);
+  font-size: 0.75rem;
+  cursor: pointer;
+  opacity: 0;
+  padding: 0.3rem;
+  border-radius: 0.4rem;
+  transition: opacity 0.12s ease;
+}
+.forge-item:hover .forge-item-del,
+.forge-item-del:focus-visible {
+  opacity: 0.85;
+}
+.forge-item-del:hover {
+  opacity: 1;
+  color: #ff7a7a;
+  background: rgba(255, 90, 90, 0.12);
+}
+
+/* Forge — nine-second undo ghost in the rail */
+.forge-undo-ghost {
+  border: 1px solid rgba(255, 170, 60, 0.4);
+  background: rgba(255, 170, 60, 0.08);
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.65rem 0.4rem;
+  margin-bottom: 0.4rem;
+}
+.forge-undo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.forge-undo-text {
+  font-size: 0.74rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forge-undo-btn {
+  background: rgba(255, 170, 60, 0.18);
+  border: 1px solid rgba(255, 170, 60, 0.5);
+  color: var(--amber);
+  border-radius: 0.45rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.forge-undo-btn:hover { background: rgba(255, 170, 60, 0.3); }
+.forge-undo-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  margin-top: 0.4rem;
+  overflow: hidden;
+}
+.forge-undo-bar i {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+  transition: width 0.2s linear;
+}
+
+/* Forge — Notes & Thoughts side-by-side logs */
+.forge-logs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .forge-logs { grid-template-columns: 1fr; }
+}
+
+/* Forge — @-mention suggestions */
+.forge-log-mentions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  padding: 0.3rem;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+.forge-log-mentions button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: none;
+  border: none;
+  border-radius: 0.4rem;
+  color: var(--text);
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.forge-log-mentions button:hover { background: rgba(255, 170, 60, 0.12); }
+.forge-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 0.4rem;
+}
+.forge-mention-row > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.forge-mention-row.forge-mention-sel,
+.forge-mention-row:has(button:hover) {
+  background: rgba(255, 170, 60, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(255, 170, 60, 0.35);
+}
+.forge-mention-addtext {
+  flex-shrink: 0;
+  font-size: 0.68rem !important;
+  font-weight: 700;
+  color: var(--amber) !important;
+  border: 1px solid color-mix(in srgb, var(--amber) 55%, transparent) !important;
+  border-radius: 999px !important;
+  padding: 0.12rem 0.45rem !important;
+}
+.forge-mention-tag {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber);
+  border: 1px solid rgba(255, 170, 60, 0.4);
+  border-radius: 0.35rem;
+  padding: 0.05rem 0.3rem;
+  white-space: nowrap;
+}
+.forge-log-verse.kind-book,
+.forge-log-verse.kind-version {
+  background: rgba(140, 170, 255, 0.12);
+  border-color: rgba(140, 170, 255, 0.35);
+  color: #a8c1ff;
+}
+.forge-log-verse.kind-sermon,
+.forge-log-verse.kind-series {
+  background: rgba(160, 255, 180, 0.1);
+  border-color: rgba(160, 255, 180, 0.35);
+  color: #a9e8b8;
+}
+
+/* Wayfinder — the single location pill */
+.browse-loc-ver {
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.03em;
+}
+
+/* Forge — Notes/Thoughts launcher buttons */
+.forge-logbtns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+}
+.forge-logbtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.forge-logbtn:hover {
+  border-color: var(--amber);
+  background: rgba(255, 170, 60, 0.06);
+}
+.forge-logbtn small {
+  font-weight: 400;
+  color: var(--dim);
+  font-size: 0.72rem;
+}
+@media (max-width: 640px) {
+  .forge-logbtns { grid-template-columns: 1fr; }
+}
+
+/* Log windows — large focused popups */
+.logwin-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50000000;
+  background: rgba(4, 6, 12, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.logwin {
+  width: min(68rem, 96vw);
+  height: min(44rem, 88vh);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 1rem;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.logwin-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.logwin-head strong { font-size: 1rem; }
+.logwin-head small { color: var(--dim); flex: 1; }
+/* Same close button as the Atlas dock — bordered circle, centered glyph. */
+.logwin-close {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  width: 2rem;
+  height: 2rem;
+  color: var(--dim);
+  cursor: pointer;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.logwin-close:hover { color: var(--text); border-color: var(--amber); }
+.logwin .forge-log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.logwin .forge-log-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.9rem 1.1rem;
+  gap: 0.55rem;
+}
+.logwin .forge-log .forge-log-new {
+  padding: 0.6rem 1.1rem 0.9rem;
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.forge-log.large .forge-log-input { min-height: 5.5rem; }
+
+/* Rich-text composer */
+.forge-log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-wrap: wrap;
+  padding: 0.3rem 0.35rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: none;
+  border-radius: 0.55rem 0.55rem 0 0;
+  background: rgba(255, 255, 255, 0.03);
+}
+.forge-log-toolbar button {
+  background: none;
+  border: none;
+  border-radius: 0.35rem;
+  color: var(--text);
+  font-size: 0.78rem;
+  min-width: 1.65rem;
+  padding: 0.22rem 0.4rem;
+  cursor: pointer;
+}
+.forge-log-toolbar button:hover { background: rgba(255, 170, 60, 0.15); }
+.forge-log-sep {
+  width: 1px;
+  height: 1rem;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 0.25rem;
+}
+.forge-log-input {
+  min-height: 3.5rem;
+  max-height: 14rem;
+  overflow-y: auto;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-top: none;
+  border-radius: 0 0 0.55rem 0.55rem;
+  color: var(--text);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  outline: none;
+}
+.forge-log-input:focus { border-color: rgba(255, 170, 60, 0.4); }
+.forge-log-input:empty::before {
+  content: attr(data-placeholder);
+  color: var(--dim);
+  pointer-events: none;
+}
+.forge-log-input blockquote {
+  border-left: 3px solid var(--amber);
+  margin: 0.3rem 0;
+  padding-left: 0.6rem;
+  opacity: 0.9;
+}
+.forge-log-body.rich blockquote {
+  border-left: 3px solid var(--amber);
+  margin: 0.3rem 0;
+  padding-left: 0.6rem;
+}
+
+/* Wayfinder dock — unified modern panel */
+.wayfinder-dock {
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--surface) 93%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  gap: 0.6rem;
+}
+.dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.15rem 0.2rem 0.55rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.dock-head strong {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.dock-close {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 50%;
+  width: 1.6rem;
+  height: 1.6rem;
+  color: var(--dim);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+.dock-close:hover { color: var(--text); border-color: var(--amber); }
+.wayfinder-dock .bubble-card {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.7rem;
+}
+.wayfinder-dock .bubble-card h3 {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.wayfinder-dock .bubble-card > button:hover h3 { color: var(--amber); }
+.wayfinder-dock .bubble-list-item {
+  border-radius: 0.55rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid transparent;
+}
+.wayfinder-dock .bubble-list-item:hover {
+  background: rgba(255, 170, 60, 0.08);
+  border-color: rgba(255, 170, 60, 0.25);
+}
+.wayfinder-dock .bubble-list-item.active {
+  background: rgba(255, 170, 60, 0.12);
+  border-color: rgba(255, 170, 60, 0.4);
+}
+.wayfinder-dock .journey-group-head {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--amber);
+  opacity: 0.85;
+  margin: 0.6rem 0 0.25rem;
+}
+.wayfinder-edge-tab {
+  border-radius: 0 0.75rem 0.75rem 0;
+  background: color-mix(in srgb, var(--surface) 93%, transparent);
+}
+
+/* Rail above everything while the Index is open — the rail's transform makes
+   it a stacking context, so descendants can't out-z the card stack without
+   lifting the whole rail. */
+.browse-rail.index-open {
+  z-index: 50000000;
+}
+
+/* Ember stops in the footsteps menu */
+.trail-menu-stop.ember .trail-menu-stop-label {
+  color: var(--amber);
+}
+.trail-menu-stop.ember .trail-menu-stop-label:disabled {
+  opacity: 0.5;
+}
+.trail-menu-kind {
+  display: inline-block;
+  margin-left: 0.4rem;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+/* Atlas dock — the open section stretches to the panel's bottom edge and
+   scrolls inside the menu rather than ending mid-panel. */
+.wayfinder-dock .dock-sec.open {
+  flex: 1;
+  min-height: 0;
+}
+.wayfinder-dock .dock-sec.open .bubble-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+}
+.dock-close {
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.9rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 1;
+}
+
+/* Rail footer — hint left, Index pill right */
+.browse-rail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+}
+.browse-rail-foot .browse-hint {
+  flex: 1;
+  min-width: 0;
+}
+.browse-rail-foot .browse-crumbs {
+  flex-shrink: 0;
+}
+
+/* Forge trail auto-sort */
+.forge-block-head .forge-seed {
+  margin-left: auto;
+}
+.forge-sortwrap {
+  position: relative;
+}
+.forge-sortbtn {
+  border: 1px solid color-mix(in srgb, var(--muted) 65%, transparent);
+  background: transparent;
+  color: var(--dim);
+  border-radius: 0.5rem;
+  padding: 0.18rem 0.45rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+  line-height: 1.3;
+}
+.forge-sortbtn:hover {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+.forge-sortmenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  z-index: 50000000;
+  display: flex;
+  flex-direction: column;
+  min-width: 14rem;
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 80%, transparent);
+  border-radius: 0.7rem;
+  overflow: hidden;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+.forge-sortmenu button {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.55rem 0.75rem;
+  background: none;
+  border: none;
+  text-align: left;
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.forge-sortmenu button:hover {
+  background: rgba(255, 170, 60, 0.12);
+}
+.forge-sortmenu small {
+  color: var(--dim);
+  font-size: 0.68rem;
+}
+
+/* Composer inside the popup — toolbar and editor read as one control */
+.forge-log-new .forge-log-input {
+  width: 100%;
+  flex: none;
+  border-top: none;
+  border-radius: 0 0 0.5rem 0.5rem;
+}
+.forge-log-toolbar {
+  border-radius: 0.5rem 0.5rem 0 0;
+}
+
+/* Log window contained-error state */
+.logwin-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2rem;
+  text-align: center;
+}
+.logwin-error strong { color: var(--amber); }
+.logwin-error small { color: var(--dim); font-size: 0.75rem; }
+
+/* Inline mention pills — chips living inside note text */
+.mention-pill {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: rgba(255, 170, 60, 0.16);
+  border: 1px solid rgba(255, 170, 60, 0.45);
+  color: var(--amber);
+  font-size: 0.88em;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.forge-log-body .mention-pill {
+  cursor: pointer;
+}
+.forge-log-body .mention-pill:hover {
+  background: rgba(255, 170, 60, 0.28);
+}
+.forge-log-input .mention-pill {
+  cursor: default;
+  user-select: none;
+}
+
+/* Font picker in the composer toolbar */
+.forge-log-font {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0.35rem;
+  color: var(--dim);
+  font-size: 0.7rem;
+  padding: 0.15rem 0.3rem;
+  cursor: pointer;
+}
+.forge-log-font:hover { color: var(--text); border-color: var(--amber); }
+
+/* Reading-location bookmark — lives at the far right of the chapter spot,
+   bar-height, revealed on hover (always visible on touch + when marked). */
+.yv-reader-chapter-spot .yv-loc-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 1.9rem;
+  padding: 0 0.4rem;
+  margin-left: 0.55rem;
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  opacity: 0.45;
+  overflow: hidden;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.yv-reader-chapter-spot:hover .yv-loc-mark,
+.yv-reader-chapter-spot:focus-within .yv-loc-mark,
+.yv-reader-chapter-spot .yv-loc-mark.marked {
+  width: 1.9rem;
+  padding: 0 0.4rem;
+  margin-left: 0.55rem;
+  opacity: 1;
+}
+.yv-reader-chapter-spot .yv-loc-mark:hover {
+  color: var(--amber);
+}
+.yv-reader-chapter-spot .yv-loc-mark.marked {
+  color: var(--amber);
+}
+@media (hover: none) {
+  .yv-reader-chapter-spot .yv-loc-mark {
+    width: 1.9rem;
+    padding: 0 0.4rem;
+    margin-left: 0.55rem;
+    opacity: 0.65;
+  }
+}
+
+/* Verse-note rich editor — Forge composer in the note modal.
+   Text field on top, toolbar docked beneath as one control. */
+.yv-note-editor-field {
+  flex-direction: column;
+  gap: 0;
+}
+.yv-note-rich {
+  min-height: 14rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+  border-bottom: none;
+  border-radius: 0.5rem 0.5rem 0 0;
+  line-height: 1.55;
+}
+.yv-note-editor-field .forge-log-toolbar {
+  border-top: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0 0 0.5rem 0.5rem;
+  padding-right: 3rem;
+}
+.yv-note-editor-field .yv-note-editor-count {
+  right: 0.7rem;
+  bottom: 0.5rem;
+}
+
+/* Reading-location bookmark on the chapter header itself (far right edge,
+   bar-height, hover-only — the marked ribbon stays visible so it's findable). */
+.yv-reader-section-header .yv-loc-mark--header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+  border-radius: 0 0.75rem 0.75rem 0;
+  background: transparent;
+  color: var(--amber);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.yv-reader-section-header:hover .yv-loc-mark--header,
+.yv-reader-section-header:focus-within .yv-loc-mark--header,
+.yv-reader-section-header .yv-loc-mark--header.marked {
+  opacity: 1;
+}
+.yv-reader-section-header .yv-loc-mark--header:hover {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.yv-reader-section-header .yv-loc-mark--header.marked {
+  color: var(--amber);
+}
+
+/* "Resume" chip — jumps back to the chapter bookmarked in this book.
+   Docks under the top chrome so it can never collide with the bottom
+   nav bar or the auto-hiding reader dock. */
+.yv-loc-resume {
+  position: fixed;
+  left: 50%;
+  top: calc(4.6rem + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  z-index: 6000;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1.15rem;
+  border-radius: 999px;
+  border: 2px solid var(--amber);
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.35),
+    0 0 18px color-mix(in srgb, var(--amber) 35%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--amber) 25%, transparent);
+  color: var(--amber);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: top 240ms ease;
+}
+.yv-loc-resume:hover {
+  background: color-mix(in srgb, var(--amber) 15%, var(--surface));
+}
+/* Desktop reader keeps a toolbar under the header — drop the chip below it. */
+@media (min-width: 1200px) {
+  .yv-loc-resume {
+    top: calc(7rem + env(safe-area-inset-top, 0px));
+  }
+}
+
+/* Reading bookmarks — list popover on the chapter spot */
+.yv-reader-chapter-spot {
+  position: relative;
+}
+.yv-loc-marks-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  align-self: stretch;
+  margin-left: 0.2rem;
+  padding: 0 0.35rem;
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.yv-loc-marks-toggle:hover,
+.yv-loc-marks-toggle.open {
+  color: var(--amber);
+}
+.yv-loc-marks-count {
+  font-size: 0.62rem;
+  font-weight: 800;
+}
+.yv-loc-marks-pop {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 50000000;
+  min-width: 15rem;
+  max-width: 19rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--muted));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4), 0 0 14px color-mix(in srgb, var(--amber) 18%, transparent);
+}
+.yv-loc-marks-pop-head {
+  padding: 0.3rem 0.55rem 0.45rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.yv-loc-marks-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.yv-loc-marks-jump {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.55rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.yv-loc-marks-jump svg {
+  color: var(--amber);
+  flex: none;
+}
+.yv-loc-marks-jump:hover {
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.yv-loc-marks-del {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.yv-loc-marks-del:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+/* Touch has no hover — keep the header ribbon faintly tappable */
+@media (pointer: coarse) {
+  .yv-reader-section-header .yv-loc-mark--header {
+    opacity: 0.35;
+  }
+  .yv-reader-section-header .yv-loc-mark--header.marked {
+    opacity: 1;
+  }
 }

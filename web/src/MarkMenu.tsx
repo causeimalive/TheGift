@@ -1,86 +1,222 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
+import { Bookmark, Copy, Flame, PenLine, Share2, X, type LucideIcon } from 'lucide-react'
 import { useI18n } from './i18n'
 
-export const SWATCHES = ['#F5E98A', '#C7F5C8', '#C7D7F5', '#F5C7F5', '#F5E0C7']
+export const SWATCHES = [
+  '#F5E98A', // yellow
+  '#F9C784', // orange
+  '#F5A8A8', // red
+  '#F5C7F5', // pink
+  '#D5B8F5', // purple
+  '#C7D7F5', // blue
+  '#A8E5E0', // teal
+  '#C7F5C8', // green
+  '#DDF5A8', // lime
+  '#F5E0C7', // tan
+]
+
+type MarkAction = {
+  key: string
+  icon: LucideIcon
+  label: string
+  onTap: () => void
+}
 
 type MarkMenuProps = {
   isBookmarked: boolean
   isHighlighted: boolean
   highlightColor?: string
+  hasNote?: boolean
+  reference?: string
+  subtitle?: string
+  verseText?: string
   onToggleBookmark: () => void
   onToggleHighlight: (color?: string) => void
+  onAddNote?: () => void
+  onAddToSermon?: () => void
+  onCopy?: () => void
+  onShare?: () => void
   onClose: () => void
   className?: string
   style?: CSSProperties
 }
 
+const vibrate = () => {
+  try {
+    navigator.vibrate?.(6)
+  } catch {
+    /* haptics unsupported */
+  }
+}
+
 export function MarkMenu({
   isBookmarked,
   isHighlighted,
+  highlightColor,
+  hasNote,
+  reference,
+  subtitle,
+  verseText,
   onToggleBookmark,
   onToggleHighlight,
+  onAddNote,
+  onAddToSermon,
+  onCopy,
+  onShare,
   onClose,
   className = 'yv-reader-verse-mark-menu',
   style,
 }: MarkMenuProps) {
   const { t } = useI18n()
   const menuRef = useRef<HTMLDivElement>(null)
+  const saved = isBookmarked || isHighlighted
+  // Touch devices get the bottom-sheet presentation; fine pointers get the
+  // compact clamped popover. Same content either way.
+  const [isSheet] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+  )
+  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el || isSheet) return
+    const rect = el.getBoundingClientRect()
+    const x = Math.min(0, window.innerWidth - 8 - rect.right)
+    const y = Math.min(0, window.innerHeight - 8 - rect.bottom)
+    const ox = Math.max(0, 8 - rect.left)
+    const oy = Math.max(0, 8 - rect.top)
+    const dx = ox || x
+    const dy = oy || y
+    if (dx || dy) setOffset({ x: dx, y: dy })
+  }, [isSheet])
 
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  useEffect(() => {
+    const handler = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose()
       }
     }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    document.addEventListener('pointerdown', handler)
+    return () => document.removeEventListener('pointerdown', handler)
   }, [onClose])
 
-  return (
-    <div
-      ref={menuRef}
-      className={className}
-      style={style}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <button
-        type='button'
-        onClick={(e) => {
-          e.stopPropagation()
-          onToggleBookmark()
-          onClose()
-        }}
-      >
-        {isBookmarked ? t('removeBookmark') : t('bookmark')}
-      </button>
-      <div className='yv-reader-verse-mark-swatches'>
-        {SWATCHES.map((color) => (
-          <button
-            key={color}
-            type='button'
-            className='yv-reader-verse-color-swatch'
-            style={{ backgroundColor: color }}
-            aria-label={color}
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggleHighlight(color)
-              onClose()
-            }}
-          />
-        ))}
-      </div>
-      {isHighlighted && (
+  // Extensible action list — add entries here for future verse actions.
+  const actions: MarkAction[] = [
+    {
+      key: 'save',
+      icon: Bookmark,
+      label: saved ? t('removeBookmark') : t('bookmark'),
+      onTap: onToggleBookmark,
+    },
+    ...(onAddNote
+      ? [{ key: 'note', icon: PenLine, label: hasNote ? 'Edit note' : 'Add note', onTap: onAddNote }]
+      : []),
+    ...(onAddToSermon
+      ? [{ key: 'sermon', icon: Flame, label: 'Add to sermon', onTap: onAddToSermon }]
+      : []),
+    ...(onCopy ? [{ key: 'copy', icon: Copy, label: 'Copy', onTap: onCopy }] : []),
+    ...(onShare ? [{ key: 'share', icon: Share2, label: 'Share', onTap: onShare }] : []),
+  ]
+
+  const swatches = (
+    <div className='yv-mark-swatches'>
+      {SWATCHES.map((color) => (
         <button
+          key={color}
           type='button'
+          className={`yv-mark-swatch ${highlightColor === color ? 'active' : ''}`}
+          style={{ backgroundColor: color }}
+          aria-label={`Highlight ${color}`}
           onClick={(e) => {
             e.stopPropagation()
-            onToggleHighlight()
+            vibrate()
+            onToggleHighlight(color)
+            onClose()
+          }}
+        />
+      ))}
+    </div>
+  )
+
+  const actionRows = (
+    <div className='yv-mark-actions'>
+      {actions.map((action) => (
+        <button
+          key={action.key}
+          type='button'
+          className='yv-mark-action'
+          onClick={(e) => {
+            e.stopPropagation()
+            vibrate()
+            action.onTap()
             onClose()
           }}
         >
-          {t('removeHighlight')}
+          <action.icon size={18} />
+          <span>{action.label}</span>
         </button>
-      )}
+      ))}
     </div>
+  )
+
+  if (isSheet) {
+    return createPortal(
+      <div className='yv-mark-sheet-backdrop' onPointerDown={onClose}>
+        <div
+          ref={menuRef}
+          className='yv-mark-sheet'
+          role='dialog'
+          aria-label={reference ?? t('mark')}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className='yv-mark-sheet-handle' aria-hidden='true' />
+          <div className='yv-mark-sheet-header'>
+            <div className='yv-mark-sheet-heading'>
+              {reference && <strong>{reference}</strong>}
+              {subtitle && <span className='yv-mark-sheet-version'>{subtitle}</span>}
+            </div>
+            <button type='button' className='yv-mark-sheet-close' onClick={onClose} aria-label={t('close')}>
+              <X size={18} />
+            </button>
+          </div>
+          {verseText && <p className='yv-mark-sheet-preview'>{verseText}</p>}
+          {swatches}
+          {actionRows}
+        </div>
+      </div>,
+      document.body,
+    )
+  }
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      className={`${className} yv-reader-verse-mark-menu--fixed`}
+      role='dialog'
+      aria-label={reference ?? t('mark')}
+      style={{ ...style, transform: `translate(${offset.x}px, ${offset.y}px)` }}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {(reference || subtitle) && (
+        <div className='yv-reader-verse-mark-header'>
+          {reference && <strong>{reference}</strong>}
+          {subtitle && <span>{subtitle}</span>}
+        </div>
+      )}
+      {verseText && <p className='yv-mark-verse-preview'>{verseText}</p>}
+      {swatches}
+      {actionRows}
+    </div>,
+    document.body,
   )
 }

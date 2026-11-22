@@ -1,0 +1,17 @@
+appId: com.rooted.christ
+productName: Abide
+directories:
+  output: dist_electron
+files:
+  - electron/**
+  - package.json
+win:
+  target: nsis
+  icon: public/favicon-512.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Abide

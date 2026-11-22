@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGoogleMap, OverlayView } from '@react-google-maps/api'
 import { X } from 'lucide-react'
+import { loadGeoJsonOnce } from './mapGeoJson'
 
 type MapRegionsProps = {
   show: boolean
@@ -60,7 +61,10 @@ export default function MapRegions({ show, theme, selectedRegionIds }: MapRegion
     const data = new google.maps.Data({ map })
     dataLayerRef.current = data
 
-    data.loadGeoJson('/data/regions.geojson')
+    let cancelled = false
+    loadGeoJsonOnce<object>('/data/regions.geojson').then((geojson) => {
+      if (!cancelled) data.addGeoJson(geojson)
+    })
     data.setStyle(styleFor)
 
     const dataClickListener = data.addListener('click', (event: google.maps.Data.MouseEvent) => {
@@ -99,13 +103,14 @@ export default function MapRegions({ show, theme, selectedRegionIds }: MapRegion
     })
 
     return () => {
+      cancelled = true
       google.maps.event.removeListener(dataClickListener)
       google.maps.event.removeListener(mapClickListener)
       data.setMap(null)
       dataLayerRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, show, theme])
+  }, [map, show])
 
   useEffect(() => {
     if (dataLayerRef.current) {

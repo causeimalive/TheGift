@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react'
-import { Bookmark as BookmarkIcon, ChevronLeft, ChevronRight, GripVertical, Highlighter, Loader2, Pin, PinOff } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Bookmark as BookmarkIcon, ChevronLeft, ChevronRight, GripVertical, Loader2, PenLine, Pin, PinOff } from 'lucide-react'
 import { findVerse, getAllVerses, loadBible, setYvToLocalMap } from './bible'
 import { 
   fetchYouVersionPassage, 
@@ -33,6 +34,7 @@ import { applyRedLetterMarkup } from './redLetter'
 import { applyEntityMarkup } from './entityMarkup'
 import { applyHighlightsToHtml } from './htmlHighlights'
 import { MarkMenu } from './MarkMenu'
+import { NoteEditor } from './NoteEditor'
 import { useEntityData } from './useEntityData'
 import ComparePaneFrame from './ComparePaneFrame'
 import ReaderBookList from './ReaderBookList'
@@ -44,13 +46,14 @@ import MobileReaderNav from './MobileReaderNav'
 import { useI18n } from './i18n'
 import { importYouVersionHighlights } from './storage'
 import { osisToUsfm } from './usfm'
-import type { Bookmark, Highlight, ReaderView } from './types'
+import type { Bookmark, Highlight, Note, ReaderView } from './types'
 
 const READER_VERSION_KEY = 'bible-study-yv-version'
 const READER_COMPARE_KEY = 'bible-study-yv-compare'
 const READER_COMPARE_OPEN_KEY = 'bible-study-yv-compare-open'
 const READER_BOOK_KEY = 'bible-study-yv-book'
 const READER_CHAPTER_KEY = 'bible-study-yv-chapter'
+const READER_POSITION_KEY = 'bible-study-yv-position'
 const READER_VIEW_KEY = 'bible-study-yv-view'
 const READER_INPUT_KEY = 'bible-study-yv-input'
 const READER_COMMITTED_KEY = 'bible-study-yv-committed'
@@ -769,112 +772,47 @@ function nextOrPreviousChapter(
   })
 }
 
-const SWATCHES = ['#F5E98A', '#C7F5C8', '#C7D7F5', '#F5C7F5', '#F5E0C7']
-
 type MarkButtonProps = {
   verseId: string
   yvPassageId: string
   isBookmarked: boolean
   isHighlighted: boolean
   highlightColor?: string
+  hasNote?: boolean
+  reference?: string
+  subtitle?: string
+  verseText?: string
   onToggleBookmark: (verseId: string, yvPassageId?: string) => void
   onToggleHighlight: (verseId: string, yvPassageId?: string, color?: string) => void
+  onAddNote?: () => void
+  onCopy?: () => void
+  onShare?: () => void
 }
 
-function MarkButton({ verseId, yvPassageId, isBookmarked, isHighlighted, highlightColor, onToggleBookmark, onToggleHighlight }: MarkButtonProps) {
-  const { t } = useI18n()
-  const [isOpen, setIsOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-
-  const markIcon =
-    isBookmarked && isHighlighted ? (
-      <BookmarkIcon size={14} fill={highlightColor} />
-    ) : isBookmarked ? (
-      <BookmarkIcon size={14} fill='currentColor' />
-    ) : isHighlighted ? (
-      <Highlighter size={14} fill={highlightColor} />
-    ) : (
-      <Highlighter size={14} fill='none' />
-    )
-
-  useEffect(() => {
-    if (!isOpen) return
-    const handler = (e: MouseEvent) => {
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(e.target as Node) &&
-        buttonRef.current &&
-        !buttonRef.current.contains(e.target as Node)
-      ) {
-        setIsOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [isOpen])
+function MarkButton({ hasNote, onAddNote }: MarkButtonProps) {
+  // Touch devices use long-press only; fine pointers get the button, plus a
+  // note shortcut when the verse has a note.
+  const [isCoarse] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+  )
+  // The mark/highlighter button was removed — the right-click menu covers
+  // bookmark/highlight/note. The pencil stays as the note indicator.
+  if (isCoarse || !hasNote || !onAddNote) return null
 
   return (
     <div className='yv-reader-verse-mark'>
       <button
-        ref={buttonRef}
         type='button'
-        className='yv-reader-verse-mark-button'
-        title={t('mark')}
-        aria-label={t('mark')}
+        className='yv-reader-verse-mark-button yv-reader-verse-note-button'
+        title='Edit note'
+        aria-label='Edit note'
         onClick={(e) => {
           e.stopPropagation()
-          setIsOpen((v) => !v)
+          onAddNote()
         }}
       >
-        {markIcon}
+        <PenLine size={14} />
       </button>
-      {isOpen && (
-        <div
-          ref={menuRef}
-          className='yv-reader-verse-mark-menu'
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type='button'
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggleBookmark(verseId, yvPassageId)
-              setIsOpen(false)
-            }}
-          >
-            {isBookmarked ? t('removeBookmark') : t('bookmark')}
-          </button>
-          <div className='yv-reader-verse-mark-swatches'>
-            {SWATCHES.map((color) => (
-              <button
-                key={color}
-                type='button'
-                className='yv-reader-verse-color-swatch'
-                style={{ backgroundColor: color }}
-                aria-label={color}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onToggleHighlight(verseId, yvPassageId, color)
-                  setIsOpen(false)
-                }}
-              />
-            ))}
-          </div>
-          {isHighlighted && (
-            <button
-              type='button'
-              onClick={(e) => {
-                e.stopPropagation()
-                onToggleHighlight(verseId, yvPassageId)
-                setIsOpen(false)
-              }}
-            >
-              {t('removeHighlight')}
-            </button>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -889,6 +827,9 @@ export default function YouVersionReaderTab({
   onToggleBookmark,
   highlights,
   onToggleHighlight,
+  notes,
+  onSaveNote,
+  onAddToSermon,
   audioUrl,
   audioPlaying,
   audioLoading,
@@ -906,6 +847,10 @@ export default function YouVersionReaderTab({
   onToggleBookmark: (verseId: string, versionId?: string, versionAbbreviation?: string) => void
   highlights: Highlight[]
   onToggleHighlight: (verseId: string, versionId?: string, versionAbbreviation?: string, color?: string) => void
+  notes?: Note[]
+  onSaveNote?: (verseId: string, body: string) => void
+  // Adds the verse to a sermon's trail in the Forge (picker opens upstream).
+  onAddToSermon?: (verseId: string) => void
   audioUrl?: string
   audioPlaying?: boolean
   audioLoading?: boolean
@@ -967,15 +912,29 @@ export default function YouVersionReaderTab({
   const readerBodyRef = useRef<HTMLDivElement | null>(null)
   const versionMenuRef = useRef<HTMLDivElement | null>(null)
   const initialSelectedVerse = useMemo(() => (selectedId ? findVerse(selectedId) : undefined), [selectedId])
+  // Last-read spot: persisted on scroll-settle so the reader reopens at the
+  // chapter and verse the user was actually looking at.
+  const restoredPosition = useMemo(() => {
+    try {
+      const raw = getUserPreference(userId, READER_POSITION_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw) as { bookId?: string; chapter?: number; verse?: number }
+      return parsed.bookId && parsed.chapter ? { bookId: parsed.bookId, chapter: parsed.chapter, verse: parsed.verse } : null
+    } catch {
+      return null
+    }
+    // Mount-time snapshot only — the position is re-read when the reader remounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [localError, setLocalError] = useState('')
   const [versionId, setVersionId] = useState<number | null>(() => {
     if (readerTargetVersionId !== null && readerTargetVersionId !== 0) return readerTargetVersionId
     const saved = Number(getUserPreference(userId, READER_VERSION_KEY))
     return Number.isFinite(saved) && saved !== 0 ? saved : null
   })
-  const [bookId, setBookId] = useState(() => initialSelectedVerse?.book ?? getUserPreference(userId, READER_BOOK_KEY) ?? '')
+  const [bookId, setBookId] = useState(() => initialSelectedVerse?.book ?? restoredPosition?.bookId ?? getUserPreference(userId, READER_BOOK_KEY) ?? '')
   const [chapter, setChapter] = useState(() => {
-    const saved = initialSelectedVerse?.chapter ?? Number(getUserPreference(userId, READER_CHAPTER_KEY))
+    const saved = initialSelectedVerse?.chapter ?? restoredPosition?.chapter ?? Number(getUserPreference(userId, READER_CHAPTER_KEY))
     return Number.isFinite(saved) && saved > 0 ? saved : 1
   })
   const [readerView, setReaderView] = useState<ReaderView>(() => {
@@ -1104,6 +1063,7 @@ export default function YouVersionReaderTab({
   const sectionRefs = useRef<Map<string, HTMLElement | null>>(new Map())
   const loadingMoreRef = useRef(false)
   const hasPrimedScrollRef = useRef(false)
+  const persistPositionTimerRef = useRef<number | null>(null)
   const isSyncingScrollRef = useRef(false)
   const suppressChromeHideUntilRef = useRef(0)
   const [sections, setSections] = useState<ReaderSection[]>([])
@@ -1111,7 +1071,11 @@ export default function YouVersionReaderTab({
   const [focusedPassage, setFocusedPassage] = useState<{ bookId: string; chapter: number } | null>(null)
   const [focusedVerseLabel, setFocusedVerseLabel] = useState('')
   const [isLoadingSections, setIsLoadingSections] = useState(false)
-  const [targetVerse, setTargetVerse] = useState<{ bookId: string; chapter: number; verse: number } | null>(null)
+  const [targetVerse, setTargetVerse] = useState<{ bookId: string; chapter: number; verse: number } | null>(() =>
+    restoredPosition?.verse
+      ? { bookId: restoredPosition.bookId, chapter: restoredPosition.chapter, verse: restoredPosition.verse }
+      : null,
+  )
   const [availableVersions, setAvailableVersions] = useState<BibleVersion[]>([])
   const [versionsLoading, setVersionsLoading] = useState(true)
   const [versionsError, setVersionsError] = useState<Error | null>(null)
@@ -1295,7 +1259,10 @@ export default function YouVersionReaderTab({
   const { books: booksCollection, loading: booksLoading, error: booksError } = useBooks(resolvedVersionId ?? 1, {
     enabled: resolvedVersionId !== null && !isLocalFallbackSelected,
   })
-  const books = isLocalFallbackSelected ? localFallbackBooks : booksCollection?.data ?? []
+  const books = useMemo(
+    () => (isLocalFallbackSelected ? localFallbackBooks : booksCollection?.data ?? []),
+    [isLocalFallbackSelected, localFallbackBooks, booksCollection?.data],
+  )
   const currentBook = useMemo(() => books.find((book) => book.id === bookId) ?? books[0], [books, bookId])
   const currentBookWithChapters = useMemo(
     () => (currentBook ? { ...currentBook, chapters: currentBook.chapters ?? [] } : undefined),
@@ -1471,6 +1438,56 @@ export default function YouVersionReaderTab({
     }
     return map
   }, [highlights, readerVersionId, bookCodeById, yvBookByCode])
+  const noteByVerseId = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const n of notes ?? []) map[n.verseId] = n.body
+    return map
+  }, [notes])
+  const bookNameById = useMemo(
+    () => Object.fromEntries(books.map((book) => [book.id, book.title || book.abbreviation || book.id])),
+    [books],
+  )
+
+  // Shared verse-mark plumbing for the compare/detail menus — same shape as
+  // ReaderPassageStack so every mark menu shows reference, passage text,
+  // and the same action set app-wide.
+  const [yvNoteEdit, setYvNoteEdit] = useState<{ localVerseId: string; body: string; reference: string; verseText?: string } | null>(null)
+  const [yvCopiedToast, setYvCopiedToast] = useState(false)
+
+  const yvVersionLabel = selectedVersionLabel || versionTitle
+  const yvReferenceFor = (yvPassageId?: string) => {
+    if (!yvPassageId) return undefined
+    const parts = yvPassageId.split('.')
+    const book = parts.shift() ?? ''
+    return `${bookNameById[book] ?? bookCodeById[book] ?? book} ${parts.join(':')}`
+  }
+  const yvToLocalVerseId = (yvPassageId: string) => {
+    const parts = yvPassageId.split('.')
+    const book = parts.shift() ?? ''
+    return `${bookCodeById[book] ?? book}.${parts.join('.')}`
+  }
+  const yvCopyVerse = (text: string, ref?: string) => {
+    const body = `${text}\n— ${ref ?? ''}${yvVersionLabel ? ` (${yvVersionLabel})` : ''}`
+    void navigator.clipboard?.writeText(body).catch(() => {})
+    setYvCopiedToast(true)
+    window.setTimeout(() => setYvCopiedToast(false), 1600)
+  }
+  const yvShareVerse = (text: string, ref?: string) => {
+    const body = `${text}\n— ${ref ?? ''}${yvVersionLabel ? ` (${yvVersionLabel})` : ''}`
+    if (navigator.share) {
+      void navigator.share({ text: body }).catch(() => {})
+    } else {
+      yvCopyVerse(text, ref)
+    }
+  }
+  const openYvNoteEditor = (localVerseId: string, yvPassageId?: string, verseText?: string) => {
+    setYvNoteEdit({
+      localVerseId,
+      body: noteByVerseId[localVerseId] ?? '',
+      reference: yvReferenceFor(yvPassageId) ?? localVerseId,
+      verseText,
+    })
+  }
 
   const compareSectionsHtml = useMemo(
     () =>
@@ -1538,6 +1555,18 @@ export default function YouVersionReaderTab({
     }
     onLastReadChange?.(activeBookId, activeChapter, currentIndexBook ? getBookLabel(currentIndexBook) : activeBookId)
   }, [activeBookId, activeChapter, onLastReadChange])
+
+  // Keep last-read tracking honest when the buffered stack carries the user
+  // into the next/previous chapter — the section in view is the truth.
+  useEffect(() => {
+    if (!focusedPassage || typeof window === 'undefined') return
+    localStorage.setItem('bible-study-yv-book', focusedPassage.bookId)
+    localStorage.setItem('bible-study-yv-chapter', String(focusedPassage.chapter))
+    setUserPreference(userIdRef.current, READER_BOOK_KEY, focusedPassage.bookId)
+    setUserPreference(userIdRef.current, READER_CHAPTER_KEY, String(focusedPassage.chapter))
+    const focusedBook = books.find((book) => book.id === focusedPassage.bookId)
+    onLastReadChange?.(focusedPassage.bookId, focusedPassage.chapter, focusedBook ? getBookLabel(focusedBook) : focusedPassage.bookId)
+  }, [focusedPassage, books, onLastReadChange])
 
   const [mobileChromeVisible, setMobileChromeVisible] = useState(false)
   const [isCompactMobile, setIsCompactMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches)
@@ -1616,7 +1645,9 @@ export default function YouVersionReaderTab({
 
   useEffect(() => {
     setMobileChromeVisible(true)
-    suppressChromeHideUntilRef.current = Date.now() + 700
+    // Cover the whole programmatic scroll after a nav selection so the
+    // chrome isn't yanked away mid-jump.
+    suppressChromeHideUntilRef.current = Date.now() + 1200
   }, [activeBookId, activeChapter, resolvedVersionId, compareVersionId, compareOpen, readerView])
 
   useEffect(() => {
@@ -1660,7 +1691,7 @@ export default function YouVersionReaderTab({
         return
       }
 
-      if (Math.abs(delta) < 8) return
+      if (Math.abs(delta) < 16) return
 
       setMobileChromeVisible(delta < 0)
       lastScrollTops.set(source, currentScrollTop)
@@ -1684,7 +1715,7 @@ export default function YouVersionReaderTab({
 
   useEffect(() => {
     const shell = passageShellRef.current
-    if (!shell || !Capacitor.isNativePlatform()) return
+    if (!shell) return
 
     const saved = Number(getUserPreference(userId, READER_FONT_SIZE_KEY))
     if (Number.isFinite(saved) && saved > 0) {
@@ -1725,14 +1756,33 @@ export default function YouVersionReaderTab({
       }
     }
 
-    shell.addEventListener('touchstart', onTouchStart, { passive: true })
-    shell.addEventListener('touchmove', onTouchMove, { passive: false })
-    shell.addEventListener('touchend', onTouchEnd, { passive: true })
+    // Ctrl + mouse wheel zooms the text on desktop/portal — the same scale
+    // the pinch gesture uses on touch.
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.06 : 1 / 1.06
+      const next = Math.min(Math.max(fontSizeRef.current * factor, 0.85), 1.7)
+      fontSizeRef.current = next
+      shell.style.setProperty('--reader-font-size', `${next.toFixed(3)}rem`)
+      window.dispatchEvent(new CustomEvent('reader:font-size', { detail: next }))
+    }
+    shell.addEventListener('wheel', onWheel, { passive: false })
+
+    const isNative = Capacitor.isNativePlatform()
+    if (isNative) {
+      shell.addEventListener('touchstart', onTouchStart, { passive: true })
+      shell.addEventListener('touchmove', onTouchMove, { passive: false })
+      shell.addEventListener('touchend', onTouchEnd, { passive: true })
+    }
 
     return () => {
-      shell.removeEventListener('touchstart', onTouchStart)
-      shell.removeEventListener('touchmove', onTouchMove)
-      shell.removeEventListener('touchend', onTouchEnd)
+      shell.removeEventListener('wheel', onWheel)
+      if (isNative) {
+        shell.removeEventListener('touchstart', onTouchStart)
+        shell.removeEventListener('touchmove', onTouchMove)
+        shell.removeEventListener('touchend', onTouchEnd)
+      }
     }
   }, [compareOpen, sections.length])
 
@@ -1887,37 +1937,6 @@ export default function YouVersionReaderTab({
     const redirectUrl = getYouVersionRedirectUrl()
     await beginYouVersionSignIn(redirectUrl, ['openid', 'profile'], ['highlights'])
   }, [])
-
-  const readerToolButtons = useMemo(
-    () => (
-      <ReaderToolButtons
-        readerView={readerView}
-        compareOpen={compareOpen}
-        autoScrollEnabled={autoScrollEnabled}
-        redLetterEnabled={redLetterEnabled}
-        hoverHighlightEnabled={hoverHighlightEnabled}
-        entityHighlightsEnabled={entityHighlightsEnabled}
-        onSetReaderView={handleSetReaderView}
-        onToggleCompare={handleToggleCompare}
-        onToggleAutoScroll={handleToggleAutoScroll}
-        onToggleRedLetter={handleToggleRedLetter}
-        onToggleEntityHighlights={handleToggleEntityHighlights}
-        onToggleHoverHighlight={handleToggleHoverHighlight}
-        onOpenBookInfo={handleOpenBookInfo}
-        bookInfoLabel={currentBookInfoLabel}
-        bookInfoOpen={bookIntroOpen}
-        hideCompareButton={isCompactMobile}
-        hideAutoScrollButton={isCompactMobile}
-        hideHoverButton={isCompactMobile}
-        hideAudioButton={isCompactMobile}
-        audioUrl={audioUrl}
-        audioPlaying={audioPlaying}
-        audioLoading={audioLoading}
-        onToggleAudio={onToggleAudio}
-      />
-    ),
-    [readerView, compareOpen, autoScrollEnabled, redLetterEnabled, hoverHighlightEnabled, entityHighlightsEnabled, currentBookInfoLabel, bookIntroOpen, handleOpenBookInfo, handleSetReaderView, handleToggleCompare, handleToggleAutoScroll, handleToggleRedLetter, handleToggleEntityHighlights, handleToggleHoverHighlight, isCompactMobile, audioUrl, audioPlaying, audioLoading, onToggleAudio],
-  )
 
 
   useEffect(() => {
@@ -2152,11 +2171,19 @@ export default function YouVersionReaderTab({
   useEffect(() => {
     if (!visibleBooks.length) return
     if (visibleBooks.some((book) => book.id === bookId)) return
+    // If the current book exists but is merely filtered out of the visible
+    // list, widen the filter instead of rewriting bookId — rewriting it
+    // ping-pongs with the selectedVerse effect (React #185, maximum update
+    // depth) and used to crash the whole reader onto a blank screen.
+    if (books.some((book) => book.id === bookId)) {
+      if (testamentFilter !== 'all') setTestamentFilter('all')
+      return
+    }
     const fallback = visibleBooks[0]
     if (!fallback) return
     setBookId(fallback.id)
     setChapter(clampChapter(fallback, 1))
-  }, [bookId, visibleBooks])
+  }, [bookId, books, visibleBooks, testamentFilter])
 
   useEffect(() => {
     setUserPreference(userIdRef.current, READER_VIEW_KEY, readerView)
@@ -2227,6 +2254,10 @@ export default function YouVersionReaderTab({
       window.requestAnimationFrame(() => {
         const nextScrollHeight = shell?.scrollHeight ?? previousScrollHeight
         if (!shell) return
+        // The compensation jump is not a user scroll — without suppression
+        // the chrome handler reads it as a huge downward scroll and hides
+        // the bottom dock mid-scroll-up (the flashing).
+        suppressChromeHideUntilRef.current = Date.now() + 900
         shell.scrollTop = previousScrollTop + (nextScrollHeight - previousScrollHeight)
       })
     } catch (loadError) {
@@ -2306,25 +2337,21 @@ export default function YouVersionReaderTab({
 
   useEffect(() => {
     if (!resolvedVersionId || !bookId) {
-      setSections([])
-      setFocusedSectionKey('')
-      setFocusedVerseLabel('')
+      setSections((current) => (current.length ? [] : current))
+      setFocusedSectionKey((current) => (current ? '' : current))
+      setFocusedVerseLabel((current) => (current ? '' : current))
       return
     }
 
     let cancelled = false
 
     async function loadBufferedSections() {
+      const book = books.find((b) => b.id === bookId)
+      if (!book) return
+
       loadingMoreRef.current = true
       setIsLoadingSections(true)
       setLocalError('')
-
-      const book = books.find((b) => b.id === bookId)
-      if (!book) {
-        setIsLoadingSections(false)
-        loadingMoreRef.current = false
-        return
-      }
 
       const numbers = await resolveChapterNumbers(book)
       const preferredChapter = targetReference?.chapter ?? chapter
@@ -2390,7 +2417,7 @@ export default function YouVersionReaderTab({
 
   useEffect(() => {
     if (!compareOpen || !resolvedVersionId || !currentIndexBook || compareVersionId === null) {
-      setCompareSections([])
+      setCompareSections((current) => (current.length ? [] : current))
       return
     }
 
@@ -2482,6 +2509,37 @@ export default function YouVersionReaderTab({
       const sectionBook = books.find((book) => book.id === section.bookId)
       setFocusedVerseLabel(formatChapterMarker(sectionBook, section.chapter))
 
+      // Persist the last-read spot once the scroll settles: the chapter in
+      // view plus the topmost visible verse, so reopening the reader lands
+      // on the exact verse the user was reading.
+      if (persistPositionTimerRef.current !== null) {
+        window.clearTimeout(persistPositionTimerRef.current)
+      }
+      persistPositionTimerRef.current = window.setTimeout(() => {
+        persistPositionTimerRef.current = null
+        const sectionEl =
+          sectionRefs.current.get(section.key) ??
+          (shell.querySelector(
+            `.yv-reader-section[data-book-id="${CSS.escape(section.bookId)}"][data-chapter="${section.chapter}"]`,
+          ) as HTMLElement | null)
+        let verse: number | undefined
+        if (sectionEl) {
+          const verseEls = sectionEl.querySelectorAll<HTMLElement>('[data-verse], .yv-v[v]')
+          for (const el of verseEls) {
+            const r = el.getBoundingClientRect()
+            if (r.bottom > shellRect.top + 8) {
+              verse = Number(el.getAttribute('data-verse') ?? el.getAttribute('v')) || undefined
+              break
+            }
+          }
+        }
+        setUserPreference(
+          userIdRef.current,
+          READER_POSITION_KEY,
+          JSON.stringify({ bookId: section.bookId, chapter: section.chapter, ...(verse ? { verse } : {}) }),
+        )
+      }, 350)
+
       const nearTop = shell.scrollTop <= SCROLL_LOAD_THRESHOLD
       const nearBottom = shell.scrollTop + shell.clientHeight >= shell.scrollHeight - SCROLL_LOAD_THRESHOLD
       const hasOverflow = shell.scrollHeight > shell.clientHeight + SCROLL_LOAD_THRESHOLD
@@ -2511,6 +2569,10 @@ export default function YouVersionReaderTab({
     return () => {
       shell.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(raf)
+      if (persistPositionTimerRef.current !== null) {
+        window.clearTimeout(persistPositionTimerRef.current)
+        persistPositionTimerRef.current = null
+      }
     }
   }, [appendNextSection, books, prependPreviousSection, sections])
 
@@ -2686,10 +2748,11 @@ export default function YouVersionReaderTab({
     if (!compareOpen || !compareSelection || readerView !== 'html') return null
     const section = compareSections.find((entry) => entry.key === compareSelection.sectionKey)
     if (!section) return null
-    return {
-      verseId: `${section.bookId}.${section.chapter}.${compareSelection.verse}`,
-      yvPassageId: `${section.bookId}.${section.chapter}.${compareSelection.verse}`,
-    }
+    const verseId = `${section.bookId}.${section.chapter}.${compareSelection.verse}`
+    const text =
+      section.currentVerses?.find((v) => v.verse === compareSelection.verse)?.text ??
+      section.compareVerses?.find((v) => v.verse === compareSelection.verse)?.text
+    return { verseId, yvPassageId: verseId, text }
   }, [bookCodeById, compareOpen, compareSelection, compareSections, readerView])
 
   const [compareHtmlMarkTops, setCompareHtmlMarkTops] = useState<{ current: number | null; compare: number | null }>({
@@ -2911,7 +2974,133 @@ export default function YouVersionReaderTab({
   const previousChapterDestination = formatChapterNavDestination(previousChapterBook, previousReference, 'No previous chapter')
   const nextChapterDestination = formatChapterNavDestination(nextChapterBook, nextReference, 'No next chapter')
   const currentChapterLabel = passageLabel
+  // Reading-location bookmarks — one ribbon per book ("end on Exodus 1,
+  // resume at Exodus 2"), saved to localStorage.
+  const LOC_MARKS_KEY = 'abide-reader-loc-marks'
+  // Keys are normalized to UPPERCASE book ids so a mark survives version
+  // switches (YouVersion "GEN" vs local "gen") and header/toolbar paths.
+  const [locMarks, setLocMarks] = useState<Record<string, { chapter: number; label: string; at: number }>>(() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(LOC_MARKS_KEY) ?? '{}')
+      return Object.fromEntries(
+        Object.entries(raw)
+          .filter(([, v]) => v && typeof (v as { chapter?: unknown }).chapter === 'number')
+          .map(([k, v]) => [k.toUpperCase(), v as { chapter: number; label: string; at: number }]),
+      )
+    } catch {
+      return {}
+    }
+  })
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LOC_MARKS_KEY, JSON.stringify(locMarks))
+    } catch {
+      /* private mode */
+    }
+  }, [locMarks])
+  // Mark state follows the chapter actually in view (focusedPassage tracks
+  // scroll), not just the last navigated reference — otherwise the pill
+  // never reappears when you scroll past a mark.
+  const markAnchorBookId = focusedPassage?.bookId ?? anchorReference?.bookId
+  const markAnchorChapter = focusedPassage?.chapter ?? anchorReference?.chapter
+  const markAnchor = useMemo(
+    () => (markAnchorBookId && markAnchorChapter ? { bookId: markAnchorBookId, chapter: markAnchorChapter } : undefined),
+    [markAnchorBookId, markAnchorChapter],
+  )
+  const locationMark = markAnchor ? locMarks[markAnchor.bookId.toUpperCase()] : undefined
+  const locationMarkedHere = !!locationMark && !!markAnchor && locationMark.chapter === markAnchor.chapter
+  // The Resume chip prefers the current book's ribbon — reading Genesis
+  // with marks on Gen 1 and Exo 1 offers Gen 1 until you cross into Exodus.
+  // Only when this book has no mark (or you're standing on it) does it fall
+  // back to the most recently placed ribbon in another book.
+  const resumeTarget = useMemo(() => {
+    if (locationMarkedHere || !markAnchor) return undefined
+    if (locationMark) {
+      return { bookId: markAnchor.bookId, chapter: locationMark.chapter, label: locationMark.label }
+    }
+    const entries = Object.entries(locMarks)
+    if (!entries.length) return undefined
+    const [bookId, mark] = entries.sort((a, b) => b[1].at - a[1].at)[0]
+    return { bookId, chapter: mark.chapter, label: mark.label }
+  }, [locMarks, locationMark, locationMarkedHere, markAnchor])
+  const toggleLocMarkAt = useCallback((bookId: string, chapter: number, label: string) => {
+    const key = bookId.toUpperCase()
+    setLocMarks((prev) => {
+      const next = { ...prev }
+      if (prev[key]?.chapter === chapter) delete next[key]
+      else next[key] = { chapter, label, at: Date.now() }
+      return next
+    })
+  }, [])
+  const removeLocMark = useCallback((bookId: string) => {
+    const key = bookId.toUpperCase()
+    setLocMarks((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }, [])
+  // All ribbons, newest first — feeds the bookmarks list popover.
+  const locationMarksList = useMemo(
+    () =>
+      Object.entries(locMarks)
+        .map(([bookId, m]) => ({ bookId, chapter: m.chapter, label: m.label, at: m.at }))
+        .sort((a, b) => b.at - a.at),
+    [locMarks],
+  )
+  const markAnchorRef = useRef(markAnchor)
+  markAnchorRef.current = markAnchor
+  const toggleLocationMark = useCallback(() => {
+    const anchor = markAnchorRef.current
+    if (!anchor) return
+    const book = books.find((b) => b.id === anchor.bookId)
+    const label = book ? formatChapterMarker(book, anchor.chapter) : currentChapterLabel
+    toggleLocMarkAt(anchor.bookId, anchor.chapter, label)
+  }, [books, currentChapterLabel, toggleLocMarkAt])
   const mobileCompareOpen = compareOpen && !isCompactMobile
+  const jumpToLocMark = useCallback(
+    (bookId: string, chapter: number) => {
+      goToReference({ bookId: resolveBook(bookId, books)?.id ?? bookId, chapter })
+    },
+    [goToReference, books],
+  )
+  const readerToolButtons = useMemo(
+    () => (
+      <ReaderToolButtons
+        readerView={readerView}
+        compareOpen={compareOpen}
+        autoScrollEnabled={autoScrollEnabled}
+        redLetterEnabled={redLetterEnabled}
+        hoverHighlightEnabled={hoverHighlightEnabled}
+        entityHighlightsEnabled={entityHighlightsEnabled}
+        onSetReaderView={handleSetReaderView}
+        onToggleCompare={handleToggleCompare}
+        onToggleAutoScroll={handleToggleAutoScroll}
+        onToggleRedLetter={handleToggleRedLetter}
+        onToggleEntityHighlights={handleToggleEntityHighlights}
+        onToggleHoverHighlight={handleToggleHoverHighlight}
+        onOpenBookInfo={handleOpenBookInfo}
+        bookInfoLabel={currentBookInfoLabel}
+        bookInfoOpen={bookIntroOpen}
+        chapterLabel={currentChapterLabel}
+        locationMarked={locationMarkedHere}
+        locationMarkLabel={locationMark?.label}
+        onToggleLocationMark={toggleLocationMark}
+        locationMarks={locationMarksList}
+        onJumpLocationMark={jumpToLocMark}
+        onRemoveLocationMark={removeLocMark}
+        hideCompareButton={isCompactMobile}
+        hideAutoScrollButton={isCompactMobile}
+        hideHoverButton={isCompactMobile}
+        hideAudioButton={isCompactMobile}
+        audioUrl={audioUrl}
+        audioPlaying={audioPlaying}
+        audioLoading={audioLoading}
+        onToggleAudio={onToggleAudio}
+      />
+    ),
+    [readerView, compareOpen, autoScrollEnabled, redLetterEnabled, hoverHighlightEnabled, entityHighlightsEnabled, currentBookInfoLabel, bookIntroOpen, handleOpenBookInfo, handleSetReaderView, handleToggleCompare, handleToggleAutoScroll, handleToggleRedLetter, handleToggleEntityHighlights, handleToggleHoverHighlight, isCompactMobile, audioUrl, audioPlaying, audioLoading, onToggleAudio, currentChapterLabel, locationMarkedHere, locationMark?.label, toggleLocationMark, locationMarksList, jumpToLocMark, removeLocMark],
+  )
   const readerToolButtonsDesktop = useMemo(
     () => (
       <ReaderToolButtons
@@ -2931,6 +3120,12 @@ export default function YouVersionReaderTab({
         bookInfoLabel={currentBookInfoLabel}
         bookInfoOpen={bookIntroOpen}
         chapterLabel={currentChapterLabel}
+        locationMarked={locationMarkedHere}
+        locationMarkLabel={locationMark?.label}
+        onToggleLocationMark={toggleLocationMark}
+        locationMarks={locationMarksList}
+        onJumpLocationMark={jumpToLocMark}
+        onRemoveLocationMark={removeLocMark}
         splitLayout
         audioUrl={audioUrl}
         audioPlaying={audioPlaying}
@@ -2959,6 +3154,12 @@ export default function YouVersionReaderTab({
       audioPlaying,
       audioLoading,
       onToggleAudio,
+      locationMarkedHere,
+      locationMark?.label,
+      toggleLocationMark,
+      locationMarksList,
+      jumpToLocMark,
+      removeLocMark,
     ],
   )
 
@@ -3017,6 +3218,21 @@ export default function YouVersionReaderTab({
 
   const handleComparePaneScroll = useCallback(
     (side: ComparePaneSide) => {
+      // Kill any pending long-press — pane movement under a held finger must
+      // not open the mark menu.
+      compareScrollingRef.current = true
+      if (compareTouchTimerRef.current) {
+        window.clearTimeout(compareTouchTimerRef.current)
+        compareTouchTimerRef.current = null
+        compareTouchStartRef.current = null
+      }
+      if (compareScrollSettleTimerRef.current) {
+        window.clearTimeout(compareScrollSettleTimerRef.current)
+      }
+      compareScrollSettleTimerRef.current = window.setTimeout(() => {
+        compareScrollSettleTimerRef.current = null
+        compareScrollingRef.current = false
+      }, 220)
       const pane = side === 'current' ? compareCurrentPaneRef.current : compareComparePaneRef.current
       if (!pane || !compareOpen || !compareSections.length || compareLoadingMoreRef.current) return
 
@@ -3172,8 +3388,15 @@ export default function YouVersionReaderTab({
                   isBookmarked={bookmarkedIds.has(compareHtmlMarkInfo.verseId)}
                   isHighlighted={highlightedVerseIds.has(compareHtmlMarkInfo.verseId)}
                   highlightColor={highlightedVerseIds.has(compareHtmlMarkInfo.verseId) ? (highlightColors[compareHtmlMarkInfo.verseId] ?? '#F5E98A') : undefined}
+                  hasNote={Boolean(noteByVerseId[yvToLocalVerseId(compareHtmlMarkInfo.verseId)])}
+                  reference={yvReferenceFor(compareHtmlMarkInfo.yvPassageId)}
+                  subtitle={yvVersionLabel}
+                  verseText={compareHtmlMarkInfo.text}
                   onToggleBookmark={handleToggleBookmark}
                   onToggleHighlight={handleToggleHighlight}
+                  onAddNote={onSaveNote ? () => openYvNoteEditor(yvToLocalVerseId(compareHtmlMarkInfo.verseId), compareHtmlMarkInfo.yvPassageId, compareHtmlMarkInfo.text) : undefined}
+                  onCopy={compareHtmlMarkInfo.text ? () => yvCopyVerse(compareHtmlMarkInfo.text!, yvReferenceFor(compareHtmlMarkInfo.yvPassageId)) : undefined}
+                  onShare={compareHtmlMarkInfo.text ? () => yvShareVerse(compareHtmlMarkInfo.text!, yvReferenceFor(compareHtmlMarkInfo.yvPassageId)) : undefined}
                 />
               </div>
             )}
@@ -3256,8 +3479,15 @@ export default function YouVersionReaderTab({
                             isBookmarked={isSaved}
                             isHighlighted={isHighlighted}
                             highlightColor={highlightColor}
+                            hasNote={Boolean(noteByVerseId[verseId])}
+                            reference={yvReferenceFor(yvPassageId)}
+                            subtitle={yvVersionLabel}
+                            verseText={verse.text}
                             onToggleBookmark={handleToggleBookmark}
                             onToggleHighlight={handleToggleHighlight}
+                            onAddNote={onSaveNote ? () => openYvNoteEditor(verseId, yvPassageId, verse.text) : undefined}
+                            onCopy={verse.text ? () => yvCopyVerse(verse.text, yvReferenceFor(yvPassageId)) : undefined}
+                            onShare={verse.text ? () => yvShareVerse(verse.text, yvReferenceFor(yvPassageId)) : undefined}
                           />
                         )}
                       </article>
@@ -3270,13 +3500,16 @@ export default function YouVersionReaderTab({
         </>
       )
     },
-    [compareSections, compareSectionsHtml, compareSelection, handleCompareVerseClick, handleCompareHtmlVerseClick, compareHtmlMarkTops, compareHtmlMarkInfo, readerView, bookmarkedIds, highlightedVerseIds, highlightColors, handleToggleBookmark, handleToggleHighlight, catalogVersions, compareVersionId],
+    [compareSections, compareSectionsHtml, compareSelection, handleCompareVerseClick, handleCompareHtmlVerseClick, compareHtmlMarkTops, compareHtmlMarkInfo, readerView, bookmarkedIds, highlightedVerseIds, highlightColors, handleToggleBookmark, handleToggleHighlight, catalogVersions, compareVersionId, noteByVerseId, yvVersionLabel, onSaveNote],
   )
 
-  const [compareContextMenu, setCompareContextMenu] = useState<{ verseId: string; yvPassageId: string; x: number; y: number } | null>(null)
+  const [compareContextMenu, setCompareContextMenu] = useState<{ verseId: string; yvPassageId: string; x: number; y: number; text?: string } | null>(null)
   const compareTouchTimerRef = useRef<number | null>(null)
   const compareTouchStartRef = useRef<{ x: number; y: number } | null>(null)
   const compareLongPressFiredRef = useRef(false)
+  const compareScrollingRef = useRef(false)
+  const compareScrollSettleTimerRef = useRef<number | null>(null)
+  const compareGestureFromScrollRef = useRef(false)
 
   const resolveCompareVerseFromNode = (node: EventTarget | HTMLElement | null) => {
     const target = node as HTMLElement | null
@@ -3290,7 +3523,7 @@ export default function YouVersionReaderTab({
       const section = compareSections.find((s) => s.key === sectionKey)
       if (!section) return null
       const yvPassageId = `${section.bookId}.${section.chapter}.${verse}`
-      return { verseId: yvPassageId, yvPassageId }
+      return { verseId: yvPassageId, yvPassageId, text: verseEl.textContent?.trim() || undefined }
     }
     const card = target.closest('article[data-verse][data-section]') as HTMLElement | null
     if (card) {
@@ -3300,12 +3533,15 @@ export default function YouVersionReaderTab({
       const section = compareSections.find((s) => s.key === sectionKey)
       if (!section) return null
       const yvPassageId = `${section.bookId}.${section.chapter}.${verse}`
-      return { verseId: yvPassageId, yvPassageId }
+      const text = card.querySelector('.yv-reader-compare-verse-content')?.textContent?.trim() || card.textContent?.trim() || undefined
+      return { verseId: yvPassageId, yvPassageId, text }
     }
     return null
   }
 
   const handleCompareContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    // Suppress the native Android contextmenu that fires on scroll-stop holds.
+    if (compareScrollingRef.current || compareGestureFromScrollRef.current) return
     const info = resolveCompareVerseFromNode(e.target)
     if (!info) return
     e.preventDefault()
@@ -3316,6 +3552,8 @@ export default function YouVersionReaderTab({
   const LONG_PRESS_MOVE_PX = 10
 
   const handleCompareTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    compareGestureFromScrollRef.current = compareScrollingRef.current
+    if (compareGestureFromScrollRef.current) return
     const info = resolveCompareVerseFromNode(e.target)
     if (!info) return
     const touch = e.touches[0]
@@ -3351,6 +3589,13 @@ export default function YouVersionReaderTab({
       compareLongPressFiredRef.current = false
       e.preventDefault()
     }
+    compareGestureFromScrollRef.current = false
+  }
+
+  const cancelCompareLongPress = () => {
+    if (compareTouchTimerRef.current) window.clearTimeout(compareTouchTimerRef.current)
+    compareTouchTimerRef.current = null
+    compareTouchStartRef.current = null
   }
 
   const compareGrid = useMemo(
@@ -3362,6 +3607,8 @@ export default function YouVersionReaderTab({
         onTouchStart={handleCompareTouchStart}
         onTouchMove={handleCompareTouchMove}
         onTouchEnd={handleCompareTouchEnd}
+        onTouchCancel={cancelCompareLongPress}
+        onScroll={cancelCompareLongPress}
       >
         <ComparePaneFrame
           paneRef={compareCurrentPaneRef}
@@ -3393,8 +3640,15 @@ export default function YouVersionReaderTab({
               handleToggleHighlight(compareContextMenu.verseId, compareContextMenu.yvPassageId, color)
               setCompareContextMenu(null)
             }}
+            hasNote={Boolean(noteByVerseId[yvToLocalVerseId(compareContextMenu.verseId)])}
+            reference={yvReferenceFor(compareContextMenu.yvPassageId)}
+            subtitle={yvVersionLabel}
+            verseText={compareContextMenu.text}
+            onAddNote={onSaveNote ? () => openYvNoteEditor(yvToLocalVerseId(compareContextMenu.verseId), compareContextMenu.yvPassageId, compareContextMenu.text) : undefined}
+            onCopy={compareContextMenu.text ? () => yvCopyVerse(compareContextMenu.text!, yvReferenceFor(compareContextMenu.yvPassageId)) : undefined}
+            onShare={compareContextMenu.text ? () => yvShareVerse(compareContextMenu.text!, yvReferenceFor(compareContextMenu.yvPassageId)) : undefined}
             onClose={() => setCompareContextMenu(null)}
-            style={{ position: 'fixed', top: compareContextMenu.y, left: compareContextMenu.x, right: 'auto', zIndex: 1000 }}
+            style={{ position: 'fixed', top: compareContextMenu.y, left: compareContextMenu.x, right: 'auto' }}
           />
         )}
       </div>
@@ -3416,6 +3670,9 @@ export default function YouVersionReaderTab({
       highlightColors,
       handleToggleBookmark,
       handleToggleHighlight,
+      noteByVerseId,
+      yvVersionLabel,
+      onSaveNote,
     ],
   )
 
@@ -3568,7 +3825,16 @@ export default function YouVersionReaderTab({
     [navWidth],
   )
 
-  const initialLoading = versionsLoading || (resolvedVersionId !== null && (versionLoading || booksLoading) && !version)
+  // Only show the full-screen loader for the very first load. A version
+  // switch drops `version` to undefined while refetching, which used to
+  // unmount the whole reader into a dark loading panel — looking like a
+  // freeze. Once any version has loaded, keep the current passage on
+  // screen while the new one fetches.
+  const hasLoadedVersionRef = useRef(false)
+  if (version) {
+    hasLoadedVersionRef.current = true
+  }
+  const initialLoading = !hasLoadedVersionRef.current && (versionsLoading || (resolvedVersionId !== null && (versionLoading || booksLoading) && !version))
 
   if (initialLoading) {
     return (
@@ -3645,36 +3911,6 @@ export default function YouVersionReaderTab({
               />
             )}
 
-            {(bookIntroOpen || bookIntroLoading || Boolean(bookIntroError) || Boolean(bookIntroHtml)) && (
-              <div className="yv-reader-book-intro" role="region" aria-label="Book introduction">
-                <div className="yv-reader-book-intro-header">
-                  <div className="yv-reader-book-intro-title-wrap">
-                    <span>Book intro</span>
-                    <strong>{currentBookMetadata?.intro?.title || currentBookMetadata?.full_title || currentBookMetadata?.title || 'YouVersion book'}</strong>
-                  </div>
-                  <div className="yv-reader-book-intro-actions">
-                    {currentBookInfoUrl && (
-                      <button type="button" className="secondary" onClick={handleOpenBookSource}>
-                        Source
-                      </button>
-                    )}
-                    <button type="button" className="secondary" onClick={() => setBookIntroOpen(false)}>
-                      Close
-                    </button>
-                  </div>
-                </div>
-                {bookIntroLoading ? (
-                  <div className="empty yv-reader-book-intro-empty">Loading book intro…</div>
-                ) : bookIntroError ? (
-                  <div className="yv-reader-error" style={{ margin: 0 }}>
-                    {bookIntroError}
-                  </div>
-                ) : (
-                  <div className="yv-reader-book-intro-content" dangerouslySetInnerHTML={{ __html: bookIntroHtml }} />
-                )}
-              </div>
-            )}
-
             <div className="yv-reader-nav-stack">
               <ReaderBookList
                 visibleBooks={visibleBooks}
@@ -3735,7 +3971,7 @@ export default function YouVersionReaderTab({
                     direction="previous"
                     label={t('previousChapter')}
                     destination={previousChapterDestination}
-                    disabled={!previousReference || isLoadingSections}
+                    disabled={!previousReference}
                     onClick={goPrevious}
                     compact
                   />
@@ -3746,13 +3982,43 @@ export default function YouVersionReaderTab({
                     direction="next"
                     label={t('nextChapter')}
                     destination={nextChapterDestination}
-                    disabled={!nextReference || isLoadingSections}
+                    disabled={!nextReference}
                     onClick={goNext}
                     compact
                   />
                 </div>
               </div>
             </div>
+
+            {(bookIntroOpen || bookIntroLoading || Boolean(bookIntroError) || Boolean(bookIntroHtml)) && (
+              <div className="yv-reader-book-intro" role="region" aria-label="Book introduction">
+                <div className="yv-reader-book-intro-header">
+                  <div className="yv-reader-book-intro-title-wrap">
+                    <span>Book intro</span>
+                    <strong>{currentBookMetadata?.intro?.title || currentBookMetadata?.full_title || currentBookMetadata?.title || 'YouVersion book'}</strong>
+                  </div>
+                  <div className="yv-reader-book-intro-actions">
+                    {currentBookInfoUrl && (
+                      <button type="button" className="secondary" onClick={handleOpenBookSource}>
+                        Source
+                      </button>
+                    )}
+                    <button type="button" className="secondary" onClick={() => setBookIntroOpen(false)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+                {bookIntroLoading ? (
+                  <div className="empty yv-reader-book-intro-empty">Loading book intro…</div>
+                ) : bookIntroError ? (
+                  <div className="yv-reader-error" style={{ margin: 0 }}>
+                    {bookIntroError}
+                  </div>
+                ) : (
+                  <div className="yv-reader-book-intro-content" dangerouslySetInnerHTML={{ __html: bookIntroHtml }} />
+                )}
+              </div>
+            )}
 
             {mobileCompareOpen ? (
               <div className="yv-reader-compare-shell">
@@ -3794,6 +4060,13 @@ export default function YouVersionReaderTab({
                 highlightedVerseIds={highlightedVerseIds}
                 highlightColors={highlightColors}
                 bookCodeById={bookCodeById}
+                bookNameById={bookNameById}
+                versionLabel={selectedVersionLabel || versionTitle}
+                noteByVerseId={noteByVerseId}
+                onSaveNote={onSaveNote}
+                onAddToSermon={onAddToSermon}
+                locMarkByBook={locMarks}
+                onToggleLocMark={toggleLocMarkAt}
               />
             )}
 
@@ -3809,7 +4082,7 @@ export default function YouVersionReaderTab({
                   direction="previous"
                   label={t('previousChapter')}
                   destination={previousChapterDestination}
-                  disabled={!previousReference || isLoadingSections}
+                  disabled={!previousReference}
                   onClick={goPrevious}
                 />
                 {readerToolButtonsDesktop}
@@ -3817,7 +4090,7 @@ export default function YouVersionReaderTab({
                   direction="next"
                   label={t('nextChapter')}
                   destination={nextChapterDestination}
-                  disabled={!nextReference || isLoadingSections}
+                  disabled={!nextReference}
                   onClick={goNext}
                 />
               </div>
@@ -3825,6 +4098,32 @@ export default function YouVersionReaderTab({
           </section>
         </div>
       </div>
+
+      {yvCopiedToast && createPortal(<div className='yv-copied-toast'>Copied to clipboard</div>, document.body)}
+
+      {resumeTarget && createPortal(
+        <button
+          type='button'
+          className='yv-loc-resume'
+          onClick={() => goToReference({ bookId: resolveBook(resumeTarget.bookId, books)?.id ?? resumeTarget.bookId, chapter: resumeTarget.chapter })}
+        >
+          <BookmarkIcon size={14} fill='currentColor' /> Resume — {resumeTarget.label}
+        </button>,
+        document.body,
+      )}
+
+      {yvNoteEdit && (
+        <NoteEditor
+          localVerseId={yvNoteEdit.localVerseId}
+          reference={yvNoteEdit.reference}
+          subtitle={yvVersionLabel}
+          verseText={yvNoteEdit.verseText}
+          initialBody={yvNoteEdit.body}
+          onSave={(body) => onSaveNote?.(yvNoteEdit.localVerseId, body)}
+          onDelete={() => onSaveNote?.(yvNoteEdit.localVerseId, '')}
+          onClose={() => setYvNoteEdit(null)}
+        />
+      )}
     </div>
   )
 }

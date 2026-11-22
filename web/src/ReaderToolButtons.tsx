@@ -1,5 +1,5 @@
-import { memo } from 'react'
-import { AlignJustify, ArrowLeftRight, BookOpen, Loader2, MousePointer2, Pause, Play, Quote, RefreshCw, Tag, Type } from 'lucide-react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { AlignJustify, ArrowLeftRight, BookOpen, Bookmark, List, Loader2, MousePointer2, Pause, Play, Quote, RefreshCw, Tag, Type, X } from 'lucide-react'
 import type { ReaderView } from './types'
 
 type ReaderToolButtonsProps = {
@@ -19,6 +19,13 @@ type ReaderToolButtonsProps = {
   bookInfoLabel?: string
   bookInfoOpen?: boolean
   chapterLabel?: string
+  locationMarked?: boolean
+  locationMarkLabel?: string
+  onToggleLocationMark?: () => void
+  // Every ribbon across all books — powers the bookmarks list popover.
+  locationMarks?: { bookId: string; chapter: number; label: string; at: number }[]
+  onJumpLocationMark?: (bookId: string, chapter: number) => void
+  onRemoveLocationMark?: (bookId: string) => void
   splitLayout?: boolean
   hideCompareButton?: boolean
   hideAutoScrollButton?: boolean
@@ -62,6 +69,12 @@ function ReaderToolButtons({
   bookInfoLabel,
   bookInfoOpen,
   chapterLabel,
+  locationMarked,
+  locationMarkLabel,
+  onToggleLocationMark,
+  locationMarks,
+  onJumpLocationMark,
+  onRemoveLocationMark,
   splitLayout,
   hideCompareButton,
   hideAutoScrollButton,
@@ -73,6 +86,23 @@ function ReaderToolButtons({
   onToggleAudio,
 }: ReaderToolButtonsProps) {
   const legendOpen = entityHighlightsEnabled
+  const [marksOpen, setMarksOpen] = useState(false)
+  const marksWrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!marksOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (marksWrapRef.current && !marksWrapRef.current.contains(e.target as Node)) setMarksOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMarksOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [marksOpen])
 
   const viewButtons = (
     <>
@@ -184,8 +214,72 @@ function ReaderToolButtons({
   )
 
   const centerSpot = chapterLabel ? (
-    <div className="yv-reader-chapter-spot" title="Current chapter and verse" aria-label="Current chapter and verse">
+    <div className="yv-reader-chapter-spot" title="Current chapter and verse" aria-label="Current chapter and verse" ref={marksWrapRef}>
       <span className="yv-reader-chapter-spot-ref">{chapterLabel}</span>
+      {onToggleLocationMark && (
+        <button
+          type="button"
+          className={`yv-loc-mark${locationMarked ? ' marked' : ''}`}
+          aria-label={locationMarked ? 'Remove reading bookmark' : 'Bookmark this place'}
+          title={
+            locationMarked
+              ? `Bookmarked here — ${locationMarkLabel ?? chapterLabel} · click to remove`
+              : locationMarkLabel
+                ? `Marked place: ${locationMarkLabel} · click to move it here`
+                : 'Bookmark this place — pick up where you left off'
+          }
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggleLocationMark()
+          }}
+        >
+          <Bookmark size={13} fill={locationMarked ? 'currentColor' : 'none'} />
+        </button>
+      )}
+      {!!locationMarks?.length && (
+        <button
+          type="button"
+          className={`yv-loc-marks-toggle${marksOpen ? ' open' : ''}`}
+          aria-label="Your reading bookmarks"
+          title={`Your reading bookmarks (${locationMarks.length})`}
+          onClick={(e) => {
+            e.stopPropagation()
+            setMarksOpen((v) => !v)
+          }}
+        >
+          <List size={13} />
+          <span className="yv-loc-marks-count">{locationMarks.length}</span>
+        </button>
+      )}
+      {marksOpen && !!locationMarks?.length && (
+        <div className="yv-loc-marks-pop" role="menu" aria-label="Reading bookmarks">
+          <div className="yv-loc-marks-pop-head">Reading bookmarks</div>
+          {locationMarks.map((m) => (
+            <div key={m.bookId} className="yv-loc-marks-row">
+              <button
+                type="button"
+                className="yv-loc-marks-jump"
+                onClick={() => {
+                  setMarksOpen(false)
+                  onJumpLocationMark?.(m.bookId, m.chapter)
+                }}
+              >
+                <Bookmark size={12} fill="currentColor" />
+                <span>{m.label}</span>
+              </button>
+              <button
+                type="button"
+                className="yv-loc-marks-del"
+                aria-label={`Remove bookmark ${m.label}`}
+                title="Remove this bookmark"
+                onClick={() => onRemoveLocationMark?.(m.bookId)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   ) : null
 
@@ -202,6 +296,7 @@ function ReaderToolButtons({
   return (
     <div className="yv-reader-nav-tools" role="group" aria-label="Reading tools">
       {viewButtons}
+      {centerSpot}
       {toolButtons}
 
       <div className={`yv-reader-entity-legend ${legendOpen ? 'open' : ''}`} aria-hidden={!legendOpen}>

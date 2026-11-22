@@ -70,7 +70,7 @@ function LoginScreen({
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const brandingVersion = '20260803c'
+  const brandingVersion = '20261118gift2'
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()

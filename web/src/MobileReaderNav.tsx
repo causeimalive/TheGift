@@ -47,7 +47,7 @@ function MobileReaderNav({
   onSelectCompareVersion,
   onToggleAudio,
 }: MobileReaderNavProps) {
-  const [open, setOpen] = useState<'book' | 'chapterVerse' | 'version' | 'compare' | null>(null)
+  const [open, setOpen] = useState<'book' | 'chapter' | 'verse' | 'version' | 'compare' | null>(null)
   const close = () => setOpen(null)
 
   const activeBook = bookOptions.find((book) => book.value === activeBookId)
@@ -68,9 +68,13 @@ function MobileReaderNav({
         <span className="mobile-reader-nav-label">Book</span>
         <span className="mobile-reader-nav-value">{activeBook?.label || 'Book'}</span>
       </button>
-      <button type="button" className="mobile-reader-nav-pill mobile-reader-nav-pill--split" onClick={() => setOpen('chapterVerse')}>
-        <span className="mobile-reader-nav-label">Chapter / Verse</span>
-        <span className="mobile-reader-nav-value">{activeChapter}:{activeVerse}</span>
+      <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('chapter')}>
+        <span className="mobile-reader-nav-label">Chapter</span>
+        <span className="mobile-reader-nav-value">{activeChapter}</span>
+      </button>
+      <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('verse')}>
+        <span className="mobile-reader-nav-label">Verse</span>
+        <span className="mobile-reader-nav-value">{activeVerse}</span>
       </button>
       
       <button type="button" className="mobile-reader-nav-pill mobile-reader-nav-pill--audio" onClick={() => void onToggleAudio?.()} aria-label={audioLabel} title={audioLabel} disabled={audioDisabled}>
@@ -92,7 +96,7 @@ function MobileReaderNav({
         options={bookOptions}
         activeValue={activeBookId}
         onSelect={onSelectBook}
-        closeOnSelect={false}
+        searchPlaceholder="Search books"
       />
       <MobileWheelPicker
         open={open === 'version'}
@@ -101,23 +105,27 @@ function MobileReaderNav({
         options={versionOptions}
         activeValue={activeVersionId ?? -1}
         onSelect={onSelectVersion}
-        closeOnSelect={false}
+        searchPlaceholder="Search versions"
       />
       <MobileWheelPicker
-        open={open === 'chapterVerse'}
+        open={open === 'chapter'}
         onClose={close}
         title="Chapter"
         subtitle={activeBook?.label}
         options={chapterOptions}
         activeValue={activeChapter}
         onSelect={onSelectChapter}
-        closeOnSelect={false}
-        secondaryTitle="Verse"
-        secondarySubtitle={`${activeBook?.label || ''} ${activeChapter}`}
-        secondaryOptions={verseOptions}
-        secondaryActiveValue={activeVerse}
-        onSelectSecondary={onSelectVerse}
-        secondaryCloseOnSelect={false}
+        searchPlaceholder="Go to chapter"
+      />
+      <MobileWheelPicker
+        open={open === 'verse'}
+        onClose={close}
+        title="Verse"
+        subtitle={`${activeBook?.label || ''} ${activeChapter}`}
+        options={verseOptions}
+        activeValue={activeVerse}
+        onSelect={onSelectVerse}
+        searchPlaceholder="Go to verse"
       />
       {showCompare && compareVersionOptions && onSelectCompareVersion ? (
         <MobileWheelPicker
@@ -127,7 +135,7 @@ function MobileReaderNav({
           options={compareVersionOptions}
           activeValue={activeCompareVersionId ?? -1}
           onSelect={onSelectCompareVersion}
-          closeOnSelect={false}
+          searchPlaceholder="Search versions"
         />
       ) : null}
     </div>
