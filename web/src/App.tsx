@@ -43,6 +43,7 @@ import MapRoutes from './MapRoutes'
 import MapRouteLegend from './MapRouteLegend'
 import MapGeoData from './MapGeoData'
 import MapPulse from './MapPulse'
+import EntityDock from './EntityDock'
 import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
 import { shareMapCard } from './mapShareCard'
 import { YouVersionProvider } from '@youversion/platform-react-ui'
@@ -1092,6 +1093,7 @@ export default function App() {
     if (readerVersion) markVersionRead(yvUserId, readerVersion.id)
   }, [readerVersion, yvUserId])
   const [searchTranslation, setSearchTranslation] = useState<string>('')
+  const [corpusTranslations, setCorpusTranslations] = useState<string[]>([])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>(getRecentSearches())
   const [bookmarks, setBookmarks] = useState<BookmarkType[]>(getBookmarks())
@@ -1217,6 +1219,9 @@ export default function App() {
     Promise.all([loadBible(), loadPlaces(), loadCharacters()])
       .then(([loadedVerses]) => {
         setLoading(false)
+        const set = new Set<string>()
+        for (const v of loadedVerses) set.add(v.translation)
+        setCorpusTranslations(['', ...Array.from(set).sort()])
         if (!loadedVerses.length) setError(t('noData'))
       })
       .catch((e) => {
@@ -1715,6 +1720,20 @@ export default function App() {
                     <X size={14} />
                   </button>
                 )}
+                {tab === 'search' && corpusTranslations.length > 1 && (
+                  <select
+                    className="header-search-translation"
+                    aria-label="Search translation"
+                    value={searchTranslation}
+                    onChange={(e) => setSearchTranslation(e.target.value)}
+                  >
+                    {corpusTranslations.map((translation) => (
+                      <option key={translation} value={translation}>
+                        {translation ? translation.toUpperCase() : 'All versions'}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </form>
               {sugsOpen && showGlobalSugs && headerQuery.trim().length >= 2 && searchSugs.length > 0 && (
                 <div className="header-search-sugs" role="listbox">
@@ -1776,8 +1795,6 @@ export default function App() {
               selectedId={selectedId}
               onSelect={(id, verse) => { setSelectedVerseOverride(verse ?? null); setSelectedId(id) }}
               readerVersion={readerVersion}
-              searchTranslation={searchTranslation}
-              onSearchTranslationChange={setSearchTranslation}
               onHoverVerse={setHoveredId}
               onSelectResult={recordSearchSelection}
               bookmarks={bookmarks}
@@ -1915,6 +1932,8 @@ export default function App() {
                   >
                     <ChevronLeft size={16} /> {t('back')}
                   </button>
+                  <EntityDock
+                    hero={
                   <section className="detail-card detail-card-hero">
                     <div className="detail-hero-ref">
                       <strong>{detailVerse.bookName} {detailVerse.chapter}:{detailVerse.verse}</strong>
@@ -1965,26 +1984,16 @@ export default function App() {
                       </button>
                     </div>
                   </section>
-
-                  <div className="dock-tabs" role="tablist" aria-label="Study sections">
-                    {([
-                      ['study', t('study')],
-                      ['words', t('words')],
-                      ['related', t('related')],
-                      ['notes', t('notes')],
-                    ] as const).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={dockTab === id}
-                        className={`dock-tab ${dockTab === id ? 'active' : ''}`}
-                        onClick={() => setDockTab(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                    }
+                    tabs={[
+                      { id: 'study', label: t('study') },
+                      { id: 'words', label: t('words') },
+                      { id: 'related', label: t('related') },
+                      { id: 'notes', label: t('notes') },
+                    ]}
+                    activeTab={dockTab}
+                    onTabChange={(id) => setDockTab(id as typeof dockTab)}
+                  >
 
                   {dockTab === 'study' && wordStudyMatch && (
                     <section className="detail-card">
@@ -2245,6 +2254,7 @@ export default function App() {
                   {dockTab === 'notes' && !detailNoteBody && detailBacklinks.length === 0 && (
                     <div className="dock-empty">{t('noNotesHint')}</div>
                   )}
+                  </EntityDock>
                 </>
               ) : (
                 <div className="detail-empty">
@@ -2492,8 +2502,6 @@ function SearchTab({
   selectedId,
   onSelect,
   readerVersion,
-  searchTranslation,
-  onSearchTranslationChange,
   onHoverVerse,
   onSelectResult,
   bookmarks,
@@ -2513,8 +2521,6 @@ function SearchTab({
   selectedId: string | null
   onSelect: (id: string, verse?: Verse) => void
   readerVersion: { id: number; name: string; abbreviation: string } | null
-  searchTranslation: string
-  onSearchTranslationChange: (translation: string) => void
   onHoverVerse: (id: string | null) => void
   onSelectResult: (id: string, query: string, versionId?: string, versionAbbreviation?: string) => void
   bookmarks: BookmarkType[]
@@ -2531,13 +2537,6 @@ function SearchTab({
   const [mode, setMode] = useState<'search' | 'saved'>('search')
   const [savedFilter, setSavedFilter] = useState<'all' | 'marks' | 'notes'>('all')
   const all = getAllVerses()
-  const availableTranslations = useMemo(() => {
-    const allSet = new Set<string>()
-    for (const v of getAllVerses()) allSet.add(v.translation)
-    return ['', ...Array.from(allSet).sort()]
-    // results dep: getAllVerses reads the async corpus — recompute once real
-    // results arrive so the picker isn't stuck empty from an early render.
-  }, [results])
   const currentVersionId = readerVersion ? String(readerVersion.id) : ''
   type SavedItem = {
     id: string
@@ -2674,22 +2673,6 @@ function SearchTab({
             </button>
           </div>
         )}
-        <div className="search-bar">
-          {availableTranslations.length > 1 && (
-            <select
-              className="search-translation-select"
-              aria-label="Search translation"
-              value={searchTranslation}
-              onChange={(e) => onSearchTranslationChange(e.target.value)}
-            >
-              {availableTranslations.map((translation) => (
-                <option key={translation} value={translation}>
-                  {translation ? translation.toUpperCase() : 'All versions'}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
         {(query.trim() || showingSaved) && resultCount > 0 && (
           <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
         )}
@@ -5297,6 +5280,8 @@ function MapTab({
   const sidebarPlace = getPlace(sidebarPlaceId) ?? allPlaces[0]
   const sidebarOpen = selectionSource === 'search' && Boolean(activeCharacter || sidebarPlaceId)
   const [sidebarRevealing, setSidebarRevealing] = useState(false)
+  const [mapDockTab, setMapDockTab] = useState('overview')
+  useEffect(() => { setMapDockTab('overview') }, [activeCharacter?.id, sidebarPlaceId])
   const sidebarRef = useRef<HTMLDivElement | null>(null)
   const sidebarPreviouslyOpenRef = useRef(false)
 

@@ -867,13 +867,6 @@ main {
   color: var(--danger);
 }
 
-.search-bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-bottom: var(--space-lg);
-}
-
 input, textarea, select {
   background: var(--bg);
   border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--muted));
@@ -885,11 +878,6 @@ input, textarea, select {
 
 input:focus, textarea:focus, select:focus {
   outline: 2px solid var(--accent);
-}
-
-.search-bar input {
-  width: 100%;
-  padding-left: 2.25rem;
 }
 
 .verse-list {
@@ -1701,18 +1689,6 @@ input:focus, textarea:focus, select:focus {
 
   .header-search input {
     min-width: 0;
-  }
-
-  /* Header quick-search only earns a header row on the map tab, where it
-     is the place/character search. Everywhere else the Search tab's own
-     bar handles it — keeps the folded header to a single row. */
-  .app:not([data-active-tab="map"]) .header-search-shell {
-    display: none;
-  }
-
-  /* On native the header-tools row exists only for that shell */
-  .app.is-native:not([data-active-tab="map"]) .header-tools {
-    display: none;
   }
 
   .app-main {
@@ -6651,43 +6627,6 @@ mark {
   border-radius: var(--radius-pill);
 }
 
-.search-bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 38rem;
-  min-width: min(100%, 34rem);
-  min-height: 2.75rem;
-  border: 1px solid var(--muted);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--bg) 18%, var(--surface));
-}
-
-.search-bar input {
-  width: 100%;
-  min-width: 0;
-  height: 2.75rem;
-  padding: 0 2.5rem 0 2.35rem;
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-pill);
-  outline: none;
-}
-
-.search-bar input:focus {
-  outline: none;
-}
-
-.search-clear {
-  width: 2.35rem;
-  height: 2.35rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: var(--space-xs);
-  border-radius: var(--radius-pill);
-}
-
 .result-count {
   flex-basis: 100%;
 }
@@ -6697,62 +6636,9 @@ mark {
   color: var(--text-muted);
 }
 
-/* Version picker docks as a seamless segment at the right end of the
-   search bar — one merged pill instead of a separate control. */
-.search-translation-select {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: 0 0 auto;
-  align-self: stretch;
-  min-height: 0;
-  padding: 0 var(--space-5xl) 0 var(--space-2xl);
-  border: none;
-  border-left: 1px solid var(--muted);
-  border-radius: 0 999px 999px 0;
-  background: transparent;
-  color: var(--accent);
-  font-size: var(--fs-md);
-  font-weight: 600;
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.55rem center;
-  background-size: 1rem;
-}
-
-.search-bar .search-clear {
-  position: static;
-  flex: 0 0 auto;
-}
-
-.search-icon {
-  position: absolute;
-  left: 0.75rem;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.search-clear {
-  position: absolute;
-  right: 0.5rem;
-  background: transparent;
-  color: var(--text-muted);
-  padding: var(--space-xs);
-  border: none;
-}
-
-.search-clear:hover {
-  color: var(--text);
-}
-
 @media (min-width: 1100px) {
   .search-header {
     gap: var(--space-xl);
-  }
-
-  .search-bar {
-    flex: 1 1 44rem;
-    min-width: min(100%, 40rem);
   }
 }
 
@@ -6763,11 +6649,6 @@ mark {
 
   .search-mode-toggle .search-mode-btn {
     flex: 1 1 0;
-  }
-
-  .search-bar {
-    width: 100%;
-    flex-basis: 100%;
   }
 }
 
@@ -6995,6 +6876,26 @@ mark {
 
 .header-search input::placeholder {
   color: var(--text-muted);
+}
+
+/* Translation filter embedded in the persistent header search bar (Search tab). */
+.header-search-translation {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 0 auto;
+  align-self: stretch;
+  padding: 0 var(--space-5xl) 0 var(--space-2xl);
+  border: none;
+  border-left: 1px solid var(--muted);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.55rem center;
+  background-size: 1rem;
 }
 
 .header-search-submit,
