@@ -74,6 +74,10 @@ export type NetworkNode = {
   noFit?: boolean
   /** Wikipedia lookup key — satellite embers with one render a photo avatar. */
   wikiId?: string
+  /** Second line under the compact label pill — e.g. a version star shows its
+   *  abbreviation on top and the full translation name beneath so the whole
+   *  identity is readable without selecting it. */
+  labelSub?: string
   /** Visual-only glow multiplier — bigger halo without changing pick/pick layout. */
   glowScale?: number
   /** RGB 0-255 color override — wins over the kind-based palette (e.g. genre tints). */
@@ -3073,7 +3077,24 @@ const StarLabel = memo(function StarLabel({
             opacity: focusDim ? 0.25 : 0.92,
           }}
         >
-          {node.label}
+          <div>{node.label}</div>
+          {node.labelSub && (
+            <div
+              style={{
+                fontSize: '0.48rem',
+                fontWeight: 500,
+                letterSpacing: '0.01em',
+                whiteSpace: 'normal',
+                textAlign: 'center',
+                maxWidth: '11rem',
+                lineHeight: 1.25,
+                opacity: 0.85,
+                marginTop: 1,
+              }}
+            >
+              {node.labelSub}
+            </div>
+          )}
         </div>
       </Html>
     )
@@ -4992,7 +5013,12 @@ function Network2DFallback({
                 <circle r={radius} fill={`rgb(${nr}, ${ng}, ${nb})`} stroke="white" strokeWidth={isSelected ? 2 : 0.5} strokeOpacity={0.8} />
                 {(isSelected || isHovered || node.kind === 'center') && (
                   <text y={radius + 10} textAnchor="middle" fill={`rgb(${nr}, ${ng}, ${nb})`} fontSize={10} fontWeight={600} style={{ pointerEvents: 'none' }}>
-                    {node.label.length > 24 ? `${node.label.slice(0, 24)}…` : node.label}
+                    {node.label}
+                    {node.labelSub && (
+                      <tspan x={0} dy={11} fontSize={8} fontWeight={500}>
+                        {node.labelSub}
+                      </tspan>
+                    )}
                   </text>
                 )}
               </g>

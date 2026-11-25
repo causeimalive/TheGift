@@ -1872,23 +1872,16 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
           })()
         : orderedRings(Math.max(ordered.length, 1), 50, 50, 30, 26, 15, 15, 0.55, 59)
       rings.push(...lay.radii.map((r) => ({ x: 50, y: 50, z: 30, r })))
-      // Long names collapse to "ABBR (Qualifier)" — "New International
-      // Version (Anglicised)" → "NIV (Anglicised)". The full name stays on
-      // the detail line so hover/selection cards show it in full.
-      const verLabel = (v: (typeof ordered)[number]) => {
-        if (v.name.length <= 20) return { label: v.name, detail: v.abbreviation }
-        const parens = (v.name.match(/\([^)]*\)/g) ?? []).join(' ')
-        return { label: `${v.abbreviation}${parens ? ` ${parens}` : ''}`, detail: v.name }
-      }
-      // Version search — typing in the index's version box lights matching
-      // cross stars and dims the rest, so the field filters live.
+      // Every version star reads uniformly: the abbreviation on top, the full
+      // translation name on a second line — the whole identity is readable
+      // without selecting it. The name also stays on `detail` so cards show it.
       const vq = versionQuery.trim().toLowerCase()
       const readSet = new Set(readVersionIds)
       ordered.forEach((v, i) => {
         const p = lay.pts[i]
-        const { label, detail } = verLabel(v)
-        push(`browse-ver-${v.id}`, 'theme', label, detail, p.x, p.y, p.z, 104, undefined, 'Translation')
+        push(`browse-ver-${v.id}`, 'theme', v.abbreviation, v.name, p.x, p.y, p.z, 104, undefined, 'Translation')
         const node = nodes[nodes.length - 1]
+        if (v.name && v.name !== v.abbreviation) node.labelSub = v.name
         node.glowScale = 1.4
         // Read-progress tinting: versions the user has opened glow warm,
         // unread ones stay cooler sepia. The ACTIVE version blazes —
@@ -2130,6 +2123,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     }[],
   ) => {
     const seen = new Set<number>()
+    // Same translation appearing under two ids (a YouVersion duplicate or a
+    // synthetic extra) mustn't paint two stars — collapse on normalized
+    // abbreviation, first-in wins.
+    const normAbbr = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+    const seenAbbr = new Set<string>()
     const list = items
       .map((v) => ({
         id: Number(v.id),
@@ -2142,14 +2140,21 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }))
       .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
       .filter((v) => !seen.has(v.id) && seen.add(v.id))
+      .filter((v) => !seenAbbr.has(normAbbr(v.abbreviation)) && seenAbbr.add(normAbbr(v.abbreviation)))
     // Synthetic API.Bible / bible-api.com entries (NIV, CSB, NKJV, …) aren't
-    // in the YouVersion catalog but belong in the sky too.
+    // in the YouVersion catalog but belong in the sky too. YouVersion
+    // entries populated seenAbbr first, so they win abbreviation ties (they
+    // support highlights/sync); a synthetic stand-in for an excluded/broken
+    // YouVersion entry still appears since those never reach the list.
     for (const extra of EXTRA_VERSIONS) {
       if (seen.has(extra.id)) continue
+      const abbr = String(extra.abbreviation ?? '')
+      if (!abbr || seenAbbr.has(normAbbr(abbr))) continue
+      seenAbbr.add(normAbbr(abbr))
       list.push({
         id: extra.id,
         name: String(extra.localized_title ?? extra.title),
-        abbreviation: String(extra.abbreviation ?? ''),
+        abbreviation: abbr,
         language_tag: extra.language_tag ?? undefined,
       })
     }
