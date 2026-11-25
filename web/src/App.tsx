@@ -5994,7 +5994,8 @@ function MapTab({
           <aside ref={sidebarRef} className={`map-sidebar ${sidebarOpen ? 'open' : 'closed'} ${sidebarRevealing ? 'revealing' : ''}`} aria-hidden={!sidebarOpen}>
             <div className="map-sidebar-inner">
               {activeCharacter ? (
-                <>
+                <EntityDock
+                  hero={
                   <div key={`char-${activeCharacter.id}`} className="map-location-card map-card-pop">
                     <div className="map-location-region">{activeCharacter.era}</div>
                     <h3>{activeCharacter.name}</h3>
@@ -6013,14 +6014,24 @@ function MapTab({
                       </button>
                     </div>
                   </div>
+                  }
+                  tabs={[
+                    { id: 'overview', label: t('overview') },
+                    { id: 'timeline', label: t('characterTimeline') },
+                  ]}
+                  activeTab={mapDockTab}
+                  onTabChange={setMapDockTab}
+                >
+                  {mapDockTab === 'overview' && (
+                    <WikiMediaCard
+                      key={`char-wiki-${activeCharacter.id}`}
+                      id={activeCharacter.id}
+                      title={activeCharacter.name}
+                      passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
+                    />
+                  )}
 
-                  <WikiMediaCard
-                    key={`char-wiki-${activeCharacter.id}`}
-                    id={activeCharacter.id}
-                    title={activeCharacter.name}
-                    passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
-                  />
-
+                  {mapDockTab === 'timeline' && (
                   <div className="map-list-card character-timeline-card">
                     <h4>{t('characterTimeline')}</h4>
                     <div className="timeline-controls">
@@ -6055,9 +6066,11 @@ function MapTab({
                     </div>
                     <div className="map-disclaimer">{t('dateDisclaimer')}</div>
                   </div>
-                </>
+                  )}
+                </EntityDock>
               ) : sidebarPlace ? (
-                <>
+                <EntityDock
+                  hero={
                   <div key={`place-${sidebarPlace.id}`} className="map-location-card map-card-pop">
                     <div className="map-location-region">{sidebarPlace.region}</div>
                     <h3>{sidebarPlace.name}</h3>
@@ -6076,15 +6089,26 @@ function MapTab({
                       <div className="map-location-context">{t('tapAPlace')}</div>
                     )}
                   </div>
+                  }
+                  tabs={[
+                    { id: 'overview', label: t('overview') },
+                    { id: 'passages', label: t('relatedPassages') },
+                    ...(relevantCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
+                    { id: 'nearby', label: t('nearbyPlaces') },
+                  ]}
+                  activeTab={mapDockTab}
+                  onTabChange={setMapDockTab}
+                >
+                  {mapDockTab === 'overview' && (
+                    <WikiMediaCard
+                      key={`place-wiki-${sidebarPlace.id}`}
+                      id={sidebarPlace.id}
+                      title={sidebarPlace.name}
+                      passages={sidebarPlace.passages.slice(0, 4)}
+                    />
+                  )}
 
-                  <WikiMediaCard
-                    key={`place-wiki-${sidebarPlace.id}`}
-                    id={sidebarPlace.id}
-                    title={sidebarPlace.name}
-                    passages={sidebarPlace.passages.slice(0, 4)}
-                  />
-
-                  {relevantCharacters.length > 0 && (
+                  {mapDockTab === 'people' && relevantCharacters.length > 0 && (
                     <div className="map-list-card">
                       <h4><Users size={14} /> {t('characters')}</h4>
                       <div className="map-place-list">
@@ -6098,6 +6122,7 @@ function MapTab({
                     </div>
                   )}
 
+                  {mapDockTab === 'passages' && (
                   <div className="map-list-card">
                     <h4>{t('relatedPassages')}</h4>
                     <div className="map-verse-list">
@@ -6109,7 +6134,9 @@ function MapTab({
                       )) : <div className="empty">{t('readerEmpty')}</div>}
                     </div>
                   </div>
+                  )}
 
+                  {mapDockTab === 'nearby' && (
                   <div className="map-list-card">
                     <h4>{t('featuredPlaces')}</h4>
                     <div className="map-place-list">
@@ -6121,7 +6148,8 @@ function MapTab({
                       ))}
                     </div>
                   </div>
-                </>
+                  )}
+                </EntityDock>
               ) : null}
             </div>
           </aside>

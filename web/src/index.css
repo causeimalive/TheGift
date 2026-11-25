@@ -6669,7 +6669,7 @@ mark {
   gap: var(--space-xs);
   flex: 1 1 auto;
   min-width: 8rem;
-  max-width: 16rem;
+  max-width: 32rem;
   overflow: visible;
 }
 
@@ -10267,7 +10267,7 @@ dialog.header-settings-dialog::backdrop {
   }
 
   .header-search-shell {
-    flex: 0 1 12rem;
+    flex: 0 1 24rem;
     min-width: 8rem;
   }
 
