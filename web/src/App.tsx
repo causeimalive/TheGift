@@ -43,6 +43,7 @@ import MapRouteLegend from './MapRouteLegend'
 import MapGeoData from './MapGeoData'
 import MapPulse from './MapPulse'
 import EntityDock from './EntityDock'
+import { getPlaceDictionaryEntry, loadPlaceDictionary, PLACE_DICT_SOURCES } from './placeDictionary'
 import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
 import { shareMapCard } from './mapShareCard'
 import { YouVersionProvider } from '@youversion/platform-react-ui'
@@ -4978,6 +4979,10 @@ function MapTab({
   const [sidebarRevealing, setSidebarRevealing] = useState(false)
   const [mapDockTab, setMapDockTab] = useState('overview')
   useEffect(() => { setMapDockTab('overview') }, [activeCharacter?.id, sidebarPlaceId])
+  // Place the user was viewing before diving into a character — powers the
+  // "back to {place}" affordance in the character dock.
+  const [dockReturnPlaceId, setDockReturnPlaceId] = useState<string | null>(null)
+  const dockReturnPlace = dockReturnPlaceId ? getPlace(dockReturnPlaceId) : undefined
   // Place-derived context for the dock — independent of the selected verse.
   const placeCharacters = useMemo(
     () => (sidebarPlace ? getAllCharacters().filter((c) => c.events.some((e) => e.placeId === sidebarPlace.id)) : []),
@@ -4995,6 +5000,12 @@ function MapTab({
   const placeEras = useMemo(
     () => (sidebarPlace ? MAP_ERAS.filter((era) => erasForPlace(sidebarPlace).has(era.id)) : []),
     [sidebarPlace],
+  )
+  const [dictReady, setDictReady] = useState(0)
+  useEffect(() => { void loadPlaceDictionary().then(() => setDictReady((n) => n + 1)) }, [])
+  const placeDictEntry = useMemo(
+    () => (sidebarPlace ? getPlaceDictionaryEntry(sidebarPlace.id) : null),
+    [sidebarPlace, dictReady],
   )
   const sidebarRef = useRef<HTMLDivElement | null>(null)
   const sidebarPreviouslyOpenRef = useRef(false)
@@ -5376,14 +5387,26 @@ function MapTab({
     map.fitBounds(allPlacesBounds)
   }, [allPlacesBounds, mapReady, focusPlace])
 
-  const selectCharacter = (character: Character, source: 'map' | 'search' = 'search') => {
+  const selectCharacter = (character: Character, source: 'map' | 'search' = 'search', returnPlaceId?: string) => {
     setActiveCharacter(character)
     setSelectionSource(source)
+    setDockReturnPlaceId(returnPlaceId ?? null)
     onQuery('')
     const first = getCharacterPath(character)[0]
     if (first?.place) {
       setMapActivePlaceId(first.place.id)
       setSidebarPlaceId(first.place.id)
+    }
+  }
+
+  const returnToDockPlace = () => {
+    const place = dockReturnPlace
+    setActiveCharacter(null)
+    setDockReturnPlaceId(null)
+    if (place) {
+      setSidebarPlaceId(place.id)
+      setMapActivePlaceId(place.id)
+      setSelectionSource('search')
     }
   }
 
@@ -5836,7 +5859,7 @@ function MapTab({
                                 key={`${character.id}-${i}`}
                                 type="button"
                                 className="place-event-row"
-                                onClick={() => selectCharacter(character, 'search')}
+                                onClick={() => selectCharacter(character, 'search', sidebarPlace.id)}
                                 title={`${t('characterTimeline')} — ${character.name}`}
                               >
                                 <span className="place-event-char">{character.name}</span>
@@ -5848,6 +5871,20 @@ function MapTab({
                               </button>
                             ))}
                           </div>
+                        </div>
+                      )}
+
+                      {placeDictEntry && (
+                        <div className="map-list-card place-dict-card">
+                          <h4><BookOpen size={14} /> {t('dictionaryEntries')}</h4>
+                          {PLACE_DICT_SOURCES.filter(({ id }) => placeDictEntry[id]?.length).map(({ id, label }) => (
+                            <details key={id} className="place-dict-entry" open={id !== 'hastings' && id !== 'schaff'}>
+                              <summary className="place-dict-source">{label}</summary>
+                              {placeDictEntry[id]!.map((text, i) => (
+                                <p key={i} className="place-dict-text">{text}</p>
+                              ))}
+                            </details>
+                          ))}
                         </div>
                       )}
 
@@ -5865,7 +5902,7 @@ function MapTab({
                       <h4><Users size={14} /> {t('characters')}</h4>
                       <div className="map-place-list">
                         {placeCharacters.map((c) => (
-                          <button key={c.id} className="map-place-chip" onClick={() => selectCharacter(c, 'search')}>
+                          <button key={c.id} className="map-place-chip" onClick={() => selectCharacter(c, 'search', sidebarPlace.id)}>
                             <span>{c.name}</span>
                             <small>{c.era}</small>
                           </button>

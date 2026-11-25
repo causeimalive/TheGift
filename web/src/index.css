@@ -3834,6 +3834,46 @@ input:focus, textarea:focus, select:focus {
   flex: 0 0 auto;
 }
 
+/* Dictionary entries — collapsible per-source sections in the place dock. */
+.place-dict-entry {
+  border-top: 1px solid color-mix(in srgb, var(--muted) 60%, transparent);
+  padding: var(--space-md) 0;
+}
+
+.place-dict-entry:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.place-dict-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+
+.place-dict-source::before {
+  content: '▸';
+  transition: transform 0.15s ease;
+}
+
+.place-dict-entry[open] > .place-dict-source::before {
+  transform: rotate(90deg);
+}
+
+.place-dict-text {
+  margin: var(--space-md) 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--text) 90%, var(--text-muted));
+}
+
 @media (max-width: 720px) {
   .map-grid {
     grid-template-columns: 1fr;
