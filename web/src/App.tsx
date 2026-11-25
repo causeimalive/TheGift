@@ -4444,6 +4444,7 @@ function FallbackMapView({
   initialPan,
   initialScale,
   onViewChange,
+  onBackgroundClick,
   resetKey,
 }: {
   places: Place[]
@@ -4458,6 +4459,7 @@ function FallbackMapView({
   initialPan?: Point
   initialScale?: number
   onViewChange?: (pan: Point, scale: number) => void
+  onBackgroundClick?: () => void
   resetKey?: number
 }) {
   const [containerRef, viewport] = useElementSize<HTMLDivElement>()
@@ -4646,6 +4648,7 @@ function FallbackMapView({
 
   const layerRef = useRef<HTMLDivElement | null>(null)
   const gestureLiveRef = useRef<{ pan: Point; scale: number } | null>(null)
+  const suppressTapRef = useRef(false)
 
   // During a gesture the whole tile+marker layer rides one composited CSS
   // transform — React state (and the tile/marker projection pass) only runs
@@ -4739,6 +4742,7 @@ function FallbackMapView({
       gestureLiveRef.current = null
       setPanOffset(live.pan)
       setScale(live.scale)
+      suppressTapRef.current = true
     }
   }
 
@@ -4751,6 +4755,13 @@ function FallbackMapView({
       onPointerMove={handlePointerMove}
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
+      onClick={(event) => {
+        if (suppressTapRef.current) {
+          suppressTapRef.current = false
+          return
+        }
+        if (!(event.target as HTMLElement).closest('.map-pin, button, a, select')) onBackgroundClick?.()
+      }}
     >
       <div
         ref={layerRef}
@@ -4986,6 +4997,9 @@ function MapTab({
     const handlePointerDown = (event: PointerEvent) => {
       const sidebar = sidebarRef.current
       if (!sidebar || sidebar.contains(event.target as Node)) return
+      // Clicks inside the map canvas are handled by the map itself — marker
+      // taps swap the dock's place, empty-map clicks dismiss via onClick.
+      if ((event.target as HTMLElement | null)?.closest('.map-canvas')) return
       setSelectionSource('map')
     }
     window.addEventListener('pointerdown', handlePointerDown)
@@ -5467,6 +5481,7 @@ function MapTab({
                 initialPan={mapViewSnapshot?.fallback?.pan}
                 initialScale={mapViewSnapshot?.fallback?.scale}
                 onViewChange={handleFallbackView}
+                onBackgroundClick={() => setSelectionSource('map')}
                 resetKey={fallbackResetKey}
               />
             ) : null}
@@ -5521,6 +5536,7 @@ function MapTab({
                 center={initialMapCenter}
                 zoom={initialMapZoom}
                 options={mapOptions}
+                onClick={() => setSelectionSource('map')}
                 onIdle={trackCamera}
                 onLoad={(map) => {
                   mapRef.current = map
