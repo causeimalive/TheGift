@@ -42,6 +42,7 @@ type ReaderPassageStackProps = {
   bookCodeById?: Record<string, string>
   bookNameById?: Record<string, string>
   versionLabel?: string
+  versionSubtitle?: string
   noteByVerseId?: Record<string, string>
   onSaveNote?: (verseId: string, body: string) => void
   // Adds the verse to a sermon's trail in the Forge (picker opens upstream).
@@ -120,6 +121,7 @@ function ReaderPassageStack({
   bookCodeById,
   bookNameById,
   versionLabel,
+  versionSubtitle,
   noteByVerseId,
   onSaveNote,
   onAddToSermon,
@@ -434,11 +436,17 @@ function ReaderPassageStack({
               data-book-id={section.bookId}
               data-chapter={section.chapter}
             >
-              <div className='yv-reader-section-header'>
-                <div>
+              <div className={`yv-reader-section-header yv-reader-section-header-split${onToggleLocMark ? ' has-loc-mark' : ''}`}>
+                <div className='yv-reader-section-header-split-main'>
                   <strong>{section.reference}</strong>
                   <span>{section.passageId}</span>
                 </div>
+                {versionLabel ? (
+                  <div className='yv-reader-section-header-version'>
+                    <strong>{versionLabel}</strong>
+                    {versionSubtitle ? <span>{versionSubtitle}</span> : null}
+                  </div>
+                ) : null}
                 {onToggleLocMark && (() => {
                   const mark = locMarkByBook?.[section.bookId.toUpperCase()]
                   const markedHere = mark?.chapter === section.chapter

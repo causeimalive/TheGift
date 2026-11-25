@@ -1,10 +1,11 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Html, Line, OrbitControls } from '@react-three/drei'
+import { Html, Line, OrbitControls, Trail } from '@react-three/drei'
 import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing'
 import {
   AdditiveBlending,
   NormalBlending,
+  BackSide,
   BufferGeometry,
   CanvasTexture,
   Color,
@@ -14,6 +15,7 @@ import {
   Group,
   IcosahedronGeometry,
   InstancedMesh,
+  Line as ThreeLine,
   LineBasicMaterial,
   LineSegments,
   Mesh,
@@ -22,13 +24,16 @@ import {
   Object3D,
   PerspectiveCamera,
   QuadraticBezierCurve3,
+  CatmullRomCurve3,
   Quaternion,
   ShaderMaterial,
+  SphereGeometry,
   Vector3,
 } from 'three'
-import { SCENE_PALETTE } from './relationshipGraph/palette'
+import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { useWikiSummary } from './wikipedia'
 import { getPlace } from './places'
+import { getUserPreference, TRAIL_PULSE_KEY, TRAIL_PULSE_CHANGED_EVENT, AMBIENCE_KEY, AMBIENCE_CHANGED_EVENT, AMBIENCE_PREVIEW_EVENT } from './userProfile'
 
 export type NetworkKind =
   | 'center'
@@ -103,13 +108,22 @@ type NetworkThreeSceneProps = {
     distance: number
     fitDistance: number
     target: { x: number; y: number; z: number }
+    position?: { x: number; y: number; z: number }
+    fov?: number
   }) => void
+  /** Per-level default view captured with the 📸 tool — scales the fit
+   *  distance, pans the frame, and approaches along the captured angle. */
+  viewTune?: {
+    distScale?: number
+    targetOffset?: { x: number; y: number; z: number }
+    dir?: { x: number; y: number; z: number }
+  }
   onOpenVerse?: (verseId: string) => void
   enterLabelFor?: (node: NetworkNode) => string | null
   onEnterNode?: (id: string) => void
   /** Extra content rendered inside the docked card for a node (e.g. version samples). */
   cardExtraFor?: (node: NetworkNode) => React.ReactNode
-  paths?: { id: string; points: { x: number; y: number; z: number }[]; color: [number, number, number]; opacity?: number; style?: 'line' | 'dust'; stops?: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean }[] }[]
+  paths?: { id: string; points: { x: number; y: number; z: number }[]; color: [number, number, number]; opacity?: number; style?: 'line' | 'dust'; comet?: boolean; heat?: number[]; colorEnd?: [number, number, number]; density?: number; tempo?: number; fx?: number; stops?: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean; weight?: number }[] }[]
   /** When set, the camera's fit frames only these node ids (e.g. a journey's
    *  anchor stars) instead of the whole field. */
   fitIds?: string[]
@@ -133,11 +147,16 @@ type NetworkThreeSceneProps = {
     origin: { x: number; y: number; z: number }
     mode: 'dive' | 'surface'
     key: number
+    /** Delay before the arriving field starts its unfold — lets the
+     *  departing warp clear so the spread lands with the camera. */
+    holdMs?: number
   } | null
-  /** Luminous arcs drawn across the sky by each hop between spaces — the
-   *  path traveled so far, lingering overhead before guttering out. */
-  skyTrails?: { id: number; points: { x: number; y: number; z: number }[]; born: number }[]
+  /** Extra content docked in the card stack, below any open cards (e.g. the
+   *  Atlas people menu popping out on the right). */
+  dockExtra?: React.ReactNode
   theme: 'dark' | 'light'
+  /** Resolves the per-user trail-pulse preference from settings. */
+  userId?: string | null
 }
 
 type WayfinderPlace = 'versions' | 'books' | 'chapters' | 'verses'
@@ -175,7 +194,7 @@ type Quality = 'high' | 'medium' | 'low'
 const DUMMY = new Object3D()
 
 function getNodeColor(kind: NetworkKind, theme: 'dark' | 'light', tier?: 'strong' | 'medium' | 'soft'): [number, number, number] {
-  const palette = SCENE_PALETTE[theme].nodeColors
+  const palette = scenePalette(theme).nodeColors
   switch (kind) {
     case 'center':
       return palette.center
@@ -216,7 +235,7 @@ function getNodeColor(kind: NetworkKind, theme: 'dark' | 'light', tier?: 'strong
 }
 
 function getEdgeColor(kind: NetworkEdge['kind'], theme: 'dark' | 'light'): [number, number, number] {
-  const palette = SCENE_PALETTE[theme].edgeColors
+  const palette = scenePalette(theme).edgeColors
   switch (kind) {
     case 'theme':
       return palette.theme
@@ -338,12 +357,18 @@ attribute float aSize;
 attribute vec3 aColor;
 attribute float aPhase;
 varying vec3 vColor;
+varying float vDepth;
 uniform float uTime;
 uniform float uTwinkle;
 uniform float uBreathe;
+uniform float uFogNear;
+uniform float uFogFar;
 void main() {
   vColor = aColor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  // Aerial perspective — radial distance fades far points toward uFogFloor
+  // so depth reads even though the custom shaders ignore scene.fog.
+  vDepth = clamp((length(mv.xyz) - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 1.0);
   float tw = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * 1.8 + aPhase * 7.0));
   // Breathing — a second, much slower swell so living stars expand and
   // settle like a slow inhale instead of just glittering.
@@ -354,23 +379,90 @@ void main() {
 `
 const GLOW_FRAGMENT = `
 varying vec3 vColor;
+varying float vDepth;
 uniform float uOpacity;
 uniform float uCrisp;
+uniform float uFogFloor;
 void main() {
   float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
   // uCrisp (light theme): a tighter falloff and a harder clip so specks
   // read as printed points on parchment, not washed-out fades.
-  float a = pow(clamp(1.0 - d, 0.0, 1.0), mix(2.0, 4.5, uCrisp)) * uOpacity;
+  float a = pow(clamp(1.0 - d, 0.0, 1.0), mix(2.0, 4.5, uCrisp)) * uOpacity * mix(1.0, uFogFloor, vDepth);
   if (a < mix(0.01, 0.05, uCrisp)) discard;
   gl_FragColor = vec4(vColor, a);
 }
 `
 
+// Flowing variant — each mote drifts along its own direction vector on a
+// wrapping cycle (aPhase is its random offset). vFade eases it in and out
+// at the cycle's ends so particles never pop mid-stream.
+const FLOW_VERTEX = `
+attribute float aSize;
+attribute vec3 aColor;
+attribute float aPhase;
+attribute vec3 aDir;
+attribute float aU;
+varying vec3 vColor;
+varying float vFade;
+varying float vBoost;
+varying float vDepth;
+uniform float uTime;
+uniform float uTwinkle;
+uniform float uBreathe;
+uniform float uFlowSpeed;
+uniform float uFlowSpan;
+uniform float uComet;
+uniform float uCometSpan;
+uniform float uFogNear;
+uniform float uFogFar;
+void main() {
+  vColor = aColor;
+  float p = fract(aPhase * 0.15915494 + uTime * uFlowSpeed);
+  vFade = sin(3.14159265 * p);
+  vec3 pos = position + aDir * ((p - 0.5) * uFlowSpan);
+  // Comet wave — uComet is the pulse head's 0..1 position along the trail.
+  // Motes just behind it glow into a luminous wake; a soft halo leads it.
+  float boost = 0.0;
+  if (uComet >= 0.0) {
+    float behind = mod(uComet - aU + 1.0, 1.0);
+    float ahead = mod(aU - uComet + 1.0, 1.0);
+    boost = exp(-behind / uCometSpan) + exp(-ahead / (uCometSpan * 0.18)) * 0.6;
+  }
+  vBoost = boost;
+  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+  vDepth = clamp((length(mv.xyz) - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 1.0);
+  float tw = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * 1.8 + aPhase * 7.0));
+  tw *= 1.0 + uBreathe * sin(uTime * 0.45 + aPhase * 2.3);
+  gl_PointSize = aSize * tw * (1.0 + boost * 1.4) * (720.0 / max(1.0, -mv.z));
+  gl_Position = projectionMatrix * mv;
+}
+`
+const FLOW_FRAGMENT = `
+varying vec3 vColor;
+varying float vFade;
+varying float vBoost;
+varying float vDepth;
+uniform float uOpacity;
+uniform float uCrisp;
+uniform float uFogFloor;
+void main() {
+  float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+  float a = pow(clamp(1.0 - d, 0.0, 1.0), mix(2.0, 4.5, uCrisp)) * uOpacity * vFade * mix(1.0, uFogFloor, vDepth);
+  if (a < mix(0.01, 0.05, uCrisp)) discard;
+  // The wake flashes warm-white and densifies as the pulse passes.
+  float b = clamp(vBoost, 0.0, 1.0);
+  vec3 hc = mix(vColor, vec3(1.0, 0.97, 0.88), b * 0.75);
+  gl_FragColor = vec4(hc, min(1.0, a * (1.0 + b * 0.7)));
+}
+`
+
 const STAR_FRAGMENT = `
 varying vec3 vColor;
+varying float vDepth;
 uniform float uOpacity;
 uniform float uCoreWhite;
 uniform float uCrisp;
+uniform float uFogFloor;
 void main() {
   vec2 uv = gl_PointCoord - vec2(0.5);
   float d = length(uv) * 2.0;
@@ -380,7 +472,7 @@ void main() {
   float glow = pow(clamp(1.0 - d, 0.0, 1.0), mix(1.3, 2.8, uCrisp)) * mix(0.45, 0.22, uCrisp);
   float spikeX = pow(clamp(1.0 - abs(uv.x) * 5.5, 0.0, 1.0), 2.5) * clamp(1.0 - abs(uv.y) * 22.0, 0.0, 1.0);
   float spikeY = pow(clamp(1.0 - abs(uv.y) * 5.5, 0.0, 1.0), 2.5) * clamp(1.0 - abs(uv.x) * 22.0, 0.0, 1.0);
-  float a = (core + glow + (spikeX + spikeY) * mix(0.7, 0.5, uCrisp)) * uOpacity;
+  float a = (core + glow + (spikeX + spikeY) * mix(0.7, 0.5, uCrisp)) * uOpacity * mix(1.0, uFogFloor, vDepth);
   if (a < mix(0.012, 0.055, uCrisp)) discard;
   // Hot cores blow toward white — right on a night sky, invisible on
   // parchment. uCoreWhite dials the white mix out in light mode.
@@ -393,23 +485,39 @@ function PointGlowLayer({
   positions,
   sizes,
   colors,
+  dirs,
+  us,
+  cometPulse,
+  flow,
   opacity,
   twinkle,
   star,
   dark,
   breathe,
+  depthFade,
 }: {
   positions: Float32Array
   sizes: Float32Array
   colors: Float32Array
+  /** Per-particle drift direction — enables the flow shader pair. */
+  dirs?: Float32Array
+  /** Per-particle 0..1 position along its trail — feeds the comet wave. */
+  us?: Float32Array
+  /** Drives uComet: a brightness wave sweeping the trail at speed laps/sec. */
+  cometPulse?: { speed: number; span: number }
+  /** flow.speed = cycles/sec each mote travels, flow.span = drift distance. */
+  flow?: { speed: number; span: number }
   opacity: number
   twinkle: number
   star?: boolean
   dark?: boolean
   breathe?: number
+  /** Aerial perspective — alpha fades to `floor` across near→far distance. */
+  depthFade?: { near: number; far: number; floor: number }
 }) {
   const reduced =
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const flowing = !!(dirs && flow)
 
   const geometry = useMemo(() => {
     const g = new BufferGeometry()
@@ -419,8 +527,11 @@ function PointGlowLayer({
     const phases = new Float32Array(sizes.length)
     for (let i = 0; i < phases.length; i++) phases[i] = Math.random() * Math.PI * 2
     g.setAttribute('aPhase', new Float32BufferAttribute(phases, 1))
+    if (dirs) g.setAttribute('aDir', new Float32BufferAttribute(dirs, 3))
+    // aU feeds the comet wave — zero-filled for layers that don't trail.
+    g.setAttribute('aU', new Float32BufferAttribute(us ?? new Float32Array(sizes.length), 1))
     return g
-  }, [positions, sizes, colors])
+  }, [positions, sizes, colors, dirs, us])
 
   const material = useMemo(
     () =>
@@ -438,11 +549,18 @@ function PointGlowLayer({
           uBreathe: { value: breathe ?? 0 },
           uCoreWhite: { value: dark === false ? 0 : 0.45 },
           uCrisp: { value: dark === false ? 1 : 0 },
+          uFlowSpeed: { value: flow?.speed ?? 0 },
+          uFlowSpan: { value: flow?.span ?? 0 },
+          uComet: { value: -1 },
+          uCometSpan: { value: cometPulse?.span ?? 0.055 },
+          uFogNear: { value: depthFade?.near ?? 1e6 },
+          uFogFar: { value: depthFade?.far ?? 1e6 + 1 },
+          uFogFloor: { value: depthFade?.floor ?? 1 },
         },
-        vertexShader: GLOW_VERTEX,
-        fragmentShader: star ? STAR_FRAGMENT : GLOW_FRAGMENT,
+        vertexShader: flowing ? FLOW_VERTEX : GLOW_VERTEX,
+        fragmentShader: star ? STAR_FRAGMENT : flowing ? FLOW_FRAGMENT : GLOW_FRAGMENT,
       }),
-    [star, dark],
+    [star, dark, flowing, flow, depthFade?.near, depthFade?.far, depthFade?.floor],
   )
 
   useEffect(() => {
@@ -460,7 +578,9 @@ function PointGlowLayer({
   )
 
   useFrame(({ clock }) => {
-    if (!reduced) material.uniforms.uTime.value = clock.elapsedTime
+    if (reduced) return
+    material.uniforms.uTime.value = clock.elapsedTime
+    if (cometPulse) material.uniforms.uComet.value = (clock.elapsedTime * cometPulse.speed) % 1
   })
 
   return <points geometry={geometry} material={material} frustumCulled={false} />
@@ -478,14 +598,30 @@ function Starfield({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
     const col = new Float32Array(count * 3)
     for (let i = 0; i < count; i++) {
       const r = 1300 + Math.random() * 1100
-      const theta = Math.random() * Math.PI * 2
-      const cosPhi = 2 * Math.random() - 1
-      const sinPhi = Math.sqrt(1 - cosPhi * cosPhi)
-      pos[i * 3] = r * sinPhi * Math.cos(theta)
-      pos[i * 3 + 1] = r * cosPhi * 0.75
-      pos[i * 3 + 2] = r * sinPhi * Math.sin(theta)
-      const big = Math.random() < 0.12
-      siz[i] = big ? 10 + Math.random() * 12 : 3.5 + Math.random() * 6
+      const inBand = Math.random() < 0.42
+      if (inBand) {
+        // The river — a great-circle band tilted ~24° off the equator, so
+        // the dome has a direction the way a real night sky does.
+        const bandTheta = Math.random() * Math.PI * 2
+        const spread = (Math.random() + Math.random() - 1) * 0.24
+        const tilt = 0.42
+        // Point on the band circle rotated about x by `tilt`.
+        const x = Math.cos(bandTheta)
+        const y = -Math.sin(bandTheta) * Math.sin(tilt) + spread
+        const z = Math.sin(bandTheta) * Math.cos(tilt)
+        pos[i * 3] = r * x
+        pos[i * 3 + 1] = r * y
+        pos[i * 3 + 2] = r * z
+      } else {
+        const theta = Math.random() * Math.PI * 2
+        const cosPhi = 2 * Math.random() - 1
+        const sinPhi = Math.sqrt(1 - cosPhi * cosPhi)
+        pos[i * 3] = r * sinPhi * Math.cos(theta)
+        pos[i * 3 + 1] = r * cosPhi * 0.75
+        pos[i * 3 + 2] = r * sinPhi * Math.sin(theta)
+      }
+      const big = Math.random() < (inBand ? 0.05 : 0.12)
+      siz[i] = big ? 10 + Math.random() * 12 : (inBand ? 2.4 + Math.random() * 4 : 3.5 + Math.random() * 6)
       const tint = Math.random()
       if (theme === 'dark') {
         const dim = 0.45 + Math.random() * 0.55
@@ -495,7 +631,7 @@ function Starfield({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
       } else {
         // Sepia ink specks — pale-gray stars vanish against parchment, so
         // the light theme's starfield is printed like an old star chart.
-        const dim = 0.16 + Math.random() * 0.3
+        const dim = 0.06 + Math.random() * 0.2
         if (tint < 0.62) col.set([dim, dim * 0.88, dim * 0.62], i * 3)
         else if (tint < 0.85) col.set([dim * 0.92, dim * 0.96, dim * 0.58], i * 3)
         else col.set([dim * 0.72, dim * 0.78, dim], i * 3)
@@ -514,10 +650,11 @@ function Starfield({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
         positions={data.pos}
         sizes={data.siz}
         colors={data.col}
-        opacity={theme === 'dark' ? 0.95 : 0.55}
+        opacity={theme === 'dark' ? 0.95 : 0.7}
         twinkle={0.5}
         dark={theme === 'dark'}
         breathe={0.04}
+        depthFade={{ near: 1100, far: 2800, floor: 0.35 }}
       />
     </group>
   )
@@ -545,7 +682,7 @@ function EmberRise({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
       pos[i * 3 + 1] = 0 // driven per frame
       pos[i * 3 + 2] = 30 + (Math.random() * 2 - 1) * 26
       siz[i] = 1.6 + Math.random() * 2.2
-      const dim = dark ? 0.5 + Math.random() * 0.4 : 0.35 + Math.random() * 0.25
+      const dim = dark ? 0.5 + Math.random() * 0.4 : 0.24 + Math.random() * 0.2
       col.set(dark ? [dim, dim * 0.72, dim * 0.42] : [dim * 0.85, dim * 0.62, dim * 0.35], i * 3)
       phase[i] = Math.random()
       speed[i] = 0.04 + Math.random() * 0.05
@@ -569,6 +706,9 @@ function EmberRise({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
         uBreathe: { value: 0 },
         uCoreWhite: { value: dark ? 0.3 : 0 },
         uCrisp: { value: dark ? 0 : 1 },
+        uFogNear: { value: 1e6 },
+        uFogFar: { value: 1e6 + 1 },
+        uFogFloor: { value: 1 },
       },
       vertexShader: GLOW_VERTEX,
       fragmentShader: GLOW_FRAGMENT,
@@ -615,6 +755,68 @@ function EmberRise({ theme, quality }: { theme: 'dark' | 'light'; quality: Quali
   return <points geometry={geometry} material={material} frustumCulled={false} />
 }
 
+// ── 3D environment ─────────────────────────────────────────────────────
+// The dome and milky-way band turn the backdrop layers into an enclosing
+// world: gradient air above and below, and a directional river of stars
+// overhead so the sky has a bearing the way a real night sky does.
+
+function SkyDome({ theme, place }: { theme: 'dark' | 'light'; place?: WayfinderPlace }) {
+  const [r, g, b] = scenePalette(theme).clearColor
+  const tint = PLACE_CLEAR_TINT[place ?? 'verses'][theme]
+  const geometry = useMemo(() => new SphereGeometry(2800, 32, 20), [])
+  const material = useMemo(() => {
+    const dark = theme === 'dark'
+    // Zenith is the exact clear color so the dome is invisible at its top;
+    // the horizon lifts a deep place-tinted glow; the ground falls away
+    // into a faint warm counter-shade — sky above, embers below.
+    const zenith = new Color(r, g, b)
+    const horizon = dark
+      ? new Color(
+          Math.min(1, Math.max(0, r + 0.05 + tint[0] * 3)),
+          Math.min(1, Math.max(0, g + 0.042 + tint[1] * 3)),
+          Math.min(1, Math.max(0, b + 0.072 + tint[2] * 3)),
+        )
+      : new Color(
+          Math.min(1, Math.max(0, r - 0.09 + tint[0] * 2)),
+          Math.min(1, Math.max(0, g - 0.12 + tint[1] * 2)),
+          Math.min(1, Math.max(0, b - 0.16 + tint[2] * 2)),
+        )
+    const ground = dark
+      ? new Color(0.11, 0.08, 0.05).lerp(zenith, 0.3)
+      : new Color(0.7, 0.6, 0.42)
+    return new ShaderMaterial({
+      side: BackSide,
+      depthWrite: false,
+      uniforms: {
+        uZenith: { value: zenith },
+        uHorizon: { value: horizon },
+        uGround: { value: ground },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        uniform vec3 uZenith;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        void main() {
+          float y = vDir.y;
+          vec3 c = y >= 0.0
+            ? mix(uHorizon, uZenith, pow(clamp(y * 1.55, 0.0, 1.0), 0.65))
+            : mix(uHorizon, uGround, pow(clamp(-y * 1.35, 0.0, 1.0), 0.75));
+          gl_FragColor = vec4(c, 1.0);
+        }
+      `,
+    })
+  }, [theme, place, r, g, b, tint])
+  return <mesh geometry={geometry} material={material} renderOrder={-10} />
+}
+
 // Ambient depth sheets — sparse dust planes stacked far behind the field,
 // each drifting at its own slow rate. The near sheet slides more than the
 // far ones as the camera orbits and pans, so the constellation always sits
@@ -630,9 +832,9 @@ function ParallaxDust({ theme, quality }: { theme: 'dark' | 'light'; quality: Qu
     const count = quality === 'low' ? 50 : 110
     const dark = theme === 'dark'
     const specs = [
-      { z: -340, drift: 30, speed: 0.014, size: 5.5, opacity: dark ? 0.2 : 0.28, spread: 620 },
-      { z: -820, drift: 52, speed: 0.008, size: 9, opacity: dark ? 0.16 : 0.22, spread: 1100 },
-      { z: -1400, drift: 85, speed: 0.0045, size: 14, opacity: dark ? 0.13 : 0.18, spread: 1700 },
+      { z: -340, drift: 30, speed: 0.014, size: 5.5, opacity: dark ? 0.2 : 0.34, spread: 620 },
+      { z: -820, drift: 52, speed: 0.008, size: 9, opacity: dark ? 0.16 : 0.28, spread: 1100 },
+      { z: -1400, drift: 85, speed: 0.0045, size: 14, opacity: dark ? 0.13 : 0.24, spread: 1700 },
     ]
     return specs.map((spec) => {
       const pos = new Float32Array(count * 3)
@@ -643,7 +845,7 @@ function ParallaxDust({ theme, quality }: { theme: 'dark' | 'light'; quality: Qu
         pos[i * 3 + 1] = (Math.random() * 2 - 1) * spec.spread * 0.7
         pos[i * 3 + 2] = spec.z + (Math.random() * 2 - 1) * 60
         siz[i] = spec.size * (0.7 + Math.random() * 0.7)
-        const dim = dark ? 0.5 + Math.random() * 0.5 : 0.25 + Math.random() * 0.3
+        const dim = dark ? 0.5 + Math.random() * 0.5 : 0.16 + Math.random() * 0.24
         // Warm candlelit specks, same family as the field's own dust.
         col.set(dark ? [dim, dim * 0.9, dim * 0.66] : [dim * 0.9, dim * 0.78, dim * 0.55], i * 3)
       }
@@ -674,6 +876,7 @@ function ParallaxDust({ theme, quality }: { theme: 'dark' | 'light'; quality: Qu
             opacity={layer.spec.opacity}
             twinkle={0.35}
             dark={theme === 'dark'}
+            depthFade={{ near: 500, far: 2200, floor: 0.3 }}
           />
         </group>
       ))}
@@ -696,11 +899,11 @@ function GhostLayer({ ghosts, theme }: { ghosts?: { x: number; y: number; z: num
     <points geometry={geo}>
       <pointsMaterial
         map={tex}
-        color={theme === 'dark' ? '#a89378' : '#6f5730'}
+        color={theme === 'dark' ? '#a89378' : '#5a4526'}
         size={4.5}
         sizeAttenuation
         transparent
-        opacity={theme === 'dark' ? 0.22 : 0.18}
+        opacity={theme === 'dark' ? 0.22 : 0.26}
         blending={theme === 'dark' ? AdditiveBlending : NormalBlending}
         depthWrite={false}
       />
@@ -708,8 +911,11 @@ function GhostLayer({ ghosts, theme }: { ghosts?: { x: number; y: number; z: num
   )
 }
 
-function Nebula({ theme, place = 'verses' }: { theme: 'dark' | 'light'; place?: WayfinderPlace }) {
+function Nebula({ theme, place = 'verses', quality }: { theme: 'dark' | 'light'; place?: WayfinderPlace; quality?: Quality }) {
   const tex = getGlowTexture()
+  const gRef = useRef<Group | null>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const spots = useMemo(() => {
     const colors = PLACE_NEBULA[place][theme]
     const positions = [
@@ -717,13 +923,31 @@ function Nebula({ theme, place = 'verses' }: { theme: 'dark' | 'light'; place?: 
       [620, -240, -860],
       [240, 520, -700],
       [-700, -420, -820],
+      // Two deeper veils beyond the rest — the farthest haze sits behind
+      // the dust sheets so the field reads as stacked atmosphere.
+      [180, -540, -1250],
+      [-320, 140, -1500],
+      // Lateral veils — color washes off the flanks and below so orbiting
+      // the field turns through weather on every bearing, not just aft.
+      [-1450, -380, 420],
+      [1380, 460, 240],
+      [140, -880, -420],
     ] as const
-    const sizes = [950, 780, 700, 820]
-    return positions.map((pos, i) => ({ pos, s: sizes[i], c: colors[i] }))
-  }, [theme, place])
-  const opacity = theme === 'dark' ? 0.13 : 0.22
+    const sizes = [950, 780, 700, 820, 1250, 1400, 1150, 1000, 1350]
+    const list = positions.map((pos, i) => ({ pos, s: sizes[i], c: colors[i % colors.length] }))
+    return quality === 'low' ? list.slice(0, 4) : list
+  }, [theme, place, quality])
+  const opacity = theme === 'dark' ? 0.13 : 0.38
+  // The veil bank breathes around the view axis — a few seconds of arc per
+  // real minute, slow enough that it reads as weather, not motion.
+  useFrame(({ clock }) => {
+    const g = gRef.current
+    if (!g || reduced) return
+    g.rotation.z = Math.sin(clock.elapsedTime * 0.008) * 0.045
+    g.position.y = Math.sin(clock.elapsedTime * 0.011) * 26
+  })
   return (
-    <>
+    <group ref={gRef}>
       {spots.map((s, i) => (
         <sprite key={i} position={[s.pos[0], s.pos[1], s.pos[2]]} scale={[s.s, s.s * 0.75, 1]}>
           <spriteMaterial
@@ -736,7 +960,41 @@ function Nebula({ theme, place = 'verses' }: { theme: 'dark' | 'light'; place?: 
           />
         </sprite>
       ))}
-    </>
+    </group>
+  )
+}
+
+// The far wall — a dense sheet of pinprick stars set well behind the
+// constellation, colder and tighter than the dome's stars so the browse
+// field floats in front of a real depth cue instead of open black.
+function FarStarWall({ theme, quality }: { theme: 'dark' | 'light'; quality: Quality }) {
+  const dark = theme === 'dark'
+  const data = useMemo(() => {
+    const count = quality === 'low' ? 260 : quality === 'medium' ? 520 : 800
+    const pos = new Float32Array(count * 3)
+    const siz = new Float32Array(count)
+    const col = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() * 2 - 1) * 1500
+      pos[i * 3 + 1] = (Math.random() * 2 - 1) * 900
+      pos[i * 3 + 2] = -1050 - Math.random() * 550
+      siz[i] = 1.4 + Math.random() * 2.6
+      const dim = dark ? 0.35 + Math.random() * 0.4 : 0.08 + Math.random() * 0.16
+      // Cooler than the living field — distance reads cold.
+      col.set(dark ? [dim * 0.85, dim * 0.9, dim] : [dim * 0.8, dim * 0.85, dim], i * 3)
+    }
+    return { pos, siz, col }
+  }, [quality, dark])
+  return (
+    <PointGlowLayer
+      positions={data.pos}
+      sizes={data.siz}
+      colors={data.col}
+      opacity={dark ? 0.5 : 0.62}
+      twinkle={0.3}
+      dark={dark}
+      depthFade={{ near: 900, far: 2400, floor: 0.3 }}
+    />
   )
 }
 
@@ -755,37 +1013,43 @@ type AmbientEvent =
   | { type: 'dove' }
 
 // Weighted pool — passing glory is common, the still small voice rare.
-// ('dove' is trigger-only while we evaluate it — not in the pool.)
+// ('pillar' and 'dove' were cut from rotation — the renderers remain for
+// contextual triggers later, but nothing random fires them.)
 const AMBIENT_POOL: AmbientEvent['type'][] = [
   'comet', 'comet', 'comet',
   'kindle', 'kindle',
-  'pillar', 'pillar',
   'tide', 'tide',
   'whisper',
 ]
+// 'subtle' ambience — only the quiet, close-to-the-field moments.
+const AMBIENT_SUBTLE_POOL: AmbientEvent['type'][] = ['kindle', 'whisper']
 
-function pickAmbientEvent(nodes: NetworkNode[], _edges: NetworkEdge[], force?: AmbientEvent['type']): AmbientEvent {
+type AmbienceMode = 'off' | 'subtle' | 'full'
+
+function pickAmbientEvent(
+  nodes: NetworkNode[],
+  _edges: NetworkEdge[],
+  force?: AmbientEvent['type'],
+  mode: AmbienceMode = 'full',
+): AmbientEvent | null {
   const live = nodes.filter((n) => !n.hidden)
-  const type = force ?? AMBIENT_POOL[Math.floor(Math.random() * AMBIENT_POOL.length)]
+  const pool = mode === 'subtle' ? AMBIENT_SUBTLE_POOL : AMBIENT_POOL
+  const type = force ?? pool[Math.floor(Math.random() * pool.length)]
   const rand = (arr: NetworkNode[]) => arr[Math.floor(Math.random() * arr.length)]
+  // Subtle mode never escalates to the loud events — no candidate, no event.
+  const fallback: AmbientEvent | null = mode === 'subtle' ? null : { type: 'comet' }
 
   if (type === 'whisper') {
     const withVerse = live.filter((n) => n.verse?.text)
     const node = withVerse.length ? rand(withVerse) : undefined
     if (node) return { type: 'whisper', node }
-    return { type: 'comet' }
+    return fallback
   }
-  if (type === 'kindle') {
+  if (type === 'kindle' || type === 'pillar') {
     const candidates = live.filter((n) => !n.muted)
     const node = candidates.length ? rand(candidates) : undefined
-    if (node) return { type: 'kindle', node }
-    return { type: 'comet' }
-  }
-  if (type === 'pillar') {
-    const candidates = live.filter((n) => !n.muted)
-    const node = candidates.length ? rand(candidates) : undefined
-    if (node) return { type: 'pillar', node }
-    return { type: 'comet' }
+    if (node) return type === 'pillar' ? { type: 'pillar', node } : { type: 'kindle', node }
+    return fallback
   }
   if (type === 'dove') return { type: 'dove' }
   if (type === 'tide') return { type: 'tide' }
@@ -1116,9 +1380,12 @@ function starBufferData(
     siz[i] = scale * (isSun ? 5.2 : 3.6) * (isSelected ? 1.45 : isHovered ? 1.32 : 1) * (node.muted ? 0.7 : 1) * (focusDim < 1 ? 0.7 : 1) * (node.glowScale ?? 1)
     const [r, g, b] = node.tint ?? getNodeColor(node.kind, theme, node.tier)
     const boost = (isSelected ? 1.3 : isHovered ? 1.3 : isSun ? 1.15 : 1) * dim * focusDim
-    col[i * 3] = Math.min(1, (r / 255) * boost)
-    col[i * 3 + 1] = Math.min(1, (g / 255) * boost)
-    col[i * 3 + 2] = Math.min(1, (b / 255) * boost)
+    // Light theme composites as ink — pulling the values down ~15% deepens
+    // the stars against parchment instead of pastel-washing them out.
+    const ink = theme === 'light' ? 0.85 : 1
+    col[i * 3] = Math.min(1, (r / 255) * boost * ink)
+    col[i * 3 + 1] = Math.min(1, (g / 255) * boost * ink)
+    col[i * 3 + 2] = Math.min(1, (b / 255) * boost * ink)
   })
   return { pos, siz, col }
 }
@@ -1138,6 +1405,9 @@ function makeStarMaterial(dark: boolean, opacity: number, twinkle: number) {
       uBreathe: { value: 0 },
       uCoreWhite: { value: dark ? 0.45 : 0 },
       uCrisp: { value: dark ? 0 : 1 },
+      uFogNear: { value: 1e6 },
+      uFogFar: { value: 1e6 + 1 },
+      uFogFloor: { value: 1 },
     },
     vertexShader: GLOW_VERTEX,
     fragmentShader: STAR_FRAGMENT,
@@ -1223,7 +1493,10 @@ function DepartStars({
         posAttr.array[i * 3 + 2] = base.pos[i * 3 + 2] + s.dir[i * 3 + 2] * k
         sizAttr.array[i] = base.siz[i] * (1 + t * 1.6)
       }
-      material.uniforms.uOpacity.value = baseOpacity * (1 - t * t)
+      // Dissolve faster than the push runs — the camera is closing in
+      // during the dive, so the old field must be gone before the pass
+      // peaks or the stars linger visibly in front of the approach.
+      material.uniforms.uOpacity.value = baseOpacity * Math.max(0, 1 - t / 0.75)
     } else {
       // Surface — collapse back into the exit star.
       const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
@@ -1243,6 +1516,40 @@ function DepartStars({
   return <points geometry={geometry} material={material} frustumCulled={false} />
 }
 
+// The dive portal — the star being entered swells to meet the camera and
+// flashes, masking the exact frame the old field hands off to the new one.
+function DivePortal({ origin, theme }: { origin: { x: number; y: number; z: number }; theme: 'dark' | 'light' }) {
+  const tex = getGlowTexture()
+  const dark = theme === 'dark'
+  const glow = useRef<import('three').Sprite>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const at = useRef(-1)
+
+  useFrame(({ clock }) => {
+    if (reduced) return
+    if (at.current < 0) at.current = clock.elapsedTime * 1000
+    const t = Math.min(1, (clock.elapsedTime * 1000 - at.current) / 1250)
+    // Glow swell — accelerates as the camera closes, peaks at ~80% of the
+    // window, gone before the arriving field competes with it.
+    const g = glow.current
+    if (g) {
+      const env = Math.sin(Math.PI * Math.min(1, t / 0.8))
+      const s = 14 + t * t * 170
+      g.scale.set(s, s, 1)
+      g.material.opacity = env * (dark ? 0.85 : 0.55)
+    }
+  })
+
+  return (
+    <group position={[origin.x, origin.y, origin.z]}>
+      <sprite ref={glow}>
+        <spriteMaterial map={tex} color={dark ? '#ffe8c0' : '#a8761d'} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+      </sprite>
+    </group>
+  )
+}
+
 // The arriving constellation unfolds out of a single point — the star the
 // user passed through — each star landing with a small overshoot, nearer
 // stars settling first so the field ripples outward.
@@ -1252,12 +1559,22 @@ function EmergeStars({
   theme,
   selectedId,
   revealed,
+  emergePos,
+  holdMs = 0,
 }: {
   nodes: NetworkNode[]
   origin: { x: number; y: number; z: number }
   theme: 'dark' | 'light'
   selectedId: string | null
   revealed?: boolean
+  // Live animated positions, shared with NodeInstancer so pick spheres and
+  // DOM hit-tests track the stars *as they fly in* — otherwise taps land on
+  // empty space for the whole unfold.
+  emergePos?: { current: Float32Array | null }
+  // Pre-roll before the unfold begins — while held the stars wait at the
+  // origin point (the DivePortal glow covers it), so the spread reads as
+  // the arriving moment instead of finishing behind the departing warp.
+  holdMs?: number
 }) {
   const reduced =
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -1306,8 +1623,9 @@ function EmergeStars({
     () => () => {
       geometry.dispose()
       material.dispose()
+      if (emergePos) emergePos.current = null
     },
-    [geometry, material],
+    [geometry, material, emergePos],
   )
 
   useFrame(({ clock }) => {
@@ -1318,7 +1636,7 @@ function EmergeStars({
     const sizAttr = geometry.attributes.aSize as Float32BufferAttribute
     const n = base.siz.length
     for (let i = 0; i < n; i++) {
-      const e = Math.min(1, Math.max(0, (t - delay[i]) / 620))
+      const e = Math.min(1, Math.max(0, (t - holdMs - delay[i]) / 620))
       // easeOutBack — stars overshoot their slot then settle into it.
       const c1 = 1.70158
       const c3 = c1 + 1
@@ -1332,6 +1650,7 @@ function EmergeStars({
     posAttr.needsUpdate = true
     sizAttr.needsUpdate = true
     material.uniforms.uTime.value = clock.elapsedTime
+    if (emergePos) emergePos.current = posAttr.array as Float32Array
   })
 
   return <points geometry={geometry} material={material} frustumCulled={false} />
@@ -1362,7 +1681,60 @@ function StarNodes({
       star
       dark={theme === 'dark'}
       breathe={0.08}
+      depthFade={{ near: 240, far: 1500, floor: 0.3 }}
     />
+  )
+}
+
+// Foreground drift — a sparse shell of large, faint motes hanging between
+// the camera and the constellation. They sweep in front of the stars as
+// the camera orbits: near-field parallax is the strongest depth cue there
+// is. Motes inside ~150 units fade out rather than blob across the lens.
+function NearDust({ theme }: { theme: 'dark' | 'light' }) {
+  const dark = theme === 'dark'
+  const groupRef = useRef<Group | null>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const data = useMemo(() => {
+    const count = 34
+    const pos = new Float32Array(count * 3)
+    const siz = new Float32Array(count)
+    const col = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      const r = 420 + Math.random() * 340
+      const theta = Math.random() * Math.PI * 2
+      const cosPhi = 2 * Math.random() - 1
+      const sinPhi = Math.sqrt(1 - cosPhi * cosPhi)
+      pos[i * 3] = 50 + r * sinPhi * Math.cos(theta)
+      pos[i * 3 + 1] = 50 + r * cosPhi * 0.55
+      pos[i * 3 + 2] = 30 + r * sinPhi * Math.sin(theta)
+      siz[i] = 7 + Math.random() * 10
+      const dim = dark ? 0.55 + Math.random() * 0.35 : 0.2 + Math.random() * 0.22
+      col.set(dark ? [dim, dim * 0.88, dim * 0.62] : [dim * 0.85, dim * 0.7, dim * 0.5], i * 3)
+    }
+    return { pos, siz, col }
+  }, [dark])
+
+  useFrame(({ clock }, delta) => {
+    if (!reduced && groupRef.current) {
+      groupRef.current.rotation.y -= delta * 0.006
+      groupRef.current.rotation.z = Math.sin(clock.elapsedTime * 0.03) * 0.02
+    }
+  })
+
+  return (
+    <group ref={groupRef}>
+      <PointGlowLayer
+        positions={data.pos}
+        sizes={data.siz}
+        colors={data.col}
+        opacity={dark ? 0.11 : 0.2}
+        twinkle={0.22}
+        dark={dark}
+        depthFade={{ near: 150, far: 950, floor: 0.3 }}
+      />
+    </group>
   )
 }
 
@@ -1391,7 +1763,7 @@ function DustField({ theme }: { theme: 'dark' | 'light' }) {
         col.set(warm ? [dim, dim * 0.85, dim * 0.6] : [dim * 0.7, dim * 0.8, dim], i * 3)
       } else {
         // Sepia dust on parchment — pale motes read as nothing on a light field.
-        const dim = 0.2 + Math.random() * 0.3
+        const dim = 0.1 + Math.random() * 0.2
         col.set(warm ? [dim, dim * 0.86, dim * 0.6] : [dim * 0.72, dim * 0.8, dim], i * 3)
       }
     }
@@ -1411,9 +1783,10 @@ function DustField({ theme }: { theme: 'dark' | 'light' }) {
         positions={data.pos}
         sizes={data.siz}
         colors={data.col}
-        opacity={theme === 'dark' ? 0.28 : 0.3}
+        opacity={theme === 'dark' ? 0.28 : 0.42}
         twinkle={0.35}
         dark={theme === 'dark'}
+        depthFade={{ near: 250, far: 1500, floor: 0.4 }}
       />
     </group>
   )
@@ -1433,7 +1806,7 @@ function SceneEffects({ theme, quality, place = 'verses' }: { theme: 'dark' | 'l
         mipmapBlur
         radius={0.7}
       />
-      <Vignette offset={0.3} darkness={(dark ? 0.55 : 0.34) + PLACE_VIGNETTE[place]} eskil={false} />
+      <Vignette offset={0.3} darkness={(dark ? 0.55 : 0.42) + PLACE_VIGNETTE[place]} eskil={false} />
     </EffectComposer>
   )
 }
@@ -1444,12 +1817,16 @@ function CameraRig({
   nodes,
   fitIds,
   onCameraChange,
+  transition,
+  viewTune,
 }: {
   focus: { x: number; y: number; z: number }
   selectedId: string | null
   nodes: NetworkNode[]
   fitIds?: string[]
+  transition?: NetworkThreeSceneProps['transition']
   onCameraChange?: NetworkThreeSceneProps['onCameraChange']
+  viewTune?: NetworkThreeSceneProps['viewTune']
 }) {
   const { camera } = useThree()
   const controlsRef = useRef<any>(null)
@@ -1470,17 +1847,36 @@ function CameraRig({
     // starts, and letting the first tick cancel it strands the camera
     // mid-flight — too close to see the level, with scroll-back disarmed.
     cancelableAfter: number
+    // Dive flights use one continuous approach — accelerate toward the
+    // clicked star, decelerate into the new level's frame — plus a FOV
+    // punch. A two-phase near/pass waypoint reads as a bounce because the
+    // second half retreats along the axis it just dove down.
+    dive?: boolean
+    baseFov?: number
   } | null>(null)
 
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedId), [nodes, selectedId])
   // Once the user grabs the camera, viewport resizes (mobile URL bar, rotation)
   // must not snap them back to the fit position.
   const userControlRef = useRef(false)
+  // Captured default view for this level — approach direction, frame pan,
+  // and how tight the fit sits relative to the computed bounds.
+  const viewDir = useMemo(() => {
+    const d = viewTune?.dir
+    if (!d) return null
+    const v = new Vector3(d.x, d.y, d.z)
+    return v.lengthSq() > 1e-6 ? v.normalize() : null
+  }, [viewTune])
+  const targetOffsetVec = useMemo(
+    () => (viewTune?.targetOffset ? new Vector3(viewTune.targetOffset.x, viewTune.targetOffset.y, viewTune.targetOffset.z) : null),
+    [viewTune],
+  )
+  const distScale = viewTune?.distScale ?? 1
 
   const fitPositionFor = useCallback(
-    (goal: Vector3) => {
+    (goal: Vector3, fovDeg?: number) => {
       if (!(camera instanceof PerspectiveCamera)) return new Vector3(goal.x, goal.y, goal.z + 500)
-      const vFov = (camera.fov * Math.PI) / 180
+      const vFov = ((fovDeg ?? camera.fov) * Math.PI) / 180
       const vTan = Math.tan(vFov / 2)
       const aspect = camera.aspect || 1
       const hTan = vTan * Math.max(aspect, 0.01)
@@ -1513,9 +1909,19 @@ function CameraRig({
           maxD = Math.max(maxD, dz + transverse / vTan, dz + transverse / hTan)
         })
       }
-      return new Vector3(goal.x, goal.y, goal.z + Math.max(maxD, 120))
+      // The floor only guards degenerate near-empty fields — 120 used to
+      // park small chapter rings at arm's length with the field filling a
+      // fraction of the frame. The margin per node already covers glow +
+      // label, so a tight floor still keeps everything on screen.
+      const d = Math.max(maxD * distScale, 40)
+      // A captured view pans the frame and approaches along its angle —
+      // camera and target shift together so the framing is reproduced.
+      const g = targetOffsetVec
+        ? new Vector3(goal.x + targetOffsetVec.x, goal.y + targetOffsetVec.y, goal.z + targetOffsetVec.z)
+        : new Vector3(goal.x, goal.y, goal.z)
+      return viewDir ? g.addScaledVector(viewDir, d) : new Vector3(g.x, g.y, g.z + d)
     },
-    [camera, nodes, fitIds],
+    [camera, nodes, fitIds, distScale, targetOffsetVec, viewDir],
   )
 
   const fitCamera = useCallback(() => {
@@ -1523,10 +1929,10 @@ function CameraRig({
     if (!controls) return
     const goal = new Vector3(focus.x, focus.y, focus.z)
     camera.position.copy(fitPositionFor(goal))
-    controls.target.copy(goal)
+    controls.target.copy(targetOffsetVec ? goal.add(targetOffsetVec) : goal)
     controls.update()
     fittedRef.current = true
-  }, [camera, focus, fitPositionFor])
+  }, [camera, focus, fitPositionFor, targetOffsetVec])
 
   // Animated fly-to whenever the level (nodes) or the focused node changes.
   // Reduced-motion users get an instant jump instead of a camera flight.
@@ -1537,6 +1943,11 @@ function CameraRig({
       : new Vector3(focus.x, focus.y, focus.z)
     let toP: Vector3
     let dur = 1500
+    // Field fits pan to the captured frame — fitPositionFor applies the
+    // offset to the camera side, so only the target needs it here. Star
+    // approaches keep their own goal — an offset would park the star
+    // off-center.
+    const toT = !selectedNode && targetOffsetVec ? goal.clone().add(targetOffsetVec) : goal
     if (selectedNode) {
       // Ember satellites approach extra close (their ring is ~12 units), and
       // a selected verse pulls in tight enough to frame its whole ember
@@ -1559,17 +1970,17 @@ function CameraRig({
     const reduced =
       typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduced) {
-      controls.target.copy(goal)
+      controls.target.copy(toT)
       camera.position.copy(toP)
       controls.update()
       anim.current = null
       return
     }
-    anim.current = {
+    const flight: NonNullable<typeof anim.current> = {
       start: -1,
       dur,
       fromT: controls.target.clone(),
-      toT: goal,
+      toT,
       fromP: camera.position.clone(),
       toP,
       // Scoped fits (e.g. a journey preview) fly uncancellable — the flight
@@ -1577,7 +1988,13 @@ function CameraRig({
       // halfway to the scope it's meant to show.
       cancelableAfter: fitIds ? Number.MAX_SAFE_INTEGER : Date.now() + 600,
     }
-  }, [focus, selectedNode, camera, fitPositionFor, fitIds])
+    if (transition?.mode === 'dive') {
+      flight.dive = true
+      flight.dur = 1400
+      flight.baseFov = camera instanceof PerspectiveCamera ? camera.fov : 60
+    }
+    anim.current = flight
+  }, [focus, selectedNode, camera, fitPositionFor, fitIds, transition, targetOffsetVec])
 
   useEffect(() => {
     const onResize = () => {
@@ -1598,23 +2015,50 @@ function CameraRig({
     if (a) {
       if (a.start < 0) a.start = now
       const t = Math.min(1, (now - a.start) / a.dur)
-      const e = 1 - Math.pow(1 - t, 3)
+      // Dive: accelerate through the first 55%, then land with an
+      // easeOutBack settle — a ~4% overshoot past the frame gives the
+      // arrival a physical "catch" instead of a linear stop. Other flights
+      // keep easeOut so they never overshoot their landing.
+      const e = a.dive
+        ? t < 0.55
+          ? 0.5 * Math.pow(t / 0.55, 2.6)
+          : (() => {
+              const u = (t - 0.55) / 0.45
+              return 0.5 + 0.5 * (1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2))
+            })()
+        : 1 - Math.pow(1 - t, 3)
       controls.target.lerpVectors(a.fromT, a.toT, e)
       camera.position.lerpVectors(a.fromP, a.toP, e)
-      if (t >= 1) anim.current = null
+      if (a.dive && camera instanceof PerspectiveCamera && a.baseFov) {
+        // FOV swells mid-flight and settles back — sells forward motion.
+        camera.fov = a.baseFov + 14 * Math.sin(Math.PI * t)
+        camera.updateProjectionMatrix()
+      }
+      if (t >= 1) {
+        if (camera instanceof PerspectiveCamera && a.baseFov && camera.fov !== a.baseFov) {
+          camera.fov = a.baseFov
+          camera.updateProjectionMatrix()
+        }
+        anim.current = null
+      }
     }
     controls.update()
 
     if (now - reportRef.current > 150 && onCameraChange) {
       reportRef.current = now
       const distance = camera.position.distanceTo(controls.target)
-      const fitPos = fitPositionFor(new Vector3(focus.x, focus.y, focus.z))
+      // Report the fit at the flight's base fov — the dive's mid-flight FOV
+      // punch would otherwise shrink fitDistance ~25% and trip the caller's
+      // zoom-out escape gate (distance > fit*1.6 → bounce back a level).
+      const fitPos = fitPositionFor(new Vector3(focus.x, focus.y, focus.z), a?.baseFov)
       onCameraChange({
         yaw: 0,
         pitch: 0,
         distance,
         fitDistance: fitPos.z - focus.z,
         target: { x: controls.target.x, y: controls.target.y, z: controls.target.z },
+        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        fov: camera instanceof PerspectiveCamera ? camera.fov : undefined,
       })
     }
   })
@@ -1838,6 +2282,7 @@ function NodeInstancer({
   quality,
   revealed,
   dockRef,
+  emergePos,
 }: {
   nodes: NetworkNode[]
   selectedId: string | null
@@ -1849,6 +2294,9 @@ function NodeInstancer({
   quality: Quality
   revealed?: boolean
   dockRef?: { current: HTMLDivElement | null }
+  // Live emerge positions while a level unfolds — picks track the visible
+  // star, not its final slot.
+  emergePos?: { current: Float32Array | null }
 }) {
   const meshRef = useRef<InstancedMesh | null>(null)
   const geometry = useMemo(() => new IcosahedronGeometry(1, getGeometryDetail(quality)), [quality])
@@ -1903,11 +2351,14 @@ function NodeInstancer({
       const fov = ((camera as PerspectiveCamera).fov ?? 60) * (Math.PI / 360)
       let best: string | null = null
       let bestRatio = Infinity
-      for (const node of proxNodes.current) {
+      const ep = emergePos?.current
+      for (let ni = 0; ni < proxNodes.current.length; ni++) {
+        const node = proxNodes.current[ni]
         if (node.id === 'browse-pad') continue // layout spacer — not a real star
         if (onlyId && node.id !== onlyId) continue
         if (node.hidden && !proxRevealed.current && node.id !== proxSelected.current) continue
-        proj.set(node.x, node.y, node.z)
+        if (ep) proj.set(ep[ni * 3], ep[ni * 3 + 1], ep[ni * 3 + 2])
+        else proj.set(node.x, node.y, node.z)
         const dist = proj.distanceTo(camera.position)
         if (dist < 1) continue
         proj.project(camera)
@@ -2059,6 +2510,27 @@ function NodeInstancer({
   // boundary at the last pointer position while the camera is in motion so
   // hover tracks the star that's actually beneath it (throttled to ~16Hz).
   useFrame(() => {
+    // Emerge sync: while a level unfolds, stars fly from the origin to their
+    // slots — keep the pick spheres on the *visible* position so taps land
+    // mid-flight instead of dying on the empty final spot.
+    const ep = emergePos?.current
+    if (ep && meshRef.current) {
+      const mesh = meshRef.current
+      const n = Math.min(nodes.length, ep.length / 3)
+      for (let i = 0; i < n; i++) {
+        const node = nodes[i]
+        DUMMY.position.set(ep[i * 3], ep[i * 3 + 1], ep[i * 3 + 2])
+        const scale = Math.max(1.0, Math.sqrt(node.size) * 0.3)
+        const isSelected = node.id === selectedId
+        const pickable = (!node.hidden || revealed || isSelected) && node.id !== 'browse-pad'
+        const isEmber = node.id.startsWith('browse-sat-')
+        const pickScale = node.size >= 110 ? scale * 1.4 : isEmber ? scale * 4 : isSelected ? scale * 3.0 : scale * 2.3
+        DUMMY.scale.setScalar(pickable ? pickScale : 0.001)
+        DUMMY.updateMatrix()
+        mesh.setMatrixAt(i, DUMMY.matrix)
+      }
+      mesh.instanceMatrix.needsUpdate = true
+    }
     if (!pointerOnCanvas.current || !lastPointer.current) return
     const cam = camera as PerspectiveCamera
     if (cam.position.distanceToSquared(camPosRef.current) < 1e-6 && cam.quaternion.angleTo(camQuatRef.current) < 1e-4) return
@@ -2574,7 +3046,7 @@ const StarLabel = memo(function StarLabel({
   if (!isTitle) {
     // Constellation chart style: a small tinted name beside the star.
     return (
-      <Html position={[node.x, node.y, node.z + yOffset * 0.6]}>
+      <Html position={[node.x, node.y, node.z + yOffset * 0.6]} zIndexRange={[14, 0]}>
         <div
           {...handlers}
           style={{
@@ -2594,7 +3066,10 @@ const StarLabel = memo(function StarLabel({
             whiteSpace: 'nowrap',
             pointerEvents: 'auto',
             cursor: 'pointer',
-            transform: 'translate(-50%, -50%)',
+            // Bottom-anchored — the label hangs just above its star so the
+            // glow overlaps the label's lower edge instead of the DOM box
+            // painting over the star.
+            transform: 'translate(-50%, -100%)',
             opacity: focusDim ? 0.25 : 0.92,
           }}
         >
@@ -2604,7 +3079,7 @@ const StarLabel = memo(function StarLabel({
     )
   }
   return (
-    <Html position={[node.x, node.y, node.z + yOffset]}>
+    <Html position={[node.x, node.y, node.z + yOffset]} zIndexRange={[14, 0]}>
       <div
         {...handlers}
         style={{
@@ -2704,7 +3179,10 @@ function LabelRenderer({
     if (hoveredId && hoveredId !== selectedId) ids.push(hoveredId)
 
     const visible = (node: NetworkNode) => {
-      const tierOk = zoomTier === 'close' || (zoomTier === 'mid' ? BIG_LABEL_KINDS.has(node.kind) || MID_LABEL_KINDS.has(node.kind) : BIG_LABEL_KINDS.has(node.kind))
+      // Browse constellations name every star at every zoom — a label is
+      // the click target that travels you to its star, so it can't vanish
+      // with the tier.
+      const tierOk = browseAll || zoomTier === 'close' || (zoomTier === 'mid' ? BIG_LABEL_KINDS.has(node.kind) || MID_LABEL_KINDS.has(node.kind) : BIG_LABEL_KINDS.has(node.kind))
       if (!tierOk) return false
       // Hidden stars stay unlabeled until the camera reveals their field.
       if (node.hidden && !revealed && node.id !== selectedId) return false
@@ -2731,9 +3209,13 @@ function LabelRenderer({
   // Frustum culling — DOM portals only mount for stars projecting inside the
   // viewport (with margin), so the dense catalog field doesn't carry ~200
   // offscreen Html subtrees. Re-evaluated at ~7Hz while the camera moves.
+  // Hysteresis: a label that leaves the margin keeps its mount for ~0.7s —
+  // stars straddling the edge during flights used to mount/unmount every
+  // eval and read as constant flicker.
   const projRef = useRef(new Vector3())
   const [visibleIds, setVisibleIds] = useState<Set<string> | null>(null)
   const lastCullRef = useRef(0)
+  const lastInsideRef = useRef(new Map<string, number>())
   useFrame(() => {
     const now = performance.now()
     if (now - lastCullRef.current < 150) return
@@ -2743,7 +3225,14 @@ function LabelRenderer({
       const n = nodeById.get(id)
       if (!n) continue
       const v = projRef.current.set(n.x, n.y, n.z).project(camera)
-      if (v.z < 1 && Math.abs(v.x) <= 1.2 && Math.abs(v.y) <= 1.2) next.add(id)
+      if (v.z < 1 && Math.abs(v.x) <= 1.25 && Math.abs(v.y) <= 1.25) {
+        lastInsideRef.current.set(id, now)
+        next.add(id)
+        continue
+      }
+      const last = lastInsideRef.current.get(id)
+      if (last !== undefined && now - last < 700) next.add(id)
+      else lastInsideRef.current.delete(id)
     }
     // The active card's label stays mounted even mid-transit offscreen.
     if (selectedId) next.add(selectedId)
@@ -2838,7 +3327,38 @@ function PathTraveler({ points, color }: { points: { x: number; y: number; z: nu
   )
 }
 
-function JourneyPaths({ paths, theme }: { paths?: NetworkThreeSceneProps['paths']; theme: 'dark' | 'light' }) {
+// Trail pulse styles — picked in Settings → Look & feel: off, sprite
+// comet, in-dust shader wave, meshline ribbon, electric filament,
+// waypoint bursts (no traveler), a braided double helix, a long
+// in-dust afterglow wake, a crackling spark arc, orbiting beads,
+// and expanding ripple hoops sliding down the path.
+export type CometMode =
+  | 'off'
+  | 'sprites'
+  | 'wave'
+  | 'ribbon'
+  | 'filament'
+  | 'burst'
+  | 'braid'
+  | 'wake'
+  | 'spark'
+  | 'beads'
+  | 'ripple'
+export const COMET_MODES: CometMode[] = [
+  'off',
+  'sprites',
+  'wave',
+  'ribbon',
+  'filament',
+  'burst',
+  'braid',
+  'wake',
+  'spark',
+  'beads',
+  'ripple',
+]
+
+function JourneyPaths({ paths, theme, cometMode = 'sprites' }: { paths?: NetworkThreeSceneProps['paths']; theme: 'dark' | 'light'; cometMode?: CometMode }) {
   if (!paths?.length) return null
   return (
     <>
@@ -2847,10 +3367,42 @@ function JourneyPaths({ paths, theme }: { paths?: NetworkThreeSceneProps['paths'
         const [r, g, b] = path.color
         const css = `rgb(${r}, ${g}, ${b})`
         if (path.style === 'dust') {
+          const d = theme === 'dark'
+          const tempo = path.tempo ?? 1
+          const fx = path.fx ?? 1
           return (
             <group key={path.id}>
-              {path.points.length >= 2 && <TrailDust points={path.points} color={path.color} dark={theme === 'dark'} />}
-              {path.stops && <TrailStopTags stops={path.stops} color={css} theme={theme} />}
+              {path.points.length >= 2 &&
+                (cometMode === 'braid' ? (
+                  <>
+                    <TrailDust points={path.points} color={path.color} dark={d} heat={path.heat} colorEnd={path.colorEnd} helix={0} wave density={path.density} tempo={tempo} fx={fx} />
+                    <TrailDust points={path.points} color={path.color} dark={d} heat={path.heat} colorEnd={path.colorEnd} helix={Math.PI} wave density={path.density} tempo={tempo} fx={fx} />
+                  </>
+                ) : (
+                  <TrailDust
+                    points={path.points}
+                    color={path.color}
+                    dark={d}
+                    heat={path.heat}
+                    colorEnd={path.colorEnd}
+                    wave={cometMode === 'wave' || cometMode === 'wake'}
+                    pulseSpan={cometMode === 'wake' ? 0.16 : undefined}
+                    density={path.density}
+                    tempo={tempo}
+                    fx={fx}
+                  />
+                ))}
+              {cometMode === 'sprites' && path.comet && <TrailComet points={path.points} color={path.color} dark={d} stops={path.stops} tempo={tempo} fx={fx} />}
+              {(cometMode === 'wave' || cometMode === 'wake') && path.points.length >= 2 && (
+                <PulseHead points={path.points} color={path.color} dark={d} dim={cometMode === 'wave'} tempo={tempo} fx={fx} />
+              )}
+              {cometMode === 'ribbon' && <TrailRibbon points={path.points} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {cometMode === 'filament' && <TrailFilament points={path.points} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {cometMode === 'spark' && <TrailSpark points={path.points} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {cometMode === 'beads' && <TrailBeads points={path.points} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {cometMode === 'ripple' && <TrailRipples points={path.points} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {cometMode === 'burst' && path.stops && <StopBursts stops={path.stops} color={path.color} dark={d} tempo={tempo} fx={fx} />}
+              {path.stops && <TrailStopMarkers stops={path.stops} color={path.color} theme={theme} />}
             </group>
           )
         }
@@ -2864,7 +3416,7 @@ function JourneyPaths({ paths, theme }: { paths?: NetworkThreeSceneProps['paths'
               opacity={path.opacity ?? 0.85}
             />
             <PathTraveler points={path.points} color={css} />
-            {path.stops && <TrailStopTags stops={path.stops} color={css} theme={theme} />}
+            {path.stops && <TrailStopMarkers stops={path.stops} color={path.color} theme={theme} />}
           </group>
         )
       })}
@@ -2872,82 +3424,729 @@ function JourneyPaths({ paths, theme }: { paths?: NetworkThreeSceneProps['paths'
   )
 }
 
-// Tiny Html tags pinned over trail stops — the "what happened here" marker for
-// journey events and personal marks. Rendered as chart annotations, not pills:
-// colored text with a soft shadow, matching the constellation's own labels.
-// Capped so a long trail can't flood the DOM.
-function TrailStopTags({ stops, color, theme }: { stops: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean }[]; color: string; theme: 'dark' | 'light' }) {
-  const shown = stops.length > 24 ? stops.slice(-24) : stops
-  const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(color)
-  // Dark sky wants lifted text; parchment wants the color's full ink weight.
-  const bright =
-    theme === 'dark' && m ? `rgb(${Math.min(255, Number(m[1]) + 90)}, ${Math.min(255, Number(m[2]) + 90)}, ${Math.min(255, Number(m[3]) + 90)})` : color
+// Trail stops rendered as embers in the trail's own color — part of the
+// constellation itself instead of DOM badge dots floating over the scene.
+// The active stop keeps a single small tag so the current waypoint is
+// still legible.
+function TrailStopMarkers({
+  stops,
+  color,
+  theme,
+}: {
+  stops: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean; weight?: number }[]
+  color: [number, number, number]
+  theme: 'dark' | 'light'
+}) {
+  const dark = theme === 'dark'
+  const data = useMemo(() => {
+    const n = stops.length
+    const pos = new Float32Array(n * 3)
+    const siz = new Float32Array(n)
+    const col = new Float32Array(n * 3)
+    stops.forEach((s, i) => {
+      pos.set([s.x, s.y, s.z], i * 3)
+      const w = s.weight ?? 1
+      siz[i] = (s.active ? 7.5 : 4.2) * (1 + Math.min(3, Math.log2(w)) * 0.22)
+      const f = s.active ? 1.3 : Math.min(1.25, 0.8 + (w - 1) * 0.08)
+      col.set([(Math.min(255, color[0] * f)) / 255, (Math.min(255, color[1] * f)) / 255, (Math.min(255, color[2] * f)) / 255], i * 3)
+    })
+    return { pos, siz, col }
+  }, [stops, color])
+  const active = stops.find((s) => s.active)
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  const bright = dark ? `rgb(${Math.min(255, color[0] + 90)}, ${Math.min(255, color[1] + 90)}, ${Math.min(255, color[2] + 90)})` : css
   return (
     <>
-      {shown.map((s, i) => (
-        <Html key={i} position={[s.x, s.y, s.z + 2.6]} zIndexRange={[13, 0]} center>
-          <div className={`trail-stop-marker${s.active ? ' active' : ''}`} style={{ borderColor: bright, color: bright }}>
-            <span className="trail-stop-num">{s.marker ?? '✦'}</span>
-            <span className="trail-stop-tag">{s.tag}</span>
+      <PointGlowLayer positions={data.pos} sizes={data.siz} colors={data.col} opacity={dark ? 0.95 : 0.85} twinkle={0.22} breathe={0.35} star dark={dark} depthFade={{ near: 320, far: 1800, floor: 0.5 }} />
+      {active && (
+        <Html position={[active.x, active.y, active.z + 3.2]} zIndexRange={[13, 0]} center>
+          <div className="trail-stop-marker active" style={{ borderColor: bright, color: bright }}>
+            <span className="trail-stop-num">{active.marker ?? '✦'}</span>
+            <span className="trail-stop-tag">{active.tag}</span>
           </div>
         </Html>
-      ))}
+      )}
     </>
   )
 }
 
-// A trail rendered as glimmering star dust — motes sampled evenly along the
-// walk, jittered off the thread and twinkling via the shared glow shader.
-function TrailDust({ points, color, dark }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean }) {
+// A trail rendered as glimmering star dust — motes ribboned along a
+// catmull-rom ribbon through the walk, drifting slowly along it and
+// glowing brighter toward the head. `heat` (0..1 per point, parallel to
+// `points`) warms recent stops; `colorEnd` drifts the hue down the walk.
+function TrailDust({
+  points,
+  color,
+  dark,
+  heat,
+  colorEnd,
+  wave,
+  pulseSpan,
+  helix,
+  density,
+  tempo,
+  fx,
+}: {
+  points: { x: number; y: number; z: number }[]
+  color: [number, number, number]
+  dark: boolean
+  heat?: number[]
+  colorEnd?: [number, number, number]
+  /** In-dust comet: the pulse rides the shader, not a sprite. */
+  wave?: boolean
+  /** Tail length of the in-dust pulse — larger reads as an afterglow. */
+  pulseSpan?: number
+  /** Helix phase (0/π) — two braided ribbons coiled around the walk. */
+  helix?: number
+  /** Mote density multiplier — <1 thins the dust (settings preview). */
+  density?: number
+  /** Animation speed multiplier — >1 speeds the pulse (settings preview). */
+  tempo?: number
+  /** Effect amplitude multiplier — >1 enlarges the pulse (settings preview). */
+  fx?: number
+}) {
   const data = useMemo(() => {
-    const samples: { x: number; y: number; z: number }[] = []
-    for (let i = 0; i < points.length - 1; i++) {
-      const a = points[i]
-      const b = points[i + 1]
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const dz = b.z - a.z
-      const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      const n = Math.max(2, Math.round(len / 1.15))
-      for (let j = 0; j < n; j++) {
-        const t = j / n
-        samples.push({
-          x: a.x + dx * t + (Math.random() - 0.5) * 0.5,
-          y: a.y + dy * t + (Math.random() - 0.5) * 0.5,
-          z: a.z + dz * t + (Math.random() - 0.5) * 0.5,
-        })
-      }
+    // The walk is a smooth curve, not taut chords — motes sample it by
+    // arc length so spacing stays even through the bends.
+    const curve = new CatmullRomCurve3(
+      points.map((p) => new Vector3(p.x, p.y, p.z)),
+      false,
+      'centripetal',
+      0.5,
+    )
+    const total = curve.getLength()
+    // Cumulative chord fraction per input point — maps arc-length u back
+    // onto the point list so per-stop heat lerps along the walk.
+    const cum: number[] = [0]
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]
+      const b = points[i]
+      cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z))
     }
-    samples.push(points[points.length - 1])
+    const plen = cum[cum.length - 1] || 1
+    const heatAt = (u: number) => {
+      if (!heat?.length) return 1
+      const d = u * plen
+      let i = 1
+      while (i < cum.length - 1 && cum[i] < d) i++
+      const a = cum[i - 1]
+      const b = cum[i]
+      const f = b > a ? (d - a) / (b - a) : 0
+      const h0 = heat[i - 1] ?? heat[heat.length - 1] ?? 1
+      const h1 = heat[Math.min(i, heat.length - 1)] ?? h0
+      return h0 + (h1 - h0) * f
+    }
+    const n = Math.max(4, Math.round(total / (0.7 / (density ?? 1))))
+    const samples: { x: number; y: number; z: number; tx: number; ty: number; tz: number; u: number; h: number }[] = []
+    const pt = new Vector3()
+    const tan = new Vector3()
+    const up = new Vector3()
+    const u1 = new Vector3()
+    const v1 = new Vector3()
+    // Braid mode: motes coil around the walk on a helix instead of a
+    // gaussian scatter — two phase-offset layers make the double strand.
+    const turns = Math.max(2, Math.round(total / 26))
+    const helixR = 0.85
+    for (let j = 0; j < n; j++) {
+      const u = n > 1 ? j / (n - 1) : 0
+      curve.getPointAt(u, pt)
+      curve.getTangentAt(u, tan)
+      // Perpendicular basis — motes scatter across the ribbon, not along
+      // it, so the trail reads as a soft band instead of a noisy rope.
+      up.set(Math.abs(tan.y) < 0.9 ? 0 : 1, Math.abs(tan.y) < 0.9 ? 1 : 0, 0)
+      u1.crossVectors(up, tan).normalize()
+      v1.crossVectors(tan, u1).normalize()
+      // Averaged uniforms ≈ gaussian — dense core, wispy edge.
+      const o1 = (Math.random() + Math.random() + Math.random() - 1.5) * 0.45 * (helix !== undefined ? 0.4 : 1)
+      const o2 = (Math.random() + Math.random() + Math.random() - 1.5) * 0.45 * (helix !== undefined ? 0.4 : 1)
+      const along = (Math.random() - 0.5) * 0.7
+      const hx = helix !== undefined ? Math.cos(u * Math.PI * 2 * turns + helix) * helixR : 0
+      const hy = helix !== undefined ? Math.sin(u * Math.PI * 2 * turns + helix) * helixR : 0
+      samples.push({
+        x: pt.x + u1.x * (o1 + hx) + v1.x * (o2 + hy) + tan.x * along,
+        y: pt.y + u1.y * (o1 + hx) + v1.y * (o2 + hy) + tan.y * along,
+        z: pt.z + u1.z * (o1 + hx) + v1.z * (o2 + hy) + tan.z * along,
+        tx: tan.x,
+        ty: tan.y,
+        tz: tan.z,
+        u,
+        h: heatAt(u),
+      })
+    }
     // Abundant but capped — a hard ceiling keeps weak GPUs safe on long trails.
     const MAX = 2600
     const stride = samples.length > MAX ? samples.length / MAX : 1
     const count = Math.ceil(samples.length / stride)
     const pos = new Float32Array(count * 3)
+    const dir = new Float32Array(count * 3)
+    const us = new Float32Array(count)
     const siz = new Float32Array(count)
     const col = new Float32Array(count * 3)
     let w = 0
     for (let i = 0; i < samples.length; i += stride) {
       const s = samples[Math.floor(i)]
       pos.set([s.x, s.y, s.z], w * 3)
+      dir.set([s.tx, s.ty, s.tz], w * 3)
+      us[w] = s.u
       // Mostly fine dust with the occasional brighter spark.
-      siz[w] = Math.random() < 0.1 ? 2.0 + Math.random() * 0.9 : 0.7 + Math.random() * 1.2
-      const f = 0.55 + Math.random() * 0.45
+      siz[w] = Math.random() < 0.12 ? 2.2 + Math.random() * 1.1 : 0.6 + Math.random() * 1.4
+      // The walk brightens toward its head — where you're going reads
+      // warmer than where you've been — and heat warms recent stops.
+      const f = (0.45 + 0.55 * s.u) * (0.65 + Math.random() * 0.35) * (heat ? 0.45 + 0.55 * s.h : 1)
+      // Hue drift — color eases toward colorEnd down the walk — plus a
+      // per-mote jitter so the band isn't one flat monochrome tint.
+      const jitter = () => 1 + (Math.random() - 0.5) * 0.16
+      const cr = (colorEnd ? color[0] + (colorEnd[0] - color[0]) * s.u : color[0]) * jitter()
+      const cg = (colorEnd ? color[1] + (colorEnd[1] - color[1]) * s.u : color[1]) * jitter()
+      const cb = (colorEnd ? color[2] + (colorEnd[2] - color[2]) * s.u : color[2]) * jitter()
       // On parchment, whitening the dust erases it — lift saturation instead.
       const lift = dark ? 255 * 0.55 : 0
       col.set(
         [
-          ((color[0] * f + lift * (1 - f)) / 255),
-          ((color[1] * f + lift * (1 - f)) / 255),
-          ((color[2] * f + lift * (1 - f)) / 255),
+          ((Math.min(255, cr) * f + lift * (1 - f)) / 255),
+          ((Math.min(255, cg) * f + lift * (1 - f)) / 255),
+          ((Math.min(255, cb) * f + lift * (1 - f)) / 255),
         ],
         w * 3,
       )
       w++
     }
-    return { pos, siz, col }
-  }, [points, color, dark])
-  return <PointGlowLayer positions={data.pos} sizes={data.siz} colors={data.col} opacity={1} twinkle={0.65} dark={dark} />
+    // The luminous thread under the dust — motes alone read as noise at
+    // low density; a faint continuous line along the curve makes the
+    // trail one connected path the dust then decorates.
+    const thread = curve.getPoints(Math.max(24, Math.min(240, Math.round(total / 2.2))))
+    return { pos, dir, us, siz, col, thread }
+  }, [points, color, dark, heat, colorEnd, helix, density])
+  // span ≈ two sample gaps so drifting motes hand off seamlessly; speed is
+  // slow on purpose — a breathed drift, not a conveyor.
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  return (
+    <group>
+      <Line points={data.thread} color={css} lineWidth={1.1} transparent opacity={dark ? 0.34 : 0.42} />
+      <PointGlowLayer
+        positions={data.pos}
+        sizes={data.siz}
+        colors={data.col}
+        dirs={data.dir}
+        us={data.us}
+        cometPulse={wave ? { speed: 0.05 * (tempo ?? 1), span: (pulseSpan ?? 0.055) * (fx ?? 1) } : undefined}
+        flow={{ speed: 0.09, span: 2.6 }}
+        opacity={1}
+        twinkle={0.5}
+        dark={dark}
+        depthFade={{ near: 350, far: 1800, floor: 0.45 }}
+      />
+    </group>
+  )
+}
+
+// A pulse of light endlessly walking the trail — head sprite with a
+// fading wake riding the same catmull-rom ribbon as the dust, flaring as
+// it crosses each stop. The lap fades out and back in at the ends so the
+// wrap never pops.
+function TrailComet({
+  points,
+  color,
+  dark,
+  stops,
+  tempo,
+  fx,
+}: {
+  points: { x: number; y: number; z: number }[]
+  color: [number, number, number]
+  dark: boolean
+  stops?: { x: number; y: number; z: number }[]
+  tempo?: number
+  fx?: number
+}) {
+  const tex = getGlowTexture()
+  const group = useRef<Group>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  // Where each stop sits along the curve (0..1) — the comet flares as it
+  // crosses one, reading as the pulse arriving at a waypoint.
+  const stopUs = useMemo(() => {
+    if (!stops?.length || points.length < 2) return [] as number[]
+    const cum: number[] = [0]
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]
+      const b = points[i]
+      cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z))
+    }
+    const plen = cum[cum.length - 1] || 1
+    return stops.map((s) => {
+      let best = 0
+      let bd = Infinity
+      points.forEach((p, i) => {
+        const d = (p.x - s.x) ** 2 + (p.y - s.y) ** 2 + (p.z - s.z) ** 2
+        if (d < bd) {
+          bd = d
+          best = i
+        }
+      })
+      return cum[best] / plen
+    })
+  }, [stops, points])
+  const TRAIL = 7
+  useFrame(({ clock }) => {
+    const g = group.current
+    if (!g) return
+    const t = (clock.elapsedTime * 0.05 * (tempo ?? 1)) % 1
+    const env = Math.min(1, t / 0.07, (1 - t) / 0.07)
+    // Flare when the head is passing a stop.
+    let flare = 0
+    for (const su of stopUs) {
+      const wd = Math.abs(t - su)
+      if (wd < 0.015) flare = Math.max(flare, 1 - wd / 0.015)
+    }
+    g.children.forEach((child, i) => {
+      const pt = curve.getPointAt(Math.max(0, t - i * 0.011 * (fx ?? 1)))
+      child.position.copy(pt)
+      const fade = (1 - i / (TRAIL + 1)) * env
+      const mat = (child as import('three').Sprite).material as import('three').SpriteMaterial
+      mat.opacity = Math.min(1, ((i === 0 ? 0.85 : 0.34) + (i === 0 ? flare * 0.12 : 0)) * fade)
+      // A faint 11Hz shimmer keeps the head alive instead of a frozen orb.
+      const flick = 1 + Math.sin(clock.elapsedTime * 11.3) * 0.07
+      const s = (i === 0 ? 4.2 * (1 + flare * 0.45) * flick : 3.0 - i * 0.3) * (fx ?? 1)
+      child.scale.set(s, s, 1)
+    })
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  return (
+    <group ref={group}>
+      {Array.from({ length: TRAIL + 1 }, (_, i) => {
+        // Head-to-tail color falloff — the streak cools from the hot core
+        // into the trail's own hue instead of ending in a flat band.
+        const m = i / TRAIL
+        const wcolor = `rgb(${Math.round(color[0] * m + Math.min(255, color[0] + 120) * (1 - m))}, ${Math.round(color[1] * m + Math.min(255, color[1] + 120) * (1 - m))}, ${Math.round(color[2] * m + Math.min(255, color[2] + 120) * (1 - m))})`
+        return (
+          <sprite key={i}>
+            <spriteMaterial
+              map={tex}
+              color={dark ? wcolor : css}
+              transparent
+              opacity={0}
+              blending={dark ? AdditiveBlending : NormalBlending}
+              depthWrite={false}
+            />
+          </sprite>
+        )
+      })}
+    </group>
+  )
+}
+
+// Ribbon mode — a smooth tapering mesh streak (drei Trail) following a
+// bright head along the curve. One continuous filament instead of sprite
+// ghosts.
+function TrailRibbon({ points, color, dark, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const target = useRef<Mesh | null>(null)
+  const glow = useRef<import('three').Sprite | null>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  useFrame(({ clock }) => {
+    const t = target.current
+    if (!t) return
+    t.position.copy(curve.getPointAt((clock.elapsedTime * 0.05 * (tempo ?? 1)) % 1))
+    // A soft halo riding the solid head — without it the sphere reads as
+    // a bare marble where the trail should be brightest.
+    if (glow.current) glow.current.position.copy(t.position)
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  const hot = dark
+    ? `rgb(${Math.min(255, color[0] + 120)}, ${Math.min(255, color[1] + 120)}, ${Math.min(255, color[2] + 120)})`
+    : css
+  return (
+    <>
+      <Trail width={1.5 * (fx ?? 1)} length={10} color={css} attenuation={(w) => w * w} interval={1}>
+        <mesh ref={target} scale={fx ?? 1}>
+          <sphereGeometry args={[0.9, 12, 12]} />
+          <meshBasicMaterial color={hot} />
+        </mesh>
+      </Trail>
+      <sprite ref={glow} scale={[4.2 * (fx ?? 1), 4.2 * (fx ?? 1), 1]}>
+        <spriteMaterial map={tex} color={hot} transparent opacity={0.6} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+      </sprite>
+    </>
+  )
+}
+
+// Filament mode — an electric thin streak: the last N curve positions
+// behind the head as one glowing line plus a hot head sprite.
+function TrailFilament({ points, color, dark, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  const N = 46
+  const lineObj = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(new Float32Array(N * 3), 3))
+    const m = new LineBasicMaterial({
+      color: `rgb(${Math.min(255, color[0] + 110)}, ${Math.min(255, color[1] + 110)}, ${Math.min(255, color[2] + 110)})`,
+      transparent: true,
+      opacity: 0.9,
+      blending: dark ? AdditiveBlending : NormalBlending,
+    })
+    const l = new ThreeLine(g, m)
+    l.frustumCulled = false
+    return l
+  }, [color, dark])
+  const head = useRef<import('three').Sprite>(null)
+  useFrame(({ clock }) => {
+    const t = (clock.elapsedTime * 0.05 * (tempo ?? 1)) % 1
+    const attr = lineObj.geometry.getAttribute('position')
+    for (let i = 0; i < N; i++) {
+      const p = curve.getPointAt(Math.max(0, t - i * 0.0042 * (fx ?? 1)))
+      attr.setXYZ(i, p.x, p.y, p.z)
+    }
+    attr.needsUpdate = true
+    if (head.current) head.current.position.copy(curve.getPointAt(t))
+    const env = Math.min(1, t / 0.07, (1 - t) / 0.07)
+    ;(lineObj.material as LineBasicMaterial).opacity = 0.85 * env
+    if (head.current) ((head.current.material as import('three').SpriteMaterial).opacity = 0.8 * env)
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  return (
+    <>
+      <primitive object={lineObj} />
+      <sprite ref={head} scale={[3.4 * (fx ?? 1), 3.4 * (fx ?? 1), 1]}>
+        <spriteMaterial map={tex} color={css} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+      </sprite>
+    </>
+  )
+}
+
+// Burst mode — no traveler at all: each waypoint exhales a soft ring-pulse
+// on a slow staggered timer, so the stops themselves feel alive.
+function StopBursts({ stops, color, dark, tempo, fx }: { stops: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const group = useRef<Group>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  useFrame(({ clock }) => {
+    const g = group.current
+    if (!g) return
+    const t = clock.elapsedTime * (tempo ?? 1)
+    g.children.forEach((c, i) => {
+      const ph = (t * 0.14 + i * 0.618) % 1
+      const s = (2 + ph * 9) * (fx ?? 1)
+      c.scale.set(s, s, 1)
+      const mat = (c as import('three').Sprite).material as import('three').SpriteMaterial
+      mat.opacity = 0.4 * (1 - ph) * Math.min(1, ph / 0.12)
+    })
+  })
+  if (reduced || !stops.length) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  return (
+    <group ref={group}>
+      {stops.map((s, i) => (
+        <sprite key={i} position={[s.x, s.y, s.z]}>
+          <spriteMaterial map={tex} color={css} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+        </sprite>
+      ))}
+    </group>
+  )
+}
+
+// A single glow sprite riding the curve — the visible "source" of the
+// in-dust pulses (wave/wake), dimmer for wave where the dust itself is
+// the show, brighter for wake where it leads the afterglow.
+function PulseHead({ points, color, dark, dim, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; dim?: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const ref = useRef<import('three').Sprite | null>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  useFrame(({ clock }) => {
+    const s = ref.current
+    if (!s) return
+    const t = (clock.elapsedTime * 0.05 * (tempo ?? 1)) % 1
+    s.position.copy(curve.getPointAt(t))
+    const env = Math.min(1, t / 0.07, (1 - t) / 0.07)
+    ;(s.material as import('three').SpriteMaterial).opacity = (dim ? 0.45 : 0.8) * env
+    const sc = (dim ? 3 : 4.4) * (fx ?? 1) * (1 + Math.sin(clock.elapsedTime * 9.1) * 0.08)
+    s.scale.set(sc, sc, 1)
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  const hot = dark
+    ? `rgb(${Math.min(255, color[0] + 120)}, ${Math.min(255, color[1] + 120)}, ${Math.min(255, color[2] + 120)})`
+    : css
+  return (
+    <sprite ref={ref} scale={[3, 3, 1]}>
+      <spriteMaterial map={tex} color={hot} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+    </sprite>
+  )
+}
+
+// Spark mode — like filament but alive: the trailing arc jitters off the
+// curve and crackles in opacity, reading as electricity arcing down the
+// trail rather than a clean streak.
+function TrailSpark({ points, color, dark, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  const N = 40
+  const lineObj = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(new Float32Array(N * 3), 3))
+    const m = new LineBasicMaterial({
+      color: `rgb(${Math.min(255, color[0] + 130)}, ${Math.min(255, color[1] + 130)}, ${Math.min(255, color[2] + 130)})`,
+      transparent: true,
+      opacity: 0.9,
+      blending: dark ? AdditiveBlending : NormalBlending,
+    })
+    const l = new ThreeLine(g, m)
+    l.frustumCulled = false
+    return l
+  }, [color, dark])
+  const head = useRef<import('three').Sprite | null>(null)
+  useFrame(({ clock }) => {
+    const t = (clock.elapsedTime * 0.06 * (tempo ?? 1)) % 1
+    const attr = lineObj.geometry.getAttribute('position')
+    for (let i = 0; i < N; i++) {
+      const p = curve.getPointAt(Math.max(0, t - i * 0.004 * (fx ?? 1)))
+      // Jitter grows along the tail — the head stays pinned, the arc whips.
+      const j = (0.15 + (i / N) * 0.8) * (fx ?? 1)
+      attr.setXYZ(i, p.x + (Math.random() - 0.5) * j, p.y + (Math.random() - 0.5) * j, p.z + (Math.random() - 0.5) * j)
+    }
+    attr.needsUpdate = true
+    const env = Math.min(1, t / 0.07, (1 - t) / 0.07)
+    // Crackle — per-frame random opacity makes the arc sputter.
+    ;(lineObj.material as LineBasicMaterial).opacity = (0.5 + Math.random() * 0.45) * env
+    if (head.current) {
+      head.current.position.copy(curve.getPointAt(t))
+      ;(head.current.material as import('three').SpriteMaterial).opacity = (0.55 + Math.random() * 0.4) * env
+      const s = (2.6 + Math.random() * 1.4) * (fx ?? 1)
+      head.current.scale.set(s, s, 1)
+    }
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  return (
+    <>
+      <primitive object={lineObj} />
+      <sprite ref={head} scale={[3, 3, 1]}>
+        <spriteMaterial map={tex} color={css} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+      </sprite>
+    </>
+  )
+}
+
+// Beads mode — a procession of evenly spaced glow pearls endlessly
+// circulating the trail, like a rosary being walked through the stars.
+function TrailBeads({ points, color, dark, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const tex = getGlowTexture()
+  const group = useRef<Group>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  const K = 9
+  useFrame(({ clock }) => {
+    const g = group.current
+    if (!g) return
+    const t = (clock.elapsedTime * 0.045 * (tempo ?? 1)) % 1
+    g.children.forEach((c, i) => {
+      const u = (t + i / K) % 1
+      c.position.copy(curve.getPointAt(u))
+      const env = Math.min(1, u / 0.06, (1 - u) / 0.06)
+      const mat = (c as import('three').Sprite).material as import('three').SpriteMaterial
+      mat.opacity = (0.55 + 0.3 * Math.sin(clock.elapsedTime * 2.4 + i * 1.7)) * env
+      const s = (2.4 + 0.5 * Math.sin(clock.elapsedTime * 2.4 + i * 1.7)) * (fx ?? 1)
+      c.scale.set(s, s, 1)
+    })
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  const hot = dark
+    ? `rgb(${Math.min(255, color[0] + 90)}, ${Math.min(255, color[1] + 90)}, ${Math.min(255, color[2] + 90)})`
+    : css
+  return (
+    <group ref={group}>
+      {Array.from({ length: K }, (_, i) => (
+        <sprite key={i} scale={[2.4, 2.4, 1]}>
+          <spriteMaterial map={tex} color={hot} transparent opacity={0} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+        </sprite>
+      ))}
+    </group>
+  )
+}
+
+// Ripple mode — glowing hoops slide down the trail like rings on a wire,
+// expanding and fading as they go; three staggered so one is always in
+// flight.
+function TrailRipples({ points, color, dark, tempo, fx }: { points: { x: number; y: number; z: number }[]; color: [number, number, number]; dark: boolean; tempo?: number; fx?: number }) {
+  const group = useRef<Group>(null)
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const curve = useMemo(
+    () =>
+      new CatmullRomCurve3(
+        points.map((p) => new Vector3(p.x, p.y, p.z)),
+        false,
+        'centripetal',
+        0.5,
+      ),
+    [points],
+  )
+  const K = 3
+  const zAxis = useMemo(() => new Vector3(0, 0, 1), [])
+  const tan = useMemo(() => new Vector3(), [])
+  useFrame(({ clock }) => {
+    const g = group.current
+    if (!g) return
+    g.children.forEach((c, i) => {
+      const p = (clock.elapsedTime * 0.06 * (tempo ?? 1) + i / K) % 1
+      c.position.copy(curve.getPointAt(p))
+      // Hoop plane faces the direction of travel — a ring sliding on a wire.
+      curve.getTangentAt(p, tan)
+      c.quaternion.setFromUnitVectors(zAxis, tan)
+      const s = (1.6 + p * 10) * (fx ?? 1)
+      c.scale.set(s, s, s)
+      const env = Math.min(1, p / 0.08, (1 - p) / 0.08)
+      ;((c as Mesh).material as MeshBasicMaterial).opacity = 0.5 * (1 - p) * env
+    })
+  })
+  if (reduced || points.length < 2) return null
+  const css = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  const hot = dark
+    ? `rgb(${Math.min(255, color[0] + 90)}, ${Math.min(255, color[1] + 90)}, ${Math.min(255, color[2] + 90)})`
+    : css
+  return (
+    <group ref={group}>
+      {Array.from({ length: K }, (_, i) => (
+        <mesh key={i}>
+          <ringGeometry args={[0.86, 1, 48]} />
+          <meshBasicMaterial color={hot} transparent opacity={0} side={DoubleSide} blending={dark ? AdditiveBlending : NormalBlending} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+// ── Settings preview ────────────────────────────────────────────────────
+// A tiny standalone canvas in Settings → Look & feel that renders one
+// demo trail through the REAL renderers above — what you pick is exactly
+// what Wayfinder shows. Lazy-loaded from App so the scene chunk only
+// loads when the card is opened.
+// Scaled to the main scene's units — the glow shaders size points as
+// `720/z`, so a miniature world at z≈34 would smear every mote into a
+// giant blob. The preview is a single straight dust line at scene scale
+// so each pulse style is the only thing on screen.
+const PREVIEW_PATH_POINTS = [
+  { x: -80, y: 0, z: 0 },
+  { x: -40, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+  { x: 40, y: 0, z: 0 },
+  { x: 80, y: 0, z: 0 },
+]
+const PREVIEW_PATHS = [
+  {
+    id: 'preview',
+    points: PREVIEW_PATH_POINTS,
+    color: [158, 126, 255] as [number, number, number],
+    style: 'dust' as const,
+    comet: true,
+    colorEnd: [255, 190, 96] as [number, number, number],
+    density: 0.55,
+    // ~4× scene tempo — the real pulses take ~20s a lap across a star
+    // field; in a thumbnail that's a static glow, so the preview sprints.
+    tempo: 4,
+    // ~2.5× effect amplitude — scene-scale pulses are specks in a strip.
+    fx: 2.5,
+    stops: [
+      { ...PREVIEW_PATH_POINTS[1], tag: 'Waypoint', marker: '1' },
+      { ...PREVIEW_PATH_POINTS[3], tag: 'Waypoint', marker: '2' },
+    ],
+  },
+]
+
+function PreviewScene({ mode }: { mode: CometMode }) {
+  // Always dark — additive glows wash out to pastel on parchment; the
+  // preview's job is to show the pulse, and pulses live on night sky.
+  const [r, g, b] = SCENE_PALETTE.dark.clearColor
+  return (
+    <>
+      <color attach="background" args={[r, g, b]} />
+      <JourneyPaths paths={PREVIEW_PATHS} theme="dark" cometMode={mode} />
+    </>
+  )
+}
+
+export function TrailPulsePreview({ mode }: { mode: CometMode; theme?: 'dark' | 'light' }) {
+  return (
+    <Canvas
+      frameloop="always"
+      dpr={1}
+      camera={{ fov: 40, position: [0, 10, 88] }}
+      gl={{ antialias: true, alpha: false }}
+      style={{ width: '100%', height: '100%' }}
+    >
+      <PreviewScene mode={mode} />
+    </Canvas>
+  )
 }
 
 function SelectionHalo({ node, theme }: { node?: NetworkNode; theme: 'dark' | 'light' }) {
@@ -3133,12 +4332,12 @@ function NodeCard({
 // so the scene never fights the phone it's running on.
 const QUALITY_ORDER: Quality[] = ['low', 'medium', 'high']
 
-function LODController({ onQuality }: { onQuality: (q: Quality) => void }) {
+function LODController({ onQuality, initial }: { onQuality: (q: Quality) => void; initial: Quality }) {
   const { clock } = useThree()
   const sampleStart = useRef(clock.getElapsedTime())
   const frames = useRef(0)
   const decided = useRef(false)
-  const tier = useRef<Quality>('high')
+  const tier = useRef<Quality>(initial)
   const cap = useRef<Quality>('high')
   const bad = useRef(0)
   const good = useRef(0)
@@ -3205,68 +4404,6 @@ function LODController({ onQuality }: { onQuality: (q: Quality) => void }) {
   return null
 }
 
-// A star trail drawn across the sky by a hop between spaces. The arc
-// writes itself head-first over ~1.3s — the drawn tip is the brightest
-// bead, tapering back to the departure point like a comet's wake — holds,
-// then gutters out; the parent prunes the arc from state after ~40s.
-function SkyTrailArc({ arc, theme }: { arc: { id: number; points: { x: number; y: number; z: number }[]; born: number }; theme: 'dark' | 'light' }) {
-  const startRef = useRef(-1)
-  const { geometry, material, count } = useMemo(() => {
-    const n = arc.points.length
-    const pos = new Float32Array(n * 3)
-    const siz = new Float32Array(n)
-    const col = new Float32Array(n * 3)
-    const pha = new Float32Array(n)
-    const c: [number, number, number] = theme === 'dark' ? [1.0, 0.78, 0.42] : [0.52, 0.38, 0.13]
-    for (let i = 0; i < n; i++) {
-      const u = i / Math.max(1, n - 1)
-      pos[i * 3] = arc.points[i].x
-      pos[i * 3 + 1] = arc.points[i].y
-      pos[i * 3 + 2] = arc.points[i].z
-      siz[i] = 1.5 + u * 2.4
-      col[i * 3] = c[0]
-      col[i * 3 + 1] = c[1]
-      col[i * 3 + 2] = c[2]
-      pha[i] = u * Math.PI * 4
-    }
-    const g = new BufferGeometry()
-    g.setAttribute('position', new Float32BufferAttribute(pos, 3))
-    g.setAttribute('aSize', new Float32BufferAttribute(siz, 1))
-    g.setAttribute('aColor', new Float32BufferAttribute(col, 3))
-    g.setAttribute('aPhase', new Float32BufferAttribute(pha, 1))
-    g.setDrawRange(0, 0)
-    const m = makeStarMaterial(theme === 'dark', 0, 0.15)
-    return { geometry: g, material: m, count: n }
-  }, [arc, theme])
-  useEffect(
-    () => () => {
-      geometry.dispose()
-      material.dispose()
-    },
-    [geometry, material],
-  )
-  useFrame(({ clock }) => {
-    if (startRef.current < 0) startRef.current = clock.elapsedTime
-    const t = clock.elapsedTime - startRef.current
-    geometry.setDrawRange(0, Math.floor(count * Math.min(1, t / 1.3)))
-    const fade = t < 0.4 ? t / 0.4 : t < 16 ? 1 : Math.max(0, 1 - (t - 16) / 20)
-    material.uniforms.uOpacity.value = (theme === 'dark' ? 0.85 : 0.9) * fade
-    material.uniforms.uTime.value = clock.elapsedTime
-  })
-  return <points geometry={geometry} material={material} frustumCulled={false} />
-}
-
-function SkyTrails({ arcs, theme }: { arcs?: NetworkThreeSceneProps['skyTrails']; theme: 'dark' | 'light' }) {
-  if (!arcs?.length) return null
-  return (
-    <>
-      {arcs.map((a) => (
-        <SkyTrailArc key={a.id} arc={a} theme={theme} />
-      ))}
-    </>
-  )
-}
-
 function SceneContent(
   props: NetworkThreeSceneProps & {
     quality: Quality
@@ -3275,12 +4412,13 @@ function SceneContent(
     revealed: boolean
     onHover: (id: string | null) => void
     onCamera: (cam: CameraReport) => void
+    cometMode?: CometMode
     dockRef?: { current: HTMLDivElement | null }
     hoverRef?: { current: string | null }
   },
 ) {
   const { scene } = useThree()
-  const [r, g, b] = SCENE_PALETTE[props.theme].clearColor
+  const [r, g, b] = scenePalette(props.theme).clearColor
   // Per-place tint — the vault, canon, reading room, and ember field each
   // get their own cast so the space between stars feels like somewhere else.
   const placeTint = PLACE_CLEAR_TINT[props.place ?? 'verses'][props.theme]
@@ -3302,27 +4440,33 @@ function SceneContent(
     () => props.nodes.find((n) => n.id === props.selectedId),
     [props.nodes, props.selectedId],
   )
+  // Live positions shared between EmergeStars (writes) and NodeInstancer
+  // (reads) so picking tracks the unfold, not the settled layout.
+  const emergePos = useRef<Float32Array | null>(null)
 
   return (
     <>
+      <SkyDome theme={props.theme} place={props.place} />
       <Starfield theme={props.theme} quality={props.quality} />
-      <Nebula theme={props.theme} place={props.place} />
+      <Nebula theme={props.theme} place={props.place} quality={props.quality} />
       <ParallaxDust theme={props.theme} quality={props.quality} />
+      <FarStarWall theme={props.theme} quality={props.quality} />
       <GhostLayer ghosts={props.ghosts} theme={props.theme} />
       <DustField theme={props.theme} />
+      <NearDust theme={props.theme} />
       {props.place === 'verses' && <EmberRise theme={props.theme} quality={props.quality} />}
-      <CameraRig focus={props.focus} selectedId={props.selectedId} nodes={props.nodes} fitIds={props.fitIds} onCameraChange={props.onCamera} />
+      <CameraRig focus={props.focus} selectedId={props.selectedId} nodes={props.nodes} fitIds={props.fitIds} onCameraChange={props.onCamera} transition={props.transition} viewTune={props.viewTune} />
       <EdgeSegments nodes={props.nodes} edges={props.edges} theme={props.theme} />
       <PairLinks nodes={props.nodes} edges={props.edges} theme={props.theme} />
       <GuideRings rings={props.rings} theme={props.theme} />
       <BeamGuides beams={props.beams} theme={props.theme} />
-      <JourneyPaths paths={props.paths} theme={props.theme} />
-      <SkyTrails arcs={props.skyTrails} theme={props.theme} />
+      <JourneyPaths paths={props.paths} theme={props.theme} cometMode={props.cometMode} />
       <SelectionHalo node={selectedNode} theme={props.theme} />
       {props.transition ? (
         <>
           <DepartStars nodes={props.transition.out} mode={props.transition.mode} origin={props.transition.origin} theme={props.theme} />
-          <EmergeStars nodes={props.nodes} origin={props.transition.origin} theme={props.theme} selectedId={props.selectedId} revealed={revealed} />
+          {props.transition.mode === 'dive' && <DivePortal origin={props.transition.origin} theme={props.theme} />}
+          <EmergeStars nodes={props.nodes} origin={props.transition.origin} theme={props.theme} selectedId={props.selectedId} revealed={revealed} emergePos={emergePos} holdMs={props.transition.holdMs} />
         </>
       ) : (
         <StarNodes nodes={props.nodes} theme={props.theme} selectedId={props.selectedId} hoveredId={hoveredId} revealed={revealed} />
@@ -3336,6 +4480,7 @@ function SceneContent(
         quality={props.quality}
         revealed={revealed}
         dockRef={props.dockRef}
+        emergePos={emergePos}
       />
       <LabelRenderer
         nodes={props.nodes}
@@ -3370,12 +4515,21 @@ type CameraReport = {
 
 function Network3DScene(props: NetworkThreeSceneProps) {
   const { theme } = props
-  const [r, g, b] = SCENE_PALETTE[theme].clearColor
+  const [r, g, b] = scenePalette(theme).clearColor
   const placeTint = PLACE_CLEAR_TINT[props.place ?? 'verses'][theme]
   const cr = Math.min(1, Math.max(0, r + placeTint[0]))
   const cg = Math.min(1, Math.max(0, g + placeTint[1]))
   const cb = Math.min(1, Math.max(0, b + placeTint[2]))
-  const [quality, setQuality] = useState<Quality>('high')
+  // Coarse-pointer / small-viewport devices (phones, folded screens) start
+  // at 'low' instead of eating a 2s probe window of high-tier jank — the
+  // governor still upgrades after sustained good frame times.
+  const coarseDevice = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 820),
+    [],
+  )
+  const [quality, setQuality] = useState<Quality>(coarseDevice ? 'low' : 'high')
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [zoomTier, setZoomTier] = useState<ZoomTier>('far')
   const [revealed, setRevealed] = useState(false)
@@ -3469,7 +4623,28 @@ function Network3DScene(props: NetworkThreeSceneProps) {
   const [ambient, setAmbient] = useState<AmbientEvent | null>(null)
   const ambientData = useRef({ nodes: props.nodes, edges: props.edges })
   ambientData.current = { nodes: props.nodes, edges: props.edges }
+  // Ambience level — a per-user setting (Settings → Look & feel): 'off'
+  // silences the events, 'subtle' keeps only the quiet close ones.
+  const readAmbience = useCallback((uid?: string | null): AmbienceMode => {
+    const v = getUserPreference(uid, AMBIENCE_KEY)
+    return v === 'off' || v === 'subtle' || v === 'full' ? v : 'full'
+  }, [])
+  const [ambience, setAmbience] = useState<AmbienceMode>(() => readAmbience(props.userId))
   useEffect(() => {
+    setAmbience(readAmbience(props.userId))
+    const onChange = () => setAmbience(readAmbience(props.userId))
+    window.addEventListener(AMBIENCE_CHANGED_EVENT, onChange)
+    window.addEventListener('storage', onChange)
+    return () => {
+      window.removeEventListener(AMBIENCE_CHANGED_EVENT, onChange)
+      window.removeEventListener('storage', onChange)
+    }
+  }, [props.userId, readAmbience])
+  useEffect(() => {
+    if (ambience === 'off') setAmbient(null)
+  }, [ambience])
+  useEffect(() => {
+    if (ambience === 'off') return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     let timer: ReturnType<typeof setTimeout>
     let first = true
@@ -3478,15 +4653,48 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       first = false
       timer = setTimeout(() => {
         if (document.visibilityState === 'visible') {
-          setAmbient((cur) => cur ?? pickAmbientEvent(ambientData.current.nodes, ambientData.current.edges))
+          setAmbient((cur) => cur ?? pickAmbientEvent(ambientData.current.nodes, ambientData.current.edges, undefined, ambience))
         }
         schedule()
       }, delay)
     }
     schedule()
     return () => clearTimeout(timer)
+  }, [ambience])
+  // Settings peek: picking an ambience mode fires one representative event
+  // so the choice is visible on the live scene — the ghosted menu would
+  // otherwise show a field where nothing happens for minutes.
+  useEffect(() => {
+    const onPreview = (e: Event) => {
+      const mode = (e as CustomEvent<{ mode?: AmbienceMode }>).detail?.mode
+      if (!mode || mode === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setAmbient(null)
+        return
+      }
+      setAmbient(pickAmbientEvent(ambientData.current.nodes, ambientData.current.edges, mode === 'subtle' ? 'kindle' : 'comet', mode))
+    }
+    window.addEventListener(AMBIENCE_PREVIEW_EVENT, onPreview)
+    return () => window.removeEventListener(AMBIENCE_PREVIEW_EVENT, onPreview)
   }, [])
   const ambientDone = useCallback(() => setAmbient(null), [])
+
+  // Trail-pulse style — a per-user setting (Settings → Look & feel), read
+  // live so the scene restyles the moment the preference changes.
+  const readCometMode = useCallback((uid?: string | null): CometMode => {
+    const v = getUserPreference(uid, TRAIL_PULSE_KEY)
+    return (COMET_MODES as string[]).includes(v ?? '') ? (v as CometMode) : 'sprites'
+  }, [])
+  const [cometMode, setCometMode] = useState<CometMode>(() => readCometMode(props.userId))
+  useEffect(() => {
+    setCometMode(readCometMode(props.userId))
+    const onChange = () => setCometMode(readCometMode(props.userId))
+    window.addEventListener(TRAIL_PULSE_CHANGED_EVENT, onChange)
+    window.addEventListener('storage', onChange)
+    return () => {
+      window.removeEventListener(TRAIL_PULSE_CHANGED_EVENT, onChange)
+      window.removeEventListener('storage', onChange)
+    }
+  }, [props.userId, readCometMode])
 
   // Diving to another level flashes a quick zoom-through pulse — the
   // "passing through the star into the place behind it" moment.
@@ -3507,7 +4715,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       <Canvas
         camera={{ fov: 60, near: 1, far: 4000, position: [props.focus.x, props.focus.y, props.focus.z + 180] }}
         style={{ width: '100%', height: '100%' }}
-        gl={{ antialias: true, alpha: false }}
+        gl={{ antialias: !coarseDevice, alpha: false }}
         dpr={quality === 'low' ? 1 : [1, 1.5]}
       >
         <SceneContent
@@ -3520,25 +4728,14 @@ function Network3DScene(props: NetworkThreeSceneProps) {
           onCamera={handleCamera}
           dockRef={dockRef}
           hoverRef={hoverRef}
+          cometMode={cometMode}
         />
-        <LODController onQuality={setQuality} />
+        <LODController onQuality={setQuality} initial={coarseDevice ? 'low' : 'high'} />
         {ambient && ambient.type !== 'whisper' && (
           <AmbientScene event={ambient} theme={theme} onDone={ambientDone} />
         )}
       </Canvas>
       {diveAt > 0 && <div key={diveAt} className={`wayfinder-dive ${theme}`} aria-hidden />}
-      {/* TEMP: ambient event triggers for tuning — remove once tuned. */}
-      <div className="ambient-fx">
-        {(['comet', 'kindle', 'tide', 'whisper', 'pillar', 'dove'] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setAmbient(pickAmbientEvent(props.nodes, props.edges, t))}
-            title={`Trigger ${t}`}
-          >
-            {{ comet: '☄', kindle: '🕯', tide: '☁', whisper: '📜', pillar: '⬇', dove: '🕊' }[t]}
-          </button>
-        ))}
-      </div>
       {ambient?.type === 'whisper' && ambient.node.verse && (
         <button
           className={`ambient-whisper ${theme}`}
@@ -3550,7 +4747,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
           <span className="ambient-whisper-ref">{ambient.node.label}</span>
         </button>
       )}
-      {(cardNode && dismissedCardId !== cardNode.id) || peekNode ? (
+      {(cardNode && dismissedCardId !== cardNode.id) || peekNode || props.dockExtra ? (
         <div className="star-card-stack">
           {cardNode && dismissedCardId !== cardNode.id && (
             // The card counts as part of its star — sliding the pointer onto it
@@ -3576,6 +4773,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
               />
             </div>
           )}
+          {props.dockExtra}
           {peekNode && (
             <div
               className="star-card-peek"
@@ -3614,6 +4812,7 @@ function Network2DFallback({
   onOpenVerse,
   rings,
   cardExtraFor,
+  dockExtra,
 }: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -3624,7 +4823,7 @@ function Network2DFallback({
   const translateStart = useRef({ x: 0, y: 0 })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [dismissedCardId, setDismissedCardId] = useState<string | null>(null)
-  const [r, g, b] = SCENE_PALETTE[theme].clearColor
+  const [r, g, b] = scenePalette(theme).clearColor
 
   useEffect(() => {
     setDismissedCardId(null)
@@ -3801,7 +5000,7 @@ function Network2DFallback({
           })}
         </g>
       </svg>
-      {(cardNode && dismissedCardId !== cardNode.id) || peekNode ? (
+      {(cardNode && dismissedCardId !== cardNode.id) || peekNode || dockExtra ? (
         <div className="star-card-stack">
           {cardNode && dismissedCardId !== cardNode.id && (
             <div
@@ -3822,6 +5021,7 @@ function Network2DFallback({
               />
             </div>
           )}
+          {dockExtra}
           {peekNode && (
             <div
               className="star-card-peek"
@@ -3892,7 +5092,7 @@ export default React.memo(NetworkThreeScene, (prev, next) => {
     prev.paths === next.paths &&
     prev.rings === next.rings &&
     prev.transition === next.transition &&
-    prev.skyTrails === next.skyTrails &&
+    prev.dockExtra === next.dockExtra &&
     prev.theme === next.theme &&
     prev.onSelect === next.onSelect &&
     prev.onHoverNode === next.onHoverNode &&
@@ -3900,6 +5100,7 @@ export default React.memo(NetworkThreeScene, (prev, next) => {
     prev.onOpenVerse === next.onOpenVerse &&
     prev.enterLabelFor === next.enterLabelFor &&
     prev.onEnterNode === next.onEnterNode &&
+    prev.viewTune === next.viewTune &&
     prev.cardExtraFor === next.cardExtraFor
   )
 })

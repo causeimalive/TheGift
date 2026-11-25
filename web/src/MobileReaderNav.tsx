@@ -55,7 +55,7 @@ function MobileReaderNav({
   const activeCompareVersion = compareVersionOptions?.find((version) => version.value === activeCompareVersionId)
   const audioDisabled = !onToggleAudio || audioLoading || !audioAvailable
   const audioLabel = audioLoading ? 'Loading audio' : audioPlaying ? 'Pause audio' : 'Play audio'
-  const audioIcon = audioLoading ? <Loader2 size={15} className="spin" /> : audioPlaying ? <Pause size={15} /> : <Volume2 size={15} />
+  const audioIcon = audioLoading ? <Loader2 size={16} className="spin" /> : audioPlaying ? <Pause size={16} /> : <Volume2 size={16} />
   const showCompare = Boolean(compareOpen && compareVersionOptions && onSelectCompareVersion)
 
   return (

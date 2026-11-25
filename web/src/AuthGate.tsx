@@ -13,13 +13,13 @@ import Landing from './Landing'
 const YOUVERSION_API_HOST = 'rootedinchrist.faith/api/youversion'
 import { beginYouVersionSignIn, getYouVersionRedirectUrl } from './youversionRedirect'
 
-type Theme = 'dark' | 'light'
+type Theme = 'dark' | 'black' | 'light'
 
 const YOUVERSION_APP_KEY = import.meta.env.VITE_YVP_APP_KEY?.trim() ?? ''
 
 function getInitialTheme(): Theme {
   const saved = localStorage.getItem('bible-study-theme') as Theme | null
-  if (saved === 'dark' || saved === 'light') return saved
+  if (saved === 'dark' || saved === 'light' || saved === 'black') return saved
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
 }
 
@@ -28,10 +28,10 @@ function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }
     <button
       className="secondary"
       onClick={onToggle}
-      title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+      title={`Theme: ${theme === 'black' ? 'Pitch black' : theme === 'light' ? 'Light' : 'Dark'} — tap to cycle`}
       style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
     >
-      {theme === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+      {theme === 'light' ? <Sun size={16} /> : theme === 'black' ? <Moon size={16} fill="currentColor" /> : <Moon size={16} />}
     </button>
   )
 }
@@ -125,7 +125,7 @@ function LoginScreen({
         }}
       >
         <img
-          src={theme === 'dark' ? `/branding/tan/wordmark-192.png?v=${brandingVersion}` : `/branding/green/wordmark-192.png?v=${brandingVersion}`}
+          src={theme !== 'light' ? `/branding/tan/wordmark-192.png?v=${brandingVersion}` : `/branding/green/wordmark-192.png?v=${brandingVersion}`}
           alt="Rooted"
           style={{ height: 48, alignSelf: 'center', marginBottom: '0.25rem' }}
         />
@@ -249,7 +249,7 @@ function AuthGateNoProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('bible-study-theme', theme)
   }, [theme])
 
-  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'black' : t === 'black' ? 'light' : 'dark'))
 
   if (user === undefined) {
     return (
@@ -276,7 +276,7 @@ function AuthGateNoProvider({ children }: { children: ReactNode }) {
         onToggleTheme={toggleTheme}
       />
     ) : (
-      <Landing onLogin={() => setShowLogin(true)} theme={theme} onToggleTheme={toggleTheme} />
+      <Landing onLogin={() => setShowLogin(true)} theme={theme === 'light' ? 'light' : 'dark'} onToggleTheme={toggleTheme} />
     )
   }
 
@@ -383,7 +383,7 @@ function AuthEntryScreen({
   ) : (
     <Landing
       onLogin={onLogin}
-      theme={theme}
+      theme={theme === 'light' ? 'light' : 'dark'}
       onToggleTheme={onToggleTheme}
     />
   )
@@ -397,14 +397,14 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     localStorage.setItem('bible-study-theme', theme)
   }, [theme])
 
-  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'black' : t === 'black' ? 'light' : 'dark'))
 
   if (!YOUVERSION_APP_KEY) {
     return <AuthGateNoProvider>{children}</AuthGateNoProvider>
   }
 
   return (
-    <YouVersionProvider appKey={YOUVERSION_APP_KEY} apiHost={YOUVERSION_API_HOST} theme={theme} includeAuth={true} authRedirectUrl={getYouVersionRedirectUrl()}>
+    <YouVersionProvider appKey={YOUVERSION_APP_KEY} apiHost={YOUVERSION_API_HOST} theme={theme === 'light' ? 'light' : 'dark'} includeAuth={true} authRedirectUrl={getYouVersionRedirectUrl()}>
       <AuthGateContent theme={theme} onToggleTheme={toggleTheme}>
         {children}
       </AuthGateContent>

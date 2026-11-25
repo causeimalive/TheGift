@@ -630,6 +630,47 @@ export function deleteHighlight(id: string) {
   if (removed) removeHighlightFromYouVersion(removed)
 }
 
+export function clearHighlights() {
+  // Per-item delete keeps the DB/cloud/YouVersion cleanup identical to
+  // single deletes — a bulk key wipe would leave remote rows orphaned.
+  getHighlights().forEach((h) => deleteHighlight(h.id))
+}
+
+// ── Wayfinder pins ────────────────────────────────────────────────────────
+// Scene markers pinned inside the constellation — deliberately separate
+// from bookmarks/marks: a pin is a Wayfinder anchor, not a saved mark, so
+// it doesn't join the mark trail or sync to YouVersion.
+const PINS_KEY = 'abide-wayfinder-pins'
+
+export interface WayfinderPin {
+  id: string
+  verseId: string
+  createdAt: string
+}
+
+export function getPins(): WayfinderPin[] {
+  return get<WayfinderPin>(PINS_KEY)
+}
+
+export function togglePin(verseId: string): boolean {
+  const pins = getPins()
+  const existing = pins.find((p) => p.verseId === verseId)
+  if (existing) {
+    set(PINS_KEY, pins.filter((p) => p.id !== existing.id))
+    return false
+  }
+  set(PINS_KEY, [...pins, { id: crypto.randomUUID(), verseId, createdAt: new Date().toISOString() }])
+  return true
+}
+
+export function removePin(verseId: string) {
+  set(PINS_KEY, getPins().filter((p) => p.verseId !== verseId))
+}
+
+export function clearPins() {
+  set(PINS_KEY, [])
+}
+
 export function isHighlighted(verseId: string, versionId?: string, versionAbbreviation?: string): { id: string; color: string } | undefined {
   const key = `${verseId}:${canonicalVersionKey(versionId, versionAbbreviation)}`
   return getHighlights().find((h) => highlightKey(h) === key)

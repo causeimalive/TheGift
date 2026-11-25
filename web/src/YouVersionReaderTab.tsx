@@ -27,7 +27,7 @@ import {
   getVersionBrowseLanguagePreference,
 } from './userProfile'
 import { transformBibleHtml, getHttpStatus, type BiblePassage, type BibleVersion } from '@youversion/platform-core'
-import { getCachedData, setCachedData } from './indexedStorage'
+import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData, setCachedData } from './indexedStorage'
 import { getTestamentForBook, type Testament } from './bookTaxonomy'
 import { beginYouVersionSignIn, getYouVersionRedirectUrl } from './youversionRedirect'
 import { applyRedLetterMarkup } from './redLetter'
@@ -72,14 +72,11 @@ const COMPARE_SCROLL_LOAD_THRESHOLD = 120
 const COMPARE_FOCUS_LINE = 140
 
 // The full YouVersion Bible catalog (all languages) is ~1,500 versions,
-// which takes ~15 paginated requests to fetch in full. Cache the merged
-// result across sessions so this only ever runs once per browser instead
-// of on every reader visit -- bump the version suffix if the shape of
-// what's cached ever needs to change.
-export const ALL_VERSIONS_CACHE_KEY = 'youversion-all-bible-versions@2'
-// Dispatched whenever the cached catalog is updated so other components
-// (e.g. the settings menu's version count) can refresh without re-fetching.
-export const ALL_VERSIONS_CACHE_UPDATED_EVENT = 'youversion-all-bible-versions-updated'
+// which takes ~15 paginated requests to fetch in full. The merged result is
+// cached in IndexedDB under ALL_VERSIONS_CACHE_KEY (indexedStorage.ts) so
+// this only runs once per data-cache generation. ALL_VERSIONS_CACHE_UPDATED_EVENT
+// is dispatched so other components (settings count, Wayfinder sky, Forge
+// pickers) can refresh without re-fetching.
 // Local fallback versions (KJV + NLT) that always exist regardless of what
 // YouVersion's catalog returns for this app key -- see LOCAL_KJV_VERSION and
 // LOCAL_NLT_VERSION below.
@@ -724,7 +721,7 @@ function ChapterNavButton({
             <strong>{destination}</strong>
           </span>
           <span className="yv-reader-chapter-nav-chevron" aria-hidden="true">
-            {isPrevious ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
+            {isPrevious ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
           </span>
         </>
       ) : null}
@@ -1569,6 +1566,53 @@ export default function YouVersionReaderTab({
   }, [focusedPassage, books, onLastReadChange])
 
   const [mobileChromeVisible, setMobileChromeVisible] = useState(false)
+  // Portal/Windows dock scale — dragged via the corner grip, persisted so
+  // the preferred size survives reloads. Zoom scales the whole pill
+  // (buttons, pills, gaps) uniformly without touching the layout rules.
+  const DOCK_SCALE_MIN = 0.7
+  const DOCK_SCALE_MAX = 1.4
+  const DOCK_SCALE_KEY = 'abide-reader-dock-scale'
+  const [dockScale, setDockScale] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(DOCK_SCALE_KEY))
+      return Number.isFinite(saved) && saved > 0 ? Math.min(DOCK_SCALE_MAX, Math.max(DOCK_SCALE_MIN, saved)) : 1
+    } catch {
+      return 1
+    }
+  })
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DOCK_SCALE_KEY, String(dockScale))
+    } catch {
+      /* private mode */
+    }
+  }, [dockScale, DOCK_SCALE_KEY])
+  const dockDragRef = useRef<{ startX: number; startY: number; startScale: number } | null>(null)
+  const onDockResizePointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dockDragRef.current = { startX: e.clientX, startY: e.clientY, startScale: dockScale }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* capture unsupported */
+    }
+  }, [dockScale])
+  const onDockResizePointerMove = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = dockDragRef.current
+    if (!drag) return
+    const delta = e.clientX - drag.startX + (drag.startY - e.clientY)
+    setDockScale(Math.min(DOCK_SCALE_MAX, Math.max(DOCK_SCALE_MIN, drag.startScale + delta / 320)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [DOCK_SCALE_MIN, DOCK_SCALE_MAX])
+  const onDockResizePointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    dockDragRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* noop */
+    }
+  }, [])
   const [isCompactMobile, setIsCompactMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches)
   const focusedPassageTitle = useMemo(() => {
     const bookId = focusedPassage?.bookId ?? activeBookId
@@ -1649,6 +1693,14 @@ export default function YouVersionReaderTab({
     // chrome isn't yanked away mid-jump.
     suppressChromeHideUntilRef.current = Date.now() + 1200
   }, [activeBookId, activeChapter, resolvedVersionId, compareVersionId, compareOpen, readerView])
+
+  // When the reader chrome retreats on phones, the app header and bottom
+  // tab bar retreat with it so the passage claims the whole screen —
+  // everything returns when the chrome reappears on scroll-up.
+  useEffect(() => {
+    document.body.classList.toggle('yv-reader-immersive', !mobileChromeVisible)
+    return () => document.body.classList.remove('yv-reader-immersive')
+  }, [mobileChromeVisible])
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 640px)')
@@ -2973,7 +3025,7 @@ export default function YouVersionReaderTab({
 
   const previousChapterDestination = formatChapterNavDestination(previousChapterBook, previousReference, 'No previous chapter')
   const nextChapterDestination = formatChapterNavDestination(nextChapterBook, nextReference, 'No next chapter')
-  const currentChapterLabel = passageLabel
+  const currentChapterLabel = focusedPassageTitle
   // Reading-location bookmarks — one ribbon per book ("end on Exodus 1,
   // resume at Exodus 2"), saved to localStorage.
   const LOC_MARKS_KEY = 'abide-reader-loc-marks'
@@ -3082,7 +3134,7 @@ export default function YouVersionReaderTab({
         onOpenBookInfo={handleOpenBookInfo}
         bookInfoLabel={currentBookInfoLabel}
         bookInfoOpen={bookIntroOpen}
-        chapterLabel={currentChapterLabel}
+        chapterLabel={isCompactMobile ? '' : currentChapterLabel}
         locationMarked={locationMarkedHere}
         locationMarkLabel={locationMark?.label}
         onToggleLocationMark={toggleLocationMark}
@@ -3092,7 +3144,7 @@ export default function YouVersionReaderTab({
         hideCompareButton={isCompactMobile}
         hideAutoScrollButton={isCompactMobile}
         hideHoverButton={isCompactMobile}
-        hideAudioButton={isCompactMobile}
+        hideAudioButton
         audioUrl={audioUrl}
         audioPlaying={audioPlaying}
         audioLoading={audioLoading}
@@ -3127,6 +3179,7 @@ export default function YouVersionReaderTab({
         onJumpLocationMark={jumpToLocMark}
         onRemoveLocationMark={removeLocMark}
         splitLayout
+        hideAudioButton
         audioUrl={audioUrl}
         audioPlaying={audioPlaying}
         audioLoading={audioLoading}
@@ -3161,6 +3214,34 @@ export default function YouVersionReaderTab({
       jumpToLocMark,
       removeLocMark,
     ],
+  )
+
+  // The picker row (book / chapter / verse / version / audio) — rendered
+  // inside the auto-hiding overlay chrome on phones and inside the
+  // persistent desktop footer on portal/Windows.
+  const mobileReaderNav = (
+    <MobileReaderNav
+      bookOptions={mobileBookOptions}
+      chapterOptions={mobileChapterOptions}
+      verseOptions={mobileVerseOptions}
+      versionOptions={mobileVersionOptions}
+      compareVersionOptions={mobileCompareOpen ? mobileCompareVersionOptions : undefined}
+      activeBookId={activeBookId}
+      activeChapter={activeChapter}
+      activeVerse={activeVerseNumber}
+      activeVersionId={resolvedVersionId}
+      activeCompareVersionId={compareVersionId}
+      audioAvailable={Boolean(audioUrl)}
+      audioLoading={audioLoading}
+      audioPlaying={audioPlaying}
+      compareOpen={mobileCompareOpen}
+      onSelectBook={handleSelectBook}
+      onSelectChapter={(chapter) => handleSelectChapter(activeBookId, chapter)}
+      onSelectVerse={handleSelectVerse}
+      onSelectVersion={handleSelectCurrentVersion}
+      onSelectCompareVersion={handleSelectCompareVersion}
+      onToggleAudio={onToggleAudio}
+    />
   )
 
   const compareCurrentPassageHtml = useMemo(() => {
@@ -3364,13 +3445,13 @@ export default function YouVersionReaderTab({
                 data-section={section.key}
                 onClick={(e) => handleCompareHtmlVerseClick(e, section)}
               >
-                <div className="yv-reader-section-header yv-reader-compare-section-header">
-                  <div className="yv-reader-compare-section-header-main">
+                <div className="yv-reader-section-header yv-reader-section-header-split">
+                  <div className="yv-reader-section-header-split-main">
                     <strong>{section.reference}</strong>
                     <span>{isCurrent ? section.currentPassage.id : section.comparePassage?.id ?? ''}</span>
                     {!isCurrent && section.compareUnavailable && compareUnavailableNotice}
                   </div>
-                  <div className="yv-reader-compare-section-version">
+                  <div className="yv-reader-section-header-version">
                     <strong>{paneVersionTitle}</strong>
                     <span>{paneVersionSubtitle}</span>
                   </div>
@@ -3415,12 +3496,12 @@ export default function YouVersionReaderTab({
                   className="yv-reader-section yv-reader-compare-section"
                   data-section={section.key}
                 >
-                  <div className="yv-reader-section-header yv-reader-compare-section-header">
-                    <div className="yv-reader-compare-section-header-main">
+                  <div className="yv-reader-section-header yv-reader-section-header-split">
+                    <div className="yv-reader-section-header-split-main">
                       <strong>{section.reference}</strong>
                       {compareUnavailableNotice}
                     </div>
-                    <div className="yv-reader-compare-section-version">
+                    <div className="yv-reader-section-header-version">
                       <strong>{paneVersionTitle}</strong>
                       <span>{paneVersionSubtitle}</span>
                     </div>
@@ -3435,12 +3516,12 @@ export default function YouVersionReaderTab({
                 className="yv-reader-section yv-reader-compare-section"
                 data-section={section.key}
               >
-                <div className="yv-reader-section-header yv-reader-compare-section-header">
-                  <div className="yv-reader-compare-section-header-main">
+                <div className="yv-reader-section-header yv-reader-section-header-split">
+                  <div className="yv-reader-section-header-split-main">
                     <strong>{section.reference}</strong>
                     <span>{isCurrent ? section.currentPassage.id : section.comparePassage?.id ?? ''}</span>
                   </div>
-                  <div className="yv-reader-compare-section-version">
+                  <div className="yv-reader-section-header-version">
                     <strong>{paneVersionTitle}</strong>
                     <span>{paneVersionSubtitle}</span>
                   </div>
@@ -3852,7 +3933,7 @@ export default function YouVersionReaderTab({
     <div className="panel yv-reader-panel">
       <div className="yv-reader" style={readerStyle}>
         {(catalogError || readerError) && (
-          <div className="yv-reader-error-banner" role="alert" style={{ padding: '0.75rem 1rem', background: 'var(--danger-bg, rgba(239,68,68,0.15))', color: 'var(--danger, #ef4444)', textAlign: 'center', fontSize: '0.9rem' }}>
+          <div className="yv-reader-error-banner" role="alert">
             {catalogError && <div>{catalogError}</div>}
             {readerError && <div>{readerError}</div>}
             {isHighlightsPermissionError && (
@@ -3942,28 +4023,7 @@ export default function YouVersionReaderTab({
           <section className={`yv-reader-reader ${redLetterEnabled ? 'red-letter' : ''} ${hoverHighlightEnabled ? 'hover-highlight' : ''}`}>
 
             <div className={`yv-reader-mobile-chrome ${mobileChromeVisible ? 'visible' : ''}`}>
-              <MobileReaderNav
-                bookOptions={mobileBookOptions}
-                chapterOptions={mobileChapterOptions}
-                verseOptions={mobileVerseOptions}
-                versionOptions={mobileVersionOptions}
-                compareVersionOptions={mobileCompareOpen ? mobileCompareVersionOptions : undefined}
-                activeBookId={activeBookId}
-                activeChapter={activeChapter}
-                activeVerse={activeVerseNumber}
-                activeVersionId={resolvedVersionId}
-                activeCompareVersionId={compareVersionId}
-                audioAvailable={Boolean(audioUrl)}
-                audioLoading={audioLoading}
-                audioPlaying={audioPlaying}
-                compareOpen={mobileCompareOpen}
-                onSelectBook={handleSelectBook}
-                onSelectChapter={(chapter) => handleSelectChapter(activeBookId, chapter)}
-                onSelectVerse={handleSelectVerse}
-                onSelectVersion={handleSelectCurrentVersion}
-                onSelectCompareVersion={handleSelectCompareVersion}
-                onToggleAudio={onToggleAudio}
-              />
+              {mobileReaderNav}
 
               <div className="yv-reader-footer yv-reader-mobile-footer">
                 <div className="yv-reader-footer-nav yv-reader-mobile-footer-nav" aria-label="Chapter navigation">
@@ -4062,6 +4122,7 @@ export default function YouVersionReaderTab({
                 bookCodeById={bookCodeById}
                 bookNameById={bookNameById}
                 versionLabel={selectedVersionLabel || versionTitle}
+                versionSubtitle={currentVersionSubtitle}
                 noteByVerseId={noteByVerseId}
                 onSaveNote={onSaveNote}
                 onAddToSermon={onAddToSermon}
@@ -4076,7 +4137,22 @@ export default function YouVersionReaderTab({
               </div>
             )}
 
-            <div className="yv-reader-footer yv-reader-desktop-footer" aria-label="Chapter navigation">
+            <div
+              className={`yv-reader-footer yv-reader-desktop-footer ${mobileChromeVisible ? 'visible' : ''}`}
+              aria-label="Chapter navigation"
+              style={{ zoom: dockScale } as CSSProperties}
+            >
+              <button
+                type="button"
+                className="yv-reader-dock-resize"
+                aria-label="Resize navigation bar"
+                title="Drag to resize"
+                onPointerDown={onDockResizePointerDown}
+                onPointerMove={onDockResizePointerMove}
+                onPointerUp={onDockResizePointerUp}
+                onPointerCancel={onDockResizePointerUp}
+              />
+              {mobileReaderNav}
               <div className="yv-reader-footer-nav" aria-label="Chapter navigation">
                 <ChapterNavButton
                   direction="previous"

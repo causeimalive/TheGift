@@ -115,7 +115,7 @@ function ReaderToolButtons({
           title={compareOpen ? 'Compare on' : 'Compare off'}
           onClick={onToggleCompare}
         >
-          <ArrowLeftRight size={15} />
+          <ArrowLeftRight size={16} />
         </button>
       ) : null}
       <button
@@ -126,7 +126,7 @@ function ReaderToolButtons({
         title="Full reading flow"
         onClick={() => onSetReaderView('html')}
       >
-        <Type size={15} />
+        <Type size={16} />
       </button>
       <button
         type="button"
@@ -136,7 +136,7 @@ function ReaderToolButtons({
         title="Chapter reading flow"
         onClick={() => onSetReaderView('chapter')}
       >
-        <BookOpen size={15} />
+        <BookOpen size={16} />
       </button>
       <button
         type="button"
@@ -146,7 +146,7 @@ function ReaderToolButtons({
         title="Verse reading flow"
         onClick={() => onSetReaderView('verse')}
       >
-        <AlignJustify size={15} />
+        <AlignJustify size={16} />
       </button>
     </>
   )
@@ -162,7 +162,7 @@ function ReaderToolButtons({
         title={hoverHighlightEnabled ? 'Hover highlight on' : 'Hover highlight off'}
         onClick={onToggleHoverHighlight}
       >
-        <MousePointer2 size={15} />
+        <MousePointer2 size={16} />
       </button>
       ) : null}
       {!hideAutoScrollButton ? (
@@ -174,7 +174,7 @@ function ReaderToolButtons({
           title={autoScrollEnabled ? 'Auto sync on' : 'Auto sync off'}
           onClick={onToggleAutoScroll}
         >
-          <RefreshCw size={15} />
+          <RefreshCw size={16} />
         </button>
       ) : null}
       <button
@@ -185,7 +185,7 @@ function ReaderToolButtons({
         title={redLetterEnabled ? 'Red letter on' : 'Red letter off'}
         onClick={onToggleRedLetter}
       >
-        <Quote size={15} />
+        <Quote size={16} />
       </button>
       <button
         type="button"
@@ -195,7 +195,7 @@ function ReaderToolButtons({
         title={entityHighlightsEnabled ? 'Named-entity highlights on' : 'Named-entity highlights off'}
         onClick={onToggleEntityHighlights}
       >
-        <Tag size={15} />
+        <Tag size={16} />
       </button>
       {onToggleAudio && !hideAudioButton && (
         <button
@@ -207,7 +207,7 @@ function ReaderToolButtons({
           onClick={onToggleAudio}
           disabled={!audioUrl || audioLoading}
         >
-          {audioLoading ? <Loader2 size={15} className="spin" /> : audioPlaying ? <Pause size={15} /> : <Play size={15} />}
+          {audioLoading ? <Loader2 size={16} className="spin" /> : audioPlaying ? <Pause size={16} /> : <Play size={16} />}
         </button>
       )}
     </>
@@ -233,7 +233,7 @@ function ReaderToolButtons({
             onToggleLocationMark()
           }}
         >
-          <Bookmark size={13} fill={locationMarked ? 'currentColor' : 'none'} />
+          <Bookmark size={14} fill={locationMarked ? 'currentColor' : 'none'} />
         </button>
       )}
       {!!locationMarks?.length && (
@@ -247,7 +247,7 @@ function ReaderToolButtons({
             setMarksOpen((v) => !v)
           }}
         >
-          <List size={13} />
+          <List size={14} />
           <span className="yv-loc-marks-count">{locationMarks.length}</span>
         </button>
       )}
@@ -264,7 +264,7 @@ function ReaderToolButtons({
                   onJumpLocationMark?.(m.bookId, m.chapter)
                 }}
               >
-                <Bookmark size={12} fill="currentColor" />
+                <Bookmark size={14} fill="currentColor" />
                 <span>{m.label}</span>
               </button>
               <button
@@ -274,7 +274,7 @@ function ReaderToolButtons({
                 title="Remove this bookmark"
                 onClick={() => onRemoveLocationMark?.(m.bookId)}
               >
-                <X size={12} />
+                <X size={14} />
               </button>
             </div>
           ))}

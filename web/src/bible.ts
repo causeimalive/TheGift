@@ -2,8 +2,11 @@ import Fuse from 'fuse.js'
 import { LexiconEntry, Verse } from './types'
 import { getAllCharacters } from './characters'
 import { matchesPassage } from './places'
-import { fetchCachedJson } from './indexedStorage'
+import { DATA_CACHE_VERSION, deleteCachedData, fetchCachedJson } from './indexedStorage'
 import { getCuratedCrossReferences, loadOpenBibleCrossReferences } from './openbibleCrossReferences'
+import { loadLemmas } from './lemmas'
+import { loadViewpoints } from './viewpoints'
+import { loadCommentary } from './commentary'
 
 let verses: Verse[] = []
 let fuse: Fuse<Verse> | null = null
@@ -69,11 +72,14 @@ function sharedNetworkTerms(source: Verse, candidate: Verse): string[] {
   return shared
 }
 
+export type EchoKind = 'quotation' | 'allusion' | 'echo'
+
 export type VerseMatch = {
   verse: Verse
   score: number
   sharedTerms: string[]
   source?: 'curated' | 'heuristic'
+  kind?: EchoKind
 }
 
 export type NetworkTheme = {
@@ -83,9 +89,19 @@ export type NetworkTheme = {
 }
 
 export async function loadBible(): Promise<Verse[]> {
-  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences()])
+  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary()])
   try {
     verses = await fetchCachedJson<Verse[]>('/data/bible.json', 'bible')
+    // A poisoned cache entry (empty array or wrong shape stored under the
+    // versioned key) would silently zero the corpus forever — validate and
+    // re-fetch straight from the network once when it doesn't look right.
+    if (!Array.isArray(verses) || !verses.length || typeof verses[0].id !== 'string') {
+      console.warn('bible cache entry invalid — refetching', verses)
+      await deleteCachedData(`bible@${DATA_CACHE_VERSION}`)
+      const fresh = await fetch('/data/bible.json', { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+      if (!fresh.ok) throw new Error(`Failed to fetch /data/bible.json: ${fresh.statusText}`)
+      verses = (await fresh.json()) as Verse[]
+    }
   } catch (e) {
     console.error('Failed to load Bible data', e)
     verses = []
@@ -347,6 +363,50 @@ export function findVerse(id: string): Verse | undefined {
   return verses.find((v) => v.id === id)
 }
 
+// Echo typing — how one verse reaches another. Direct quotations share long
+// verbatim runs (NT quoting OT keeps strings intact); allusions share shorter
+// runs or heavy vocabulary overlap; echoes are purely thematic. Content words
+// only (≥4 letters) so "and it came to pass" can't fake a quotation.
+const ECHO_WORD_RE = /[a-z']{4,}/g
+
+function echoWords(text: string): string[] {
+  return text.toLowerCase().match(ECHO_WORD_RE) ?? []
+}
+
+// Longest common contiguous run between two word streams — classic DP, fine
+// at verse length (~20 words each).
+function longestCommonWordRun(a: string[], b: string[]): number {
+  if (!a.length || !b.length) return 0
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a]
+  let prev = new Array<number>(shorter.length + 1).fill(0)
+  let best = 0
+  for (let i = 1; i <= longer.length; i++) {
+    const cur = new Array<number>(shorter.length + 1).fill(0)
+    for (let j = 1; j <= shorter.length; j++) {
+      if (longer[i - 1] === shorter[j - 1]) {
+        cur[j] = prev[j - 1] + 1
+        if (cur[j] > best) best = cur[j]
+      }
+    }
+    prev = cur
+  }
+  return best
+}
+
+export function classifyEcho(from: Verse, to: Verse): EchoKind {
+  const wa = echoWords(from.text)
+  const wb = echoWords(to.text)
+  const run = longestCommonWordRun(wa, wb)
+  if (run >= 5) return 'quotation'
+  if (run >= 3) return 'allusion'
+  const sa = new Set(wa)
+  const sb = new Set(wb)
+  let inter = 0
+  for (const w of sa) if (sb.has(w)) inter++
+  const union = sa.size + sb.size - inter
+  return union > 0 && inter / union >= 0.15 ? 'allusion' : 'echo'
+}
+
 function computeCrossReferenceMatches(verse: Verse, all: Verse[], limit = CROSS_REFERENCE_GRAPH_LIMIT): VerseMatch[] {
   const scored = new Map<string, VerseMatch>()
   const verseById = new Map(all.map((entry) => [entry.id, entry]))
@@ -359,6 +419,7 @@ function computeCrossReferenceMatches(verse: Verse, all: Verse[], limit = CROSS_
       score: curated.votes,
       sharedTerms: sharedNetworkTerms(verse, candidate),
       source: 'curated',
+      kind: classifyEcho(verse, candidate),
     })
   }
 
@@ -380,7 +441,7 @@ function computeCrossReferenceMatches(verse: Verse, all: Verse[], limit = CROSS_
     if (sharedTerms.some((term) => term.length >= 8)) score += 2
     if (sharedTerms.length >= 4) score += 3
 
-    scored.set(candidate.id, { verse: candidate, score, sharedTerms, source: 'heuristic' })
+    scored.set(candidate.id, { verse: candidate, score, sharedTerms, source: 'heuristic', kind: classifyEcho(verse, candidate) })
   }
 
   return Array.from(scored.values())

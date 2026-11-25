@@ -6,11 +6,10 @@ import { GUIDED_JOURNEYS, type GuidedJourney, type GuidedJourneyStop } from './g
 import { loadSavedPaths, persistSavedPaths } from './paths'
 import { shareJourneyCard } from './journeyCard'
 import { findVerse, getAllVerses, getYvToLocalMap, searchBible } from './bible'
-import { fetchYouVersionVotd, fetchYouVersionImage, fetchYouVersionVersions, fetchYouVersionPassage } from './youversion'
+import { fetchYouVersionVotd, fetchYouVersionImage, fetchYouVersionPassage, loadVersionCatalog } from './youversion'
 import { fetchNltPassage } from './nlt'
-import { getCachedData } from './indexedStorage'
+import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import { fetchWikiSummary, useWikiSummary } from './wikipedia'
-import { ALL_VERSIONS_CACHE_KEY } from './YouVersionReaderTab'
 import { EXCLUDED_VERSION_IDS, WORKING_VERSION_IDS } from './workingVersionIds'
 import {
   getPinnedVersionIds,
@@ -38,7 +37,7 @@ import {
   saveMemoryComment,
   saveMemoryReaction,
 } from './cloudStorage'
-import { getCurrentUserId } from './storage'
+import { getCurrentUserId, getPins, togglePin, removePin, clearPins, type WayfinderPin } from './storage'
 
 type WayfinderTabProps = {
   memories: Memory[]
@@ -62,6 +61,14 @@ type WayfinderTabProps = {
   externalJourney?: { id: string; name: string; verseIds: string[] } | null
   // Right-click → Add to sermon — the picker modal opens upstream in App.
   onAddToSermon?: (verseId: string) => void
+  // Header search while the constellation is up — the app hands the hit
+  // verse down and the tab dives to its star (keyed by ts so repeats fire).
+  navTarget?: { verseId?: string; personId?: string; ts: number } | null
+  // Right-click → Bookmark — toggles the saved mark upstream in App.
+  onToggleBookmark?: (verseId: string) => void
+  // Trails menu → remove every mark (bookmark, highlight, note, memory)
+  // attached to a verse.
+  onRemoveMarks?: (verseId: string) => void
   theme: 'dark' | 'light'
 }
 
@@ -74,6 +81,28 @@ const VERSION_PIN_DEFAULTS = [-1, 111, 1849]
 // Shared empty edge set — the constellation and the journey trail both render
 // without relationship edges, so keep one stable array for the memoized scene.
 const EMPTY_EDGES: NetworkEdge[] = []
+
+// Per-level default views, captured with the 📸 chip and baked in here.
+// dir = captured (camera − target) normalized — the angle the view is
+// approached from. targetOffset = captured target − field focus — the pan.
+// distScale = captured distance ÷ auto-fit distance — how tight the frame.
+const LEVEL_VIEW_TUNE: Record<
+  string,
+  { distScale?: number; targetOffset?: { x: number; y: number; z: number }; dir?: { x: number; y: number; z: number } }
+> = {
+  books: {
+    distScale: 0.5913,
+    targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
+    dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
+  },
+  chapters: {
+    // Framed slightly beyond auto-fit (1.15) — at fit distance the outer
+    // ring's chapter glows kissed the viewport edge.
+    distScale: 1.1485,
+    targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
+    dir: { x: 0, y: 0, z: 1 },
+  },
+}
 
 // The user's marks rendered as a guided journey — plays through the real
 // constellation like the curated tours.
@@ -657,11 +686,11 @@ function CharacterStoryBody({
         style={{
           display: 'flex',
           flexWrap: 'wrap',
-          gap: '0.75rem',
+          gap: '0.45rem',
           alignItems: 'center',
-          marginBottom: '1rem',
-          marginTop: '0.75rem',
-          padding: '0.75rem',
+          marginBottom: '0.65rem',
+          marginTop: '0.5rem',
+          padding: '0.5rem',
           background: 'var(--surface)',
           borderRadius: '0.5rem',
         }}
@@ -686,15 +715,29 @@ function CharacterStoryBody({
           <small style={{ display: 'block', opacity: 0.8, marginTop: 2 }}>
             {activeStop.event.approxDate ? `· ${activeStop.event.approxDate} ` : ''}
             {activeStop.place ? `· ${activeStop.place.name} ` : ''}
-            {activeStop.event.passages.length > 0 ? `· ${formatPassage(activeStop.event.passages[0])}` : ''}
           </small>
+          {activeStop.event.passages.length > 0 && (
+            <span className="yv-stop-passages">
+              {activeStop.event.passages.map((p, i) => {
+                const pv = verseForPassage(p)
+                return pv ? (
+                  <button
+                    key={i}
+                    type="button"
+                    className="yv-stop-passage-chip"
+                    title="Show this verse in the constellation"
+                    onClick={(e) => { e.stopPropagation(); onOpenVerse(pv.id) }}
+                  >
+                    {formatPassage(p)}
+                  </button>
+                ) : (
+                  <span key={i} className="yv-stop-passage-chip is-static">· {formatPassage(p)}</span>
+                )
+              })}
+            </span>
+          )}
           {activeStopVerse && (
-            <>
-              <p style={{ margin: '0.5rem 0 0', fontSize: '0.9rem', opacity: 0.9 }}>{activeStopVerse.text.slice(0, 180)}…</p>
-              <button className="secondary" style={{ marginTop: '0.5rem' }} onClick={() => onOpenVerse(activeStopVerse.id)}>
-                Open {activeStopVerse.bookName} {activeStopVerse.chapter}:{activeStopVerse.verse}
-              </button>
-            </>
+            <p style={{ margin: '0.5rem 0 0', fontSize: '0.9rem', opacity: 0.9 }}>{activeStopVerse.text.slice(0, 180)}…</p>
           )}
         </div>
       )}
@@ -740,15 +783,29 @@ function CharacterStoryBody({
                 <small style={{ display: 'block', opacity: 0.8, marginTop: 2 }}>
                   {stop.event.approxDate ? `· ${stop.event.approxDate} ` : ''}
                   {stop.place ? `· ${stop.place.name} ` : ''}
-                  {stop.event.passages.length > 0 ? `· ${formatPassage(stop.event.passages[0])}` : ''}
                 </small>
+                {stop.event.passages.length > 0 && (
+                  <span className="yv-stop-passages">
+                    {stop.event.passages.map((p, i) => {
+                      const pv = verseForPassage(p)
+                      return pv ? (
+                        <button
+                          key={i}
+                          type="button"
+                          className="yv-stop-passage-chip"
+                          title="Show this verse in the constellation"
+                          onClick={(e) => { e.stopPropagation(); onOpenVerse(pv.id) }}
+                        >
+                          {formatPassage(p)}
+                        </button>
+                      ) : (
+                        <span key={i} className="yv-stop-passage-chip is-static">· {formatPassage(p)}</span>
+                      )
+                    })}
+                  </span>
+                )}
                 {verse && (
-                  <>
-                    <p style={{ margin: '0.35rem 0 0', fontSize: '0.9rem', opacity: 0.9 }}>{verse.text.slice(0, 180)}…</p>
-                    <button className="secondary" style={{ marginTop: '0.5rem' }} onClick={() => onOpenVerse(verse.id)}>
-                      Open {verse.bookName} {verse.chapter}:{verse.verse}
-                    </button>
-                  </>
+                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.9rem', opacity: 0.9 }}>{verse.text.slice(0, 180)}…</p>
                 )}
               </div>
             </div>
@@ -790,30 +847,28 @@ function PersonDockCard({
   const [r, g, b] = SCENE_PALETTE[theme].nodeColors.person
   const accent = `rgb(${r}, ${g}, ${b})`
   return (
-    // Renders at stage level (outside the scene's positioned card stack) —
-    // it needs its own absolute anchor or the full-bleed scene paints over it.
-    <div className="person-story-dock">
-      <div className={`star-card star-card--wide ${theme}`} style={{ borderColor: accent }}>
-        <button type="button" className="star-card-close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-        <div className="star-card-kind" style={{ color: accent }}>Person</div>
-        {data?.thumbnailUrl && <img src={data.thumbnailUrl} alt={character.name} loading="lazy" className="star-card-thumb" />}
-        <div className="star-card-title">{character.name}</div>
-        <div className="star-card-detail">{character.era}{character.approxDateRange ? ` · ${character.approxDateRange}` : ''}</div>
-        <div onClick={(e) => e.stopPropagation()}>
-          <CharacterStoryBody
-            character={character}
-            stops={stops}
-            activeStopIndex={activeStopIndex}
-            isPlaying={isPlaying}
-            onPrev={onPrev}
-            onTogglePlay={onTogglePlay}
-            onNext={onNext}
-            onStopIndex={onStopIndex}
-            onOpenVerse={onOpenVerse}
-          />
-        </div>
+    // Rendered inside the scene's right-side card stack (dockExtra) —
+    // under any open cards, matching their glass and width.
+    <div className={`star-card star-card--person ${theme}`} style={{ borderColor: accent }}>
+      <button type="button" className="star-card-close" aria-label="Close" onClick={onClose}>
+        ×
+      </button>
+      <div className="star-card-kind" style={{ color: accent }}>Person</div>
+      {data?.thumbnailUrl && <img src={data.thumbnailUrl} alt={character.name} loading="lazy" className="star-card-thumb" />}
+      <div className="star-card-title">{character.name}</div>
+      <div className="star-card-detail">{character.era}{character.approxDateRange ? ` · ${character.approxDateRange}` : ''}</div>
+      <div onClick={(e) => e.stopPropagation()}>
+        <CharacterStoryBody
+          character={character}
+          stops={stops}
+          activeStopIndex={activeStopIndex}
+          isPlaying={isPlaying}
+          onPrev={onPrev}
+          onTogglePlay={onTogglePlay}
+          onNext={onNext}
+          onStopIndex={onStopIndex}
+          onOpenVerse={onOpenVerse}
+        />
       </div>
     </div>
   )
@@ -975,7 +1030,7 @@ function parseWayfinderDeepLink(): { book: string; chapter: number | null; verse
   }
 }
 
-export default function WayfinderTab({ memories, bookmarks, highlights, notes, friends, selectedVerse, onSelect, onOpenInReader, readerVersion, onVersionChange, userId, onOpenPlaceOnMap, onSaveMemory, onDeleteMemory, onSaveFriend, onDeleteFriend, externalJourney, onAddToSermon, theme }: WayfinderTabProps) {
+export default function WayfinderTab({ memories, bookmarks, highlights, notes, friends, selectedVerse, onSelect, onOpenInReader, readerVersion, onVersionChange, userId, onOpenPlaceOnMap, onSaveMemory, onDeleteMemory, onSaveFriend, onDeleteFriend, externalJourney, onAddToSermon, navTarget, onToggleBookmark, onRemoveMarks, theme }: WayfinderTabProps) {
   const { t, language } = useI18n()
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1319,6 +1374,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   // switches via sessionStorage and clears when the session ends.
   const [visitedSet, setVisitedSet] = useState<Set<string>>(() => new Set(savedBrowse?.visited ?? []))
   const [visitOrder, setVisitOrder] = useState<string[]>(savedBrowse?.visited ?? [])
+  // Visit wall-clock times — footsteps interleave with marks & pins in the
+  // unified trail list's Recent sort. Restored-from-save visits have no
+  // stamp; they fall back to sequence order (reads as oldest).
+  const visitTimesRef = useRef(new Map<string, number>())
   // Unified session path — every hop through the constellation: versions
   // (ver:id), books (book:id), chapters (ch:book.n), verses (v:id), and
   // embers (ember:id). Each level draws its own span of this one trail.
@@ -1335,6 +1394,27 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const [showSessionTrail, setShowSessionTrail] = useState(true)
   const [showMarksTrail, setShowMarksTrail] = useState(true)
   const [trailMenuOpen, setTrailMenuOpen] = useState(false)
+  // Unified trail list sort — footsteps, marks, and pins share one list.
+  const [trailSort, setTrailSort] = useState<'recent' | 'scripture' | 'kind'>('recent')
+  // Click outside (or Esc) dismisses the trails menu — the wrap stops
+  // pointerdown propagation so menu + toggle clicks never reach here.
+  useEffect(() => {
+    if (!trailMenuOpen) return
+    const close = () => setTrailMenuOpen(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [trailMenuOpen])
+  // Wayfinder pins — local scene markers, deliberately separate from the
+  // saved-marks store so pinning never touches bookmarks or the mark trail.
+  const [pins, setPins] = useState<WayfinderPin[]>(getPins)
+  const [showPins, setShowPins] = useState(true)
   // Tap behavior: default is two-tap (first tap focuses the star and opens
   // its card, second tap drills in). The toggle flips it so a single tap
   // dives straight through — the "zoom past the star" feel.
@@ -1537,6 +1617,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     if (browseSelectedId?.startsWith('browse-v-')) {
       const vid = browseSelectedId.slice('browse-v-'.length)
       pathPush(`v:${vid}`)
+      visitTimesRef.current.set(vid, Date.now())
       setVisitedSet((prev) => (prev.has(vid) ? prev : new Set(prev).add(vid)))
       setVisitOrder((prev) => {
         const next = prev.filter((v) => v !== vid)
@@ -1548,6 +1629,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       // they join the trail the same as a chapter-field verse tap.
       const vid = browseSelectedId.slice('ember-v-'.length)
       pathPush(`v:${vid}`)
+      visitTimesRef.current.set(vid, Date.now())
       setVisitedSet((prev) => (prev.has(vid) ? prev : new Set(prev).add(vid)))
       setVisitOrder((prev) => {
         const next = prev.filter((v) => v !== vid)
@@ -1559,6 +1641,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       // linked verse is part of the path you walked, marked with a ✦.
       const key = `ember:${browseSelectedId}`
       pathPush(key)
+      visitTimesRef.current.set(key, Date.now())
       setVisitOrder((prev) => {
         const next = prev.filter((v) => v !== key)
         next.push(key)
@@ -1592,6 +1675,25 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const [emberDrill, setEmberDrill] = useState<{ kind: 'per' | 'plc'; id: string } | null>(
     savedBrowse?.book != null && savedBrowse?.chapter != null ? (savedBrowse.ember ?? null) : null,
   )
+  // Ordered story stops for the open ember constellation — the ring the
+  // story stepper walks without leaving the field.
+  const emberStoryStops = useMemo(() => {
+    if (!emberDrill) return [] as string[]
+    if (emberDrill.kind === 'per') {
+      const char = getCharacter(emberDrill.id)
+      if (!char) return []
+      const ids: string[] = []
+      for (const stop of getCharacterPath(char)) {
+        const p = stop.event.passages[0]
+        if (!p) continue
+        const v = verseByRef.get(`${p.book}.${p.startChapter}.${p.startVerse ?? 1}`)
+        if (v && !ids.includes(v.id)) ids.push(v.id)
+      }
+      return ids
+    }
+    const place = getPlace(emberDrill.id)
+    return place ? getPassagesForPlace(place, getAllVerses(), 18).map((v) => v.id) : []
+  }, [emberDrill, verseByRef])
   // Navigating to a different book/chapter anywhere (search, trails, rail)
   // closes an open ember constellation — it belongs to its parent chapter.
   // Mount is skipped so a restored emberDrill survives the first pass.
@@ -1646,49 +1748,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   // embers). Everywhere else a tap must not rebuild the whole field.
   const emberSelectionDep = browseChapter !== null ? browseSelectedId : null
 
-  // ── The beacon — a forward wayfinder star that always names the next
-  // stop on the path. What it points at follows where you are: the next
-  // journey stop when a tour runs, the next unread book/chapter while
-  // browsing, the next chapter inside a verse field, the way home at the
-  // end. Tapping it travels there and leaves a star trail in the sky.
-  type BeaconAction = { kind: 'journey'; idx: number } | { kind: 'back' } | { kind: 'target'; id: string } | { kind: 'book'; id: string } | { kind: 'versions' }
-  const beaconNext = useMemo<{ label: string; detail: string; action: BeaconAction } | null>(() => {
-    const seen = (id: string) => markedVerseIds.has(id) || visitedSet.has(id)
-    if (activeJourney) {
-      if (!guidedStarted) return { label: `Begin ${activeJourney.name}`, detail: 'Follow the beacon to start', action: { kind: 'journey', idx: 0 } }
-      const nxt = activeJourney.stops[guidedIndex + 1]
-      if (!nxt) return null
-      return { label: `Next: ${nxt.label}`, detail: `Stop ${guidedIndex + 2} of ${activeJourney.stops.length}`, action: { kind: 'journey', idx: guidedIndex + 1 } }
-    }
-    if (emberDrill) {
-      const b = browseBooks.find((x) => x.id === browseBook)
-      return { label: b ? `Back to ${b.name} ${browseChapter}` : 'Back to the chapter', detail: 'Return to the verse field', action: { kind: 'back' } }
-    }
-    if (browseVersionLevel) {
-      const vid = readerVersion?.id
-      if (vid != null && displayBrowseVersions.some((v) => v.id === vid)) {
-        return { label: `Enter ${readerVersion!.abbreviation}`, detail: 'Open your canon', action: { kind: 'target', id: `browse-ver-${vid}` } }
-      }
-      return { label: 'Open the canon', detail: 'Step into the books', action: { kind: 'versions' } }
-    }
-    if (!browseBook) {
-      const nextBook = browseBooks.find((b) => ![...b.chapters.values()].some((vs) => vs.some((v) => seen(v.id)))) ?? browseBooks[0]
-      return nextBook ? { label: `Next: ${nextBook.name}`, detail: `${nextBook.chapters.size} chapters await`, action: { kind: 'target', id: `browse-book-${nextBook.id}` } } : null
-    }
-    const book = browseBooks.find((b) => b.id === browseBook)
-    if (!book) return null
-    if (browseChapter === null) {
-      const chs = [...book.chapters.entries()]
-      const nextCh = (chs.find(([, vs]) => !vs.some((v) => seen(v.id))) ?? chs[0])?.[0]
-      return nextCh != null ? { label: `Enter ${book.name} ${nextCh}`, detail: 'The next unread chapter', action: { kind: 'target', id: `browse-ch-${book.id}-${nextCh}` } } : null
-    }
-    const chNums = [...book.chapters.keys()].sort((a, b) => a - b)
-    const nextCh = chNums.find((c) => c > browseChapter)
-    if (nextCh != null) return { label: `${book.name} ${nextCh} ›`, detail: 'The next chapter', action: { kind: 'target', id: `browse-chnav-${nextCh}` } }
-    const nextBook = browseBooks[browseBooks.findIndex((b) => b.id === browseBook) + 1]
-    if (nextBook) return { label: `Next: ${nextBook.name}`, detail: 'The story continues', action: { kind: 'book', id: nextBook.id } }
-    return { label: 'The end of the Book', detail: 'Return to the versions', action: { kind: 'versions' } }
-  }, [activeJourney, guidedStarted, guidedIndex, emberDrill, browseVersionLevel, browseBook, browseChapter, browseBooks, readerVersion, displayBrowseVersions, markedVerseIds, visitedSet])
+
 
   // Constellation browse layout — four zoom levels of scattered stars:
   // versions → books (OT/NT as two galactic regions) → chapters → verses.
@@ -1871,6 +1931,16 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         // During a journey preview, chapters the route doesn't touch dim to
         // whispers — the stops read as the bright thread through the book.
         const previewChs = activeJourney && !guidedStarted ? new Set(activeJourney.stops.map((s) => s.verseId.split('.').slice(0, 2).join('.'))) : null
+        // Pinned verses stay visible without drilling — a pin ember orbits
+        // the chapter star that holds it until the verse is unpinned.
+        const pinsByChapter = new Map<number, Verse[]>()
+        if (showPins) pins.forEach((b) => {
+          const v = verseById.get(b.verseId)
+          if (!v || v.book !== book.id) return
+          const arr = pinsByChapter.get(v.chapter) ?? []
+          if (arr.length < 8) arr.push(v)
+          pinsByChapter.set(v.chapter, arr)
+        })
         push(`browse-sun-${book.id}`, 'book', book.name, `${book.chapters.size} chapters`, 50, 50, 30, 150, undefined, 'Book')
         const chs = [...book.chapters.entries()]
         // Ordinal rings: chapter 1 starts the inner ring, later chapters fill
@@ -1886,6 +1956,17 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
             nodes[nodes.length - 1].glowScale = 1.3
           }
           if (previewChs && !previewChs.has(`${book.id}.${ch}`)) nodes[nodes.length - 1].muted = true
+          const pins = pinsByChapter.get(ch)
+          pins?.forEach((pv, pi) => {
+            const th = (pi / pins.length) * Math.PI * 2 - Math.PI / 2
+            // Orbit 11 clears the chapter star's glow + pick proxy, z+4
+            // lifts the pin above the ring plane like verse satellites.
+            push(`browse-pin-${pv.id}`, 'related', `${pv.chapter}:${pv.verse}`, `Pinned — ${pv.bookName} ${pv.chapter}:${pv.verse}`, p.x + Math.cos(th) * 11, p.y + Math.sin(th) * 11, p.z + 4, 16, pv, 'Pinned')
+            const pin = nodes[nodes.length - 1]
+            pin.parentId = `browse-ch-${book.id}-${ch}`
+            pin.tint = warmTint
+            pin.glowScale = 1.5
+          })
         })
       }
     } else if (emberDrill) {
@@ -1941,11 +2022,17 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       // Preview at verse level: verses the route doesn't touch dim — the
       // stops alone carry the glow.
       const previewVerses = activeJourney && !guidedStarted ? new Set(activeJourney.stops.map((s) => s.verseId)) : null
+      // Pinned verses keep a permanent gold card here — without the marker
+      // the pin was invisible at this level and "disappeared" the moment the
+      // selection moved on.
+      const pinnedVerseIds = showPins ? new Set(pins.map((b) => b.verseId)) : new Set<string>()
       browseVerses.forEach((v, i) => {
         const p = vLayout.pts[i]
-        push(`browse-v-${v.id}`, 'stop', `${v.bookName} ${v.chapter}:${v.verse}`, v.text, p.x, p.y, p.z, 36, v, 'Verse')
-        nodes[nodes.length - 1].tint = isVisited(v.id) ? warmTint : coolTint
+        const pinned = pinnedVerseIds.has(v.id)
+        push(`browse-v-${v.id}`, 'stop', `${pinned ? '📌 ' : ''}${v.bookName} ${v.chapter}:${v.verse}`, v.text, p.x, p.y, p.z, 36, v, pinned ? 'Pinned' : 'Verse')
+        nodes[nodes.length - 1].tint = isVisited(v.id) || pinned ? warmTint : coolTint
         if (isVisited(v.id)) nodes[nodes.length - 1].glowScale = 1.35
+        if (pinned) nodes[nodes.length - 1].glowScale = 1.55
         if (previewVerses && !previewVerses.has(v.id)) nodes[nodes.length - 1].muted = true
       })
       // Chapter hop stars in the ring's open slots — "previous" sits one slot
@@ -2000,77 +2087,65 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }
     }
 
-    // ── The beacon ─────────────────────────────────────────────────────
-    // A single warm star hovering off the field's upper edge, named for
-    // the next stop on the path — the next unread book or chapter, the
-    // next journey stop, the way back. Tapping it travels there and the
-    // hop draws a star trail across the sky. noFit keeps it outside the
-    // camera's frame so it floats as a waypoint, not a field star.
-    if (beaconNext) {
-      push('browse-beacon', 'theme', beaconNext.label, beaconNext.detail, 50, 148, -30, 60, undefined, 'Beacon')
-      const bn = nodes[nodes.length - 1]
-      bn.noFit = true
-      bn.glowScale = 1.8
-      bn.tint = theme === 'dark' ? [255, 212, 110] : [172, 110, 20]
-    }
     return { nodes, rings, beams, sunId }
     // Selection only affects the verse-level satellite embers — gating the
     // dep keeps taps at other levels from rebuilding a 1.5k-node layout.
-  }, [browseVersionLevel, browseBook, browseChapter, browseBooks, browseVerses, displayBrowseVersions, showAllVersions, emberSelectionDep, verseById, theme, markedVerseIds, visitedSet, activeJourney, guidedStarted, versionQuery, readVersionIds, emberDrill, readerVersion?.id, beaconNext])
+  }, [browseVersionLevel, browseBook, browseChapter, browseBooks, browseVerses, displayBrowseVersions, showAllVersions, emberSelectionDep, verseById, theme, markedVerseIds, visitedSet, activeJourney, guidedStarted, versionQuery, readVersionIds, emberDrill, readerVersion?.id, pins, showPins])
   const browseNodes = browseLayout.nodes
   const browseRings = browseLayout.rings
   const browseBeams = browseLayout.beams
-  const browseSunId = browseLayout.sunId
+
 
   // Version list: prefer the reader's warmed IndexedDB cache, fall back to a
   // live fetch. Known-broken version ids are filtered out.
+  const applyVersionCatalog = useCallback((
+    items: {
+      id?: number | string
+      name?: string
+      title?: string
+      localized_title?: string
+      abbreviation?: string
+      localized_abbreviation?: string
+      language_tag?: string | null
+    }[],
+  ) => {
+    const seen = new Set<number>()
+    const list = items
+      .map((v) => ({
+        id: Number(v.id),
+        // Catalog entries carry title/localized_title — never a `name`
+        // field, so without these fallbacks every star was labeled by
+        // its abbreviation.
+        name: String(v.name ?? v.localized_title ?? v.title ?? v.abbreviation ?? ''),
+        abbreviation: String(v.abbreviation ?? v.localized_abbreviation ?? v.name ?? ''),
+        language_tag: v.language_tag ? String(v.language_tag) : undefined,
+      }))
+      .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
+      .filter((v) => !seen.has(v.id) && seen.add(v.id))
+      .sort((a, b) => a.abbreviation.localeCompare(b.abbreviation))
+    if (list.length) setBrowseVersions(list)
+  }, [])
   useEffect(() => {
     if (browseVersions.length) return
     let cancelled = false
-    const apply = (
-      items: {
-        id?: number | string
-        name?: string
-        title?: string
-        localized_title?: string
-        abbreviation?: string
-        localized_abbreviation?: string
-        language_tag?: string | null
-      }[],
-    ) => {
-      const seen = new Set<number>()
-      const list = items
-        .map((v) => ({
-          id: Number(v.id),
-          // Catalog entries carry title/localized_title — never a `name`
-          // field, so without these fallbacks every star was labeled by
-          // its abbreviation.
-          name: String(v.name ?? v.localized_title ?? v.title ?? v.abbreviation ?? ''),
-          abbreviation: String(v.abbreviation ?? v.localized_abbreviation ?? v.name ?? ''),
-          language_tag: v.language_tag ? String(v.language_tag) : undefined,
-        }))
-        .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
-        .filter((v) => !seen.has(v.id) && seen.add(v.id))
-        .sort((a, b) => a.abbreviation.localeCompare(b.abbreviation))
-      if (!cancelled && list.length) setBrowseVersions(list)
-    }
-    getCachedData<BibleVersion[]>(ALL_VERSIONS_CACHE_KEY)
-      .then((cached) => {
-        if (cached?.length) {
-          apply(cached)
-          return
-        }
-        // '*' mirrors the reader's wildcard catalog fetch — 'en' alone only
-        // returns ~19 translations.
-        return fetchYouVersionVersions('*')
-          .catch(() => fetchYouVersionVersions())
-          .then(apply)
-      })
+    loadVersionCatalog()
+      .then((items) => { if (!cancelled) applyVersionCatalog(items) })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [browseVersions.length])
+  }, [browseVersions.length, applyVersionCatalog])
+  // When another surface (e.g. the reader) completes a catalog fetch it
+  // refreshes the shared cache — re-read so the sky picks it up live.
+  useEffect(() => {
+    const onUpdated = () => {
+      getCachedData<BibleVersion[]>(ALL_VERSIONS_CACHE_KEY)
+        .then((cached) => { if (cached?.length) applyVersionCatalog(cached) })
+        .catch(() => {})
+    }
+    window.addEventListener(ALL_VERSIONS_CACHE_UPDATED_EVENT, onUpdated)
+    return () => window.removeEventListener(ALL_VERSIONS_CACHE_UPDATED_EVENT, onUpdated)
+  }, [applyVersionCatalog])
 
   const filteredBrowseVersions = useMemo(() => {
     // English first — it's the default reading language; other languages
@@ -2403,6 +2478,25 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     }
     return false
   }
+  // Select a PERSON — their own constellation with the sun star focused —
+  // not just a verse they're attached to. Same dive the card's ✦ Expand
+  // constellation takes; the first story stop supplies the book/chapter
+  // context the ember level renders inside.
+  const openPerson = (id: string) => {
+    setSelectedId(id)
+    setStoryViaCard(false)
+    const c = getCharacter(id)
+    if (!c) return
+    const path = getCharacterPath(c)
+    const v = path.length ? findFirstVerse(path[0]) : undefined
+    if (!v) return
+    diveOriginRef.current = null
+    setBrowseVersionLevel(false)
+    setBrowseBook(v.book)
+    setBrowseChapter(v.chapter)
+    setEmberDrill({ kind: 'per', id })
+    setBrowseSelectedId(`ember-sun-per-${id}`)
+  }
   // Search warp — a result pick behaves like following a linked-verse ember:
   // the current spot goes on the trail, then the camera flies to the verse's
   // position in the constellation, selected with its card and embers open.
@@ -2473,11 +2567,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     return () => window.clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guidedPlaying, activeJourney])
-  const DRILLABLE_BROWSE = /^(browse-(ver|book|ch|chnav|sat-ref|sat-plc|sat-per)-|ember-(v|back|sun)-?)/
+  // Story stops (ember-v-) are deliberately NOT drillable — a tap selects
+  // them in place so the ring survives while you read; Enter ▸ 'Follow
+  // verse' and the card's 'Enter verse field' remain the explicit warps.
+  const DRILLABLE_BROWSE = /^(browse-(ver|book|ch|chnav|sat-ref|sat-plc|sat-per)-|ember-(back|sun)-?)/
   // Camera dive drills a smaller set — linked-verse sats stay explicit-tap
-  // only (a dive shouldn't teleport you across the Bible), but people and
-  // places dive-expand into their own constellations like every other star.
-  const DIVEABLE_BROWSE = /^(browse-(ver|book|ch|chnav)-|ember-v-)/
+  // only (a dive shouldn't teleport you across the Bible), and ember story
+  // stops stay put too: a stray scroll shouldn't yank you out of a story.
+  const DIVEABLE_BROWSE = /^(browse-(ver|book|ch|chnav)-)/
 
   // Live handles for the scene's stable callbacks — the scene memoizes its
   // props, so anything read inside onCameraChange/onHoverNode comes through
@@ -2494,6 +2591,26 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const escapeReadyRef = useRef(true)
   const prevCamDistRef = useRef(Infinity)
   const lastInwardRef = useRef(0)
+  // Latest camera report — feeds the temp view-capture chip (dev tool for
+  // dialing in per-level default angles; destined for developer settings).
+  const lastCamRef = useRef<{
+    distance: number
+    fitDistance: number
+    target: { x: number; y: number; z: number }
+    position?: { x: number; y: number; z: number }
+    fov?: number
+  } | null>(null)
+  const [viewCaptures, setViewCaptures] = useState<
+    { level: string; position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov?: number; distance: number; fitDistance: number }[]
+  >([])
+  const [capOpen, setCapOpen] = useState(false)
+  const captureView = () => {
+    const c = lastCamRef.current
+    if (!c?.position) return
+    const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+    setViewCaptures((l) => [...l, { level, position: c.position!, target: c.target, fov: c.fov, distance: c.distance, fitDistance: c.fitDistance }])
+    setCapOpen(true)
+  }
 
   // Scrolling out past a level's natural framing bounces back up one
   // constellation — the reverse of the dive: verses → chapters → books →
@@ -2524,43 +2641,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       setBrowseSelectedId(null)
     }
   }
-  // Follow the beacon — travel to the next stop it names. 'target' hops
-  // ride the normal drill (passing through that star); the rest are direct
-  // level changes anchored at the beacon so the field collapses into and
-  // unfolds out of the waypoint you followed.
-  const followBeacon = () => {
-    const t = beaconNext
-    if (!t) return
-    if (t.action.kind === 'journey') {
-      diveOriginRef.current = null
-      goJourneyStop(t.action.idx)
-      return
-    }
-    if (t.action.kind === 'back') {
-      browseUp()
-      return
-    }
-    if (t.action.kind === 'target') {
-      drillIntoBrowse(t.action.id)
-      return
-    }
-    const beacon = browseNodes.find((n) => n.id === 'browse-beacon')
-    diveOriginRef.current = beacon ? { x: beacon.x, y: beacon.y, z: beacon.z } : null
-    if (t.action.kind === 'book') {
-      setBrowseBook(t.action.id)
-      setBrowseChapter(null)
-    } else {
-      setBrowseBook(null)
-      setBrowseChapter(null)
-      setBrowseVersionLevel(true)
-    }
-    setBrowseSelectedId(null)
-  }
   const browseUpRef = useRef(browseUp)
   browseUpRef.current = browseUp
 
   const handleSceneCamera = useCallback(
-    (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number } }) => {
+    (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number }; fov?: number }) => {
+      lastCamRef.current = cam
       const prev = prevCamDistRef.current
       prevCamDistRef.current = cam.distance
       const live = browseLiveRef.current
@@ -2666,9 +2752,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     }
     // Drillable stars: first tap focuses (camera bounces in, card offers
     // Enter ▸); a second tap on the same star drills into it. With the
-    // 1-tap toggle on, the first tap dives straight through.
+    // 1-tap toggle on, the first tap dives straight through. Chapter stars
+    // always drill on first tap — focusing them read as a dead click, with
+    // only the zoom-drill finishing what the tap started.
     if (DRILLABLE_BROWSE.test(id)) {
-      if (browseSelectedId === id || tapDrills) drillIntoBrowse(id)
+      if (browseSelectedId === id || tapDrills || id.startsWith('browse-ch-')) drillIntoBrowse(id)
       else {
         setBrowseSelectedId(id)
         // Ember-level verse stops carry a verse — selecting one updates the
@@ -2678,9 +2766,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }
       return
     }
-    // The beacon — a single tap follows it to the next stop on the path.
-    if (id === 'browse-beacon') {
-      followBeacon()
+    // Ember story stops select in place — the card offers the stepper and
+    // the explicit 'Enter verse field' warp. Never a tap-away teleport.
+    if (id.startsWith('ember-v-')) {
+      setBrowseSelectedId(id)
+      const node = browseNodes.find((n) => n.id === id)
+      if (node?.verse) onSelect(node.verse.id)
       return
     }
     if (id.startsWith('browse-region-')) {
@@ -2719,9 +2810,22 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       if (node?.verse) onSelect(node.verse.id)
       return
     }
+    // Chapter-level pin embers dive straight into their verse.
+    if (id.startsWith('browse-pin-')) {
+      const v = verseById.get(id.slice('browse-pin-'.length))
+      if (v) {
+        setBrowseChapter(v.chapter)
+        setBrowseSelectedId(`browse-v-${v.id}`)
+        onSelect(v.id)
+      }
+      return
+    }
 
     const node = displayNodes.find((n) => n.id === id)
     if (!node) return
+    // Every label click travels: selecting the star fires the camera's
+    // focus flight to it, whatever kind it is.
+    setBrowseSelectedId(id)
     if ((node.kind === 'related' || node.kind === 'center') && node.verse) {
       onSelect(node.verse.id)
       return
@@ -2757,18 +2861,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     origin: { x: number; y: number; z: number }
     mode: 'dive' | 'surface'
     key: number
+    holdMs?: number
   } | null>(null)
-  // Star trails drawn in the sky — every hop between spaces leaves a
-  // luminous arc from where the journey began to the new field's sun. A
-  // handful linger and gutter out; your path stays written overhead.
-  const [skyArcs, setSkyArcs] = useState<{ id: number; points: { x: number; y: number; z: number }[]; born: number }[]>([])
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      const now = Date.now()
-      setSkyArcs((prev) => (prev.some((a) => now - a.born > 40000) ? prev.filter((a) => now - a.born <= 40000) : prev))
-    }, 5000)
-    return () => window.clearInterval(t)
-  }, [])
+  // Versions → books gets a burst of light on top of the fly-through — the
+  // cross blooms white and clears onto the testament rings. Keyed so a
+  // back-and-forth re-fires it; reduced-motion skips it entirely.
+  const [diveFlash, setDiveFlash] = useState<number | null>(null)
   useEffect(() => {
     const prevNodes = prevNodesRef.current
     const prevDepth = depthRef.current
@@ -2786,49 +2884,44 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       const n = Math.max(1, displayNodes.length)
       origin = { x: x / n, y: y / n, z: z / n }
     }
-    // The trail arc: a lifted quadratic bezier from the departure point to
-    // the new constellation's sun — the hop sketched across the sky. Fields
-    // with no sun (books, versions) land the arc on the departing anchor's
-    // twin: surfacing chapters → books ends on the book star you left.
-    const sun = browseSunId ? displayNodes.find((n) => n.id === browseSunId) : undefined
-    let to = sun ? { x: sun.x, y: sun.y, z: sun.z } : null
-    if (!to) {
-      const prevAnchor = prevNodes.find((n) => n.id.startsWith('browse-sun-') || n.id.startsWith('browse-cc-'))
-      let twin: string | null = null
-      if (prevAnchor?.id.startsWith('browse-sun-')) twin = `browse-book-${prevAnchor.id.slice('browse-sun-'.length)}`
-      else if (prevAnchor?.id.startsWith('browse-cc-')) {
-        const [b, ch] = prevAnchor.id.slice('browse-cc-'.length).split('-')
-        twin = `browse-ch-${b}-${ch}`
-      }
-      const t = twin ? displayNodes.find((n) => n.id === twin) : undefined
-      if (t) to = { x: t.x, y: t.y, z: t.z }
+    const mode = browseDepth > prevDepth ? 'dive' : 'surface'
+    // Dives hold the unfold ~450ms — the departing field streams past and
+    // the portal glow peaks first, so the new constellation spreads to its
+    // slots as the camera arrives instead of finishing mid-flight behind
+    // the warp. Surfaces unfold immediately (the collapse is the cover).
+    setFlyThrough({ out: prevNodes, origin, mode, key: Date.now(), holdMs: mode === 'dive' ? 450 : 0 })
+    if (
+      prevDepth === 0 &&
+      browseDepth === 1 &&
+      !(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    ) {
+      setDiveFlash(Date.now())
     }
-    const span = to ? Math.hypot(to.x - origin.x, to.y - origin.y, to.z - origin.z) : 0
-    if (to && span > 4) {
-      const ctrl = {
-        x: (origin.x + to.x) / 2,
-        y: Math.max(origin.y, to.y) + 60 + span * 0.28,
-        z: (origin.z + to.z) / 2 - 60 - span * 0.15,
-      }
-      const pts: { x: number; y: number; z: number }[] = []
-      for (let i = 0; i <= 90; i++) {
-        const u = i / 90
-        const w = 1 - u
-        pts.push({
-          x: w * w * origin.x + 2 * w * u * ctrl.x + u * u * to.x,
-          y: w * w * origin.y + 2 * w * u * ctrl.y + u * u * to.y,
-          z: w * w * origin.z + 2 * w * u * ctrl.z + u * u * to.z,
-        })
-      }
-      setSkyArcs((prev) => [...prev.slice(-6), { id: Date.now() + Math.random(), points: pts, born: Date.now() }])
-    }
-    setFlyThrough({ out: prevNodes, origin, mode: browseDepth > prevDepth ? 'dive' : 'surface', key: Date.now() })
-  }, [displayNodes, browseDepth, browseSunId])
+  }, [displayNodes, browseDepth])
   useEffect(() => {
     if (!flyThrough) return
     const t = window.setTimeout(() => setFlyThrough(null), 2000)
     return () => window.clearTimeout(t)
   }, [flyThrough])
+  // Header search → dive: jump straight to the hit verse's star through
+  // the same depth pipeline a tap takes — level change triggers the
+  // fly-through, the selection triggers the camera's focus flight.
+  useEffect(() => {
+    if (!navTarget) return
+    if (navTarget.personId) {
+      openPerson(navTarget.personId)
+      return
+    }
+    if (!navTarget.verseId) return
+    const v = verseById.get(navTarget.verseId)
+    if (!v) return
+    setBrowseVersionLevel(false)
+    setBrowseBook(v.book)
+    setBrowseChapter(v.chapter)
+    setEmberDrill(null)
+    setBrowseSelectedId(`browse-v-${v.id}`)
+    setIndexOpen(null)
+  }, [navTarget, verseById])
   // 'pair' edges are decorative only — family links between adjacent cross
   // arms (curated cross) plus the live compare link. Never spawns neighbor
   // chips.
@@ -2951,48 +3044,9 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         .filter((p): p is { x: number; y: number; z: number } => !!p)
     }
     if (pts.length < 2) return undefined
-    const paths = [{ id: 'browse-trail', points: pts, color, opacity: 0.9, style: 'dust' as const }]
-
-    // Deep spans — the other levels' stretches of the same trail, drawn
-    // behind the current plane at increasing depth. The session path thus
-    // reads as a single 3D dust trail descending version → book →
-    // chapter → verse, faint wherever it isn't the current floor.
-    const cache = posCacheRef.current
-    const curDepth = browseVersionLevel ? 0 : !browseBook ? 1 : browseChapter === null ? 2 : 3
-    const others = [0, 1, 2, 3].filter((d) => d !== curDepth).sort((a, b) => Math.abs(a - curDepth) - Math.abs(b - curDepth) || b - a)
-    const depthOfNode = (id: string) => (id.startsWith('browse-ver-') ? 0 : id.startsWith('browse-book-') || id.startsWith('browse-region-') ? 1 : id.startsWith('browse-ch') ? 2 : 3)
-    others.forEach((d, i) => {
-      const zOff = -55 * (i + 1)
-      const anchor = (e: string): string | undefined => {
-        if (d === 0) return e.startsWith('ver:') ? `browse-ver-${e.slice(4)}` : undefined
-        if (d === 1) {
-          if (e.startsWith('book:')) return `browse-book-${e.slice(5)}`
-          if (e.startsWith('ch:')) return `browse-book-${e.slice(3).split('.')[0]}`
-          if (e.startsWith('v:')) return `browse-book-${e.slice(2).split('.')[0]}`
-          return undefined
-        }
-        if (d === 2) {
-          if (e.startsWith('ch:')) { const [b, ch] = e.slice(3).split('.'); return `browse-ch-${b}-${ch}` }
-          if (e.startsWith('v:')) { const [b, ch] = e.slice(2).split('.'); return `browse-ch-${b}-${ch}` }
-          return undefined
-        }
-        if (e.startsWith('v:')) return `browse-v-${e.slice(2)}`
-        if (e.startsWith('ember:')) return e.slice(6)
-        return undefined
-      }
-      let span: { x: number; y: number; z: number }[] = []
-      for (const e of pathOrder) {
-        const nid = anchor(e)
-        if (!nid) continue
-        const p = cache.get(nid) ?? emberTrailRef.current.get(nid)
-        if (p) span.push({ x: p.x, y: p.y, z: p.z + zOff })
-      }
-      span = collapse(span)
-      if (span.length >= 2) {
-        paths.push({ id: `browse-trail-deep-${d}`, points: arcLift(span), color, opacity: 0.34, style: 'dust' as const })
-      }
-    })
-    return paths
+    // Only the current level's stretch — echoing other levels' spans behind
+    // the plane read as stray wiring, not depth.
+    return [{ id: 'browse-trail', points: pts, color, opacity: 0.9, style: 'dust' as const, comet: true }]
   }, [browseNodes, pathOrder, theme, browseVersionLevel, browseBook, browseChapter])
 
   // Ghost dust of the other levels — every star ever laid out, faintly
@@ -3016,6 +3070,127 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     return out
   }, [browseNodes, browseVersionLevel, browseBook, browseChapter])
 
+  // The trail menu's one unified list — footsteps, marks, and pins merged
+  // into a single sortable collection. Each item knows how to fly to its
+  // star and how to remove itself; sort modes: Recent (wall-clock),
+  // Scripture (canonical order), Grouped (kind, then recency).
+  const trailItems = useMemo(() => {
+    const canonOf = (vid: string) => {
+      const [b, ch, v] = vid.split('.')
+      const bi = browseBooks.findIndex((x) => x.id === b)
+      return (bi < 0 ? 999 : bi) * 1e6 + Number(ch) * 1e3 + Number(v)
+    }
+    const items: {
+      key: string
+      kind: 'footstep' | 'mark' | 'pin'
+      icon: string
+      label: string
+      tag?: string
+      at: number
+      canon: number
+      ember?: boolean
+      reachable: boolean
+      fly: () => void
+      remove?: () => void
+      removeLabel?: string
+    }[] = []
+    visitOrder.forEach((vid, i) => {
+      const at = visitTimesRef.current.get(vid) ?? i
+      if (vid.startsWith('ember:')) {
+        const nodeId = vid.slice('ember:'.length)
+        const en = browseNodes.find((n) => n.id === nodeId)
+        const stored = emberTrailRef.current.get(nodeId)
+        const label = en?.label ?? stored?.label ?? nodeId.replace(/^browse-sat-(per|plc|ref)-/, '')
+        const refVerse = !en && nodeId.startsWith('browse-sat-ref-')
+          ? verseById.get(nodeId.slice('browse-sat-ref-'.length))
+          : undefined
+        items.push({
+          key: `fs-${vid}`,
+          kind: 'footstep',
+          icon: '✦',
+          label,
+          tag: en?.kindLabel ?? stored?.kindLabel ?? 'step',
+          at,
+          canon: refVerse ? canonOf(refVerse.id) : Number.MAX_SAFE_INTEGER,
+          ember: true,
+          reachable: !!en || !!refVerse,
+          fly: () => {
+            if (en) setBrowseSelectedId(nodeId)
+            else if (refVerse) warpToVerse(refVerse)
+          },
+          remove: () => removeVisit(vid),
+          removeLabel: `Remove ${label} from trail`,
+        })
+      } else {
+        const v = verseById.get(vid)
+        items.push({
+          key: `fs-${vid}`,
+          kind: 'footstep',
+          icon: '·',
+          label: v ? `${v.bookName} ${v.chapter}:${v.verse}` : vid,
+          tag: 'step',
+          at,
+          canon: canonOf(vid),
+          reachable: !!v,
+          fly: () => {
+            const vv = verseById.get(vid)
+            if (vv) warpToVerse(vv)
+          },
+          remove: () => removeVisit(vid),
+          removeLabel: `Remove ${v ? `${v.bookName} ${v.chapter}:${v.verse}` : vid} from trail`,
+        })
+      }
+    })
+    journeyStops.forEach((s) => {
+      const kinds = [...s.kinds]
+      const ref = `${s.verse.bookName} ${s.verse.chapter}:${s.verse.verse}`
+      items.push({
+        key: `mk-${s.verse.id}`,
+        kind: 'mark',
+        icon: '✦',
+        label: ref,
+        tag: kinds.join(' · '),
+        at: s.at,
+        canon: canonOf(s.verse.id),
+        reachable: true,
+        fly: () => warpToVerse(s.verse),
+        remove: onRemoveMarks
+          ? () => {
+              if (window.confirm(`Remove ${kinds.join(', ')} on ${ref}?`)) onRemoveMarks(s.verse.id)
+            }
+          : undefined,
+        removeLabel: `Remove ${kinds.join(', ')} on ${ref}`,
+      })
+    })
+    pins.forEach((p) => {
+      const v = verseById.get(p.verseId)
+      const label = v ? `${v.bookName} ${v.chapter}:${v.verse}` : p.verseId
+      items.push({
+        key: `pn-${p.id}`,
+        kind: 'pin',
+        icon: '📌',
+        label,
+        tag: 'pin',
+        at: Date.parse(p.createdAt) || 0,
+        canon: canonOf(p.verseId),
+        reachable: !!v,
+        fly: () => {
+          if (v) warpToVerse(v)
+        },
+        remove: () => {
+          removePin(p.verseId)
+          setPins(getPins())
+        },
+        removeLabel: `Unpin ${label}`,
+      })
+    })
+    const kindRank: Record<string, number> = { footstep: 0, mark: 1, pin: 2 }
+    if (trailSort === 'scripture') items.sort((a, b) => a.canon - b.canon || b.at - a.at)
+    else if (trailSort === 'kind') items.sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || b.at - a.at)
+    else items.sort((a, b) => b.at - a.at)
+    return items
+  }, [visitOrder, journeyStops, pins, browseNodes, browseBooks, verseById, trailSort, onRemoveMarks])
+
   // Personal trail — every bookmark, note, memory, and highlight becomes star
   // dust threading through its verse (in mark order), with a tag over each
   // stop naming the events left there. Warm amber so it reads as yours,
@@ -3030,8 +3205,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return `browse-v-${verseId}`
     }
     const pts: { x: number; y: number; z: number }[] = []
-    const stops: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean }[] = []
-    const anchored = new Map<string, number>()
+    const stops: { x: number; y: number; z: number; tag: string; marker?: string; active?: boolean; weight?: number }[] = []
     let last: { x: number; y: number; z: number } | null = null
     // At the book/chapter levels marks sort canonically — the dust flows
     // through the canon instead of zigzagging in mark order across the map.
@@ -3041,21 +3215,69 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return browseBooks.findIndex((x) => x.id === b) * 1e6 + Number(ch) * 1e3 + Number(v)
     }
     const orderedStops = browseChapter === null ? [...journeyStops].sort((a, b) => canonIdx(a.verse.id) - canonIdx(b.verse.id)) : journeyStops
+    // Marks sharing an anchor star collapse into ONE ember instead of
+    // stacking into a column — weight scales its glow, the tag tallies them.
+    const groups = new Map<string, { n: NetworkNode; kinds: Set<string>; at: number; latest: number; count: number }>()
+    const order: string[] = []
     for (const s of orderedStops) {
       const id = anchorId(s.verse.id)
       const n = id ? byId.get(id) : undefined
       if (!n) continue
-      const dup = anchored.get(n.id) ?? 0
-      anchored.set(n.id, dup + 1)
+      const g = groups.get(n.id)
+      if (!g) {
+        groups.set(n.id, { n, kinds: new Set(s.kinds), at: s.at, latest: s.at, count: 1 })
+        order.push(n.id)
+      } else {
+        s.kinds.forEach((k) => g.kinds.add(k))
+        g.at = Math.min(g.at, s.at)
+        g.latest = Math.max(g.latest, s.at)
+        g.count += 1
+      }
+    }
+    // Recency heat — the freshest mark's timestamp per star, normalized
+    // 0.2..1 so the oldest stops read as ash, never dead.
+    const latests = order.map((id) => groups.get(id)!.latest)
+    const hMin = Math.min(...latests)
+    const hMax = Math.max(...latests)
+    const heatOf = (id: string) => (hMax > hMin ? 0.2 + 0.8 * ((groups.get(id)!.latest - hMin) / (hMax - hMin)) : 1)
+    const heat: number[] = []
+    for (const id of order) {
+      const g = groups.get(id)!
+      const n = g.n
       if (!last || last.x !== n.x || last.y !== n.y || last.z !== n.z) {
         pts.push({ x: n.x, y: n.y, z: n.z })
+        heat.push(heatOf(id))
         last = { x: n.x, y: n.y, z: n.z }
       }
-      stops.push({ x: n.x, y: n.y, z: n.z + dup * 2.4, tag: markTag(s.kinds, s.at), marker: markGlyph(s.kinds) })
+      stops.push({
+        x: n.x,
+        y: n.y,
+        z: n.z,
+        tag: `${markTag(g.kinds, g.at)}${g.count > 1 ? ` · ${g.count} marks` : ''}`,
+        marker: markGlyph(g.kinds),
+        weight: g.count,
+      })
+      // Spark-shower — above verse level each marked star hides marks one
+      // level down; a faint scatter of micro-embers inside its glow hints
+      // at the buried depth without cross-level wiring.
+      if (browseChapter === null && g.count > 1) {
+        const sparks = Math.min(6, 1 + Math.round(Math.log2(g.count)))
+        for (let k = 0; k < sparks; k++) {
+          const sa = k * 2.399 + g.count
+          const sr = 7 + k * 1.8 + (g.count % 3)
+          stops.push({
+            x: n.x + Math.cos(sa) * sr,
+            y: n.y + Math.sin(sa) * sr,
+            z: n.z + ((k * 37) % 5) - 2,
+            tag: '',
+            weight: 0.4,
+          })
+        }
+      }
     }
     if (!pts.length) return undefined
     const color = SCENE_PALETTE[theme].nodeColors.userWaypoint as [number, number, number]
-    return [{ id: 'personal-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, stops }]
+    return [{ id: 'personal-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, heat, stops }]
   }, [browseNodes, journeyStops, theme, browseVersionLevel, browseBook, browseChapter, browseBooks])
 
   // Guided-journey trail — the prefab'd route of the active tour (Life of
@@ -3093,16 +3315,23 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       const dup = n ? (anchored.get(n.id) ?? 0) : 0
       if (n) anchored.set(n.id, dup + 1)
       // Same anchor twice in a row collapses the dust segment — skip the
-      // point but keep the tag, stacked above the earlier ones.
+      // point but keep the tag.
       if (!last || last.x !== p.x || last.y !== p.y || last.z !== p.z) {
         pts.push(p)
         last = p
       }
-      stops.push({ x: p.x, y: p.y, z: p.z + dup * 2.4, tag: s.label, marker: `${i + 1}`, active: i === guidedIndex })
+      // Stops sharing a star orbit it in a little ember ring (golden-angle
+      // scatter) instead of stacking into a vertical column.
+      const oa = dup * 2.399
+      const or = dup ? 5 + dup * 1.5 : 0
+      stops.push({ x: p.x + Math.cos(oa) * or, y: p.y + Math.sin(oa) * or, z: p.z, tag: s.label, marker: `${i + 1}`, active: i === guidedIndex })
     })
     if (!pts.length) return undefined
     const color = (theme === 'light' ? [100, 75, 180] : [175, 155, 240]) as [number, number, number]
-    return [{ id: 'guided-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, stops }]
+    // Narrative hue drift — the route warms from violet toward gold as the
+    // story progresses to its last stop.
+    const colorEnd = (theme === 'light' ? [170, 130, 40] : [235, 195, 110]) as [number, number, number]
+    return [{ id: 'guided-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, colorEnd, stops }]
   }, [browseNodes, activeJourney, theme, browseVersionLevel, browseBook, browseChapter, guidedIndex])
 
   // While a guided journey is live its violet dust owns the field — session
@@ -3134,7 +3363,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                 onTogglePlay={() => setIsPlaying((p) => !p)}
                 onNext={() => setActiveStopIndex((i) => Math.min(stops.length - 1, i + 1))}
                 onStopIndex={setActiveStopIndex}
-                onOpenVerse={onSelect}
+                onOpenVerse={(verseId) => {
+                  const v = verseById.get(verseId)
+                  if (v) warpToVerse(v)
+                }}
               />
             </div>
           )
@@ -3225,12 +3457,50 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       if ((node.id.startsWith('browse-v-') || node.id.startsWith('ember-v-')) && node.verse) {
         // The detail line truncates at 90 chars — card shows the full text
         // plus device-voice playback.
+        const v = node.verse
+        const isEmberStop = node.id.startsWith('ember-v-')
+        const stopIdx = isEmberStop ? emberStoryStops.indexOf(v.id) : -1
+        const gotoStop = (i: number) => {
+          const nv = verseById.get(emberStoryStops[i])
+          if (!nv) return
+          // Selecting the next star flies the camera to it — the story hops
+          // along the ring instead of teleporting out of the constellation.
+          setBrowseSelectedId(`ember-v-${nv.id}`)
+          onSelect(nv.id)
+        }
         return (
           <div onClick={(e) => e.stopPropagation()}>
-            <p className="star-card-detail" style={{ marginTop: '0.4rem' }}>{node.verse.text}</p>
+            <p className="star-card-detail" style={{ marginTop: '0.4rem' }}>{v.text}</p>
             <div style={{ marginTop: '0.5rem' }}>
-              <SpeakButton text={node.verse.text} label={`${node.verse.bookName} ${node.verse.chapter}:${node.verse.verse}`} />
+              <SpeakButton text={v.text} label={`${v.bookName} ${v.chapter}:${v.verse}`} />
             </div>
+            {stopIdx >= 0 && emberStoryStops.length > 1 && (
+              <div className="ember-story-stepper">
+                <button type="button" disabled={stopIdx === 0} onClick={() => gotoStop(stopIdx - 1)} aria-label="Previous story stop">
+                  ‹
+                </button>
+                <span>
+                  {stopIdx + 1} / {emberStoryStops.length}
+                </span>
+                <button type="button" disabled={stopIdx === emberStoryStops.length - 1} onClick={() => gotoStop(stopIdx + 1)} aria-label="Next story stop">
+                  ›
+                </button>
+              </div>
+            )}
+            {isEmberStop && (
+              <button
+                type="button"
+                className="star-card-read"
+                style={{ marginTop: '0.5rem' }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const full = verseById.get(v.id)
+                  if (full) warpToVerse(full)
+                }}
+              >
+                Enter verse field ▸
+              </button>
+            )}
           </div>
         )
       }
@@ -3254,7 +3524,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         />
       )
     },
-    [displayBrowseVersions, compareBaseId, pinnedIds, storyInCard, selectedId, selectedCharacter, stops, activeStopIndex, isPlaying, onSelect, onOpenPlaceOnMap, verseById, theme],
+    [displayBrowseVersions, compareBaseId, pinnedIds, storyInCard, selectedId, selectedCharacter, stops, activeStopIndex, isPlaying, onSelect, onOpenPlaceOnMap, verseById, theme, emberStoryStops],
   )
 
   const sortedMemories = useMemo(
@@ -3313,6 +3583,32 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     setShowMemoryForm(false)
   }
 
+  // Selected person — a sibling star-card docked in the right-side stack,
+  // under any open verse cards. Memoized: the scene is prop-memo'd, so a
+  // fresh element each render would re-run the constellation.
+  const personCard = useMemo(() => {
+    if (!selectedCharacter || storyInCard) return null
+    return (
+      <PersonDockCard
+        character={selectedCharacter}
+        stops={stops}
+        activeStopIndex={activeStopIndex}
+        isPlaying={isPlaying}
+        theme={theme}
+        onPrev={() => setActiveStopIndex((i) => Math.max(0, i - 1))}
+        onTogglePlay={() => setIsPlaying((p) => !p)}
+        onNext={() => setActiveStopIndex((i) => Math.min(stops.length - 1, i + 1))}
+        onStopIndex={setActiveStopIndex}
+        onOpenVerse={(verseId) => {
+          const v = verseById.get(verseId)
+          if (v) warpToVerse(v)
+        }}
+        onClose={() => { setSelectedId(null); setStoryViaCard(false) }}
+      />
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCharacter, storyInCard, stops, activeStopIndex, isPlaying, theme, verseById])
+
   return (
     <div className="panel wayfinder-stage">
       <aside className={`wayfinder-dock${dockOpen ? ' open' : ''}`}>
@@ -3351,7 +3647,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                   <button
                     key={character.id}
                     className="bubble-list-item"
-                    onClick={() => { setSelectedId(character.id); setStoryViaCard(false) }}
+                    onClick={() => openPerson(character.id)}
                     style={{ textAlign: 'left' }}
                   >
                     <span>{character.name}</span>
@@ -3365,13 +3661,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     <button
                       key={character.id}
                       className="bubble-list-item"
-                      onClick={() => {
-                        setSelectedId(character.id)
-                        setStoryViaCard(false)
-                        const path = getCharacterPath(character)
-                        const v = path.length ? findFirstVerse(path[0]) : undefined
-                        if (v) warpToVerse(v)
-                      }}
+                      onClick={() => openPerson(character.id)}
                       style={{ textAlign: 'left' }}
                     >
                       <span>{character.name}</span>
@@ -3503,7 +3793,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
             {showMemoryForm && selectedVerse && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0.5rem 0' }}>
                 <select value={memoryType} onChange={(e) => setMemoryType(e.target.value as MemoryType)} style={{ padding: '0.35rem' }}>
-                  {(['note', 'prayer', 'highlight', 'photo', 'bookmark'] as MemoryType[]).map((type) => (
+                  {(['note', 'prayer', 'photo', 'bookmark'] as MemoryType[]).map((type) => (
                     <option key={type} value={type}>{MEMORY_TYPE_LABELS[type]}</option>
                   ))}
                 </select>
@@ -4003,12 +4293,13 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
           >
             {tapDrills ? '1-tap' : '2-tap'}
           </button>
-          {(visitOrder.length > 0 || journeyStops.length > 0) && (
-            <div className="browse-version-wrap">
+
+          {(visitOrder.length > 0 || journeyStops.length > 0 || pins.length > 0) && (
+            <div className="browse-version-wrap" onPointerDown={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 className={`wf-toggle${trailMenuOpen ? ' active' : ''}`}
-                title="Trails — footsteps, marks, and saved paths"
+                title="Trails — steps, marks, and saved paths"
                 aria-expanded={trailMenuOpen}
                 onClick={() => setTrailMenuOpen((o) => !o)}
               >
@@ -4020,11 +4311,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     <button
                       type="button"
                       className={`trail-menu-toggle${showSessionTrail ? ' on' : ''}`}
-                      title="Pale-blue dust — verses you've visited this session. Session footsteps clear when the session ends or when you remove them here."
+                      title="Pale-blue dust — verses you've visited this session. Session steps clear when the session ends or when you remove them here."
                       onClick={() => setShowSessionTrail((s) => !s)}
                     >
                       <span className="trail-dot" style={{ background: '#b9cdf5' }} />
-                      Footsteps{visitOrder.length ? ` · ${visitOrder.length}` : ''}
+                      Steps{visitOrder.length ? ` · ${visitOrder.length}` : ''}
                     </button>
                     <button
                       type="button"
@@ -4035,86 +4326,64 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                       <span className="trail-dot" style={{ background: '#e8a04c' }} />
                       Marks{journeyStops.length ? ` · ${journeyStops.length}` : ''}
                     </button>
+                    <button
+                      type="button"
+                      className={`trail-menu-toggle${showPins ? ' on' : ''}`}
+                      title="Gold pins — verse anchors you've pinned in the constellation. Pins aren't marks; hiding them never unpins."
+                      onClick={() => setShowPins((s) => !s)}
+                    >
+                      <span className="trail-dot" style={{ background: '#ffd668' }} />
+                      Pins{pins.length ? ` · ${pins.length}` : ''}
+                    </button>
+                  </div>
+                  <div className="trail-menu-sort">
+                    <span className="trail-menu-sort-label">Sort</span>
+                    <div className="trail-menu-sort-opts">
+                      {(['recent', 'scripture', 'kind'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`trail-menu-sort-opt${trailSort === m ? ' on' : ''}`}
+                          onClick={() => setTrailSort(m)}
+                        >
+                          {m === 'recent' ? 'Recent' : m === 'scripture' ? 'Scripture' : 'Grouped'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <p className="trail-menu-note">
-                    Footsteps are this session's wandering; marks are your saved bookmarks, notes &amp; memories.
+                    Steps are this session's wandering; marks are your saved bookmarks, notes &amp; memories; pins are your constellation anchors.
                   </p>
-                  {visitOrder.length > 0 && (
+                  {trailItems.length > 0 && (
                     <div className="browse-version-list trail-menu-list">
-                      {visitOrder.map((vid) => {
-                        if (vid.startsWith('ember:')) {
-                          const nodeId = vid.slice('ember:'.length)
-                          const en = browseNodes.find((n) => n.id === nodeId)
-                          const stored = emberTrailRef.current.get(nodeId)
-                          const label = en?.label ?? stored?.label ?? nodeId.replace(/^browse-sat-(per|plc|ref)-/, '')
-                          const kindLabel = en?.kindLabel ?? stored?.kindLabel
-                          // Linked-verse embers can be revisited even after
-                          // their field collapsed — fly to the verse itself.
-                          const refVerse = !en && nodeId.startsWith('browse-sat-ref-')
-                            ? verseById.get(nodeId.slice('browse-sat-ref-'.length))
-                            : undefined
-                          const reachable = !!en || !!refVerse
-                          return (
-                            <div key={vid} className="trail-menu-stop ember">
-                              <button
-                                type="button"
-                                className="trail-menu-stop-label"
-                                disabled={!reachable}
-                                title={
-                                  en
-                                    ? `Focus ${kindLabel ?? 'ember'} ${label}`
-                                    : refVerse
-                                      ? `Fly to ${refVerse.bookName} ${refVerse.chapter}:${refVerse.verse}`
-                                      : `${label} — left the field`
-                                }
-                                onClick={() => {
-                                  if (en) setBrowseSelectedId(nodeId)
-                                  else if (refVerse) warpToVerse(refVerse)
-                                  setTrailMenuOpen(false)
-                                }}
-                              >
-                                ✦ {label}
-                                {kindLabel && <small className="trail-menu-kind">{kindLabel}</small>}
-                              </button>
-                              <button
-                                type="button"
-                                className="trail-menu-stop-del"
-                                aria-label={`Remove ${label} from trail`}
-                                title="Remove this stop"
-                                onClick={() => removeVisit(vid)}
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          )
-                        }
-                        const v = verseById.get(vid)
-                        return (
-                          <div key={vid} className="trail-menu-stop">
-                            <button
-                              type="button"
-                              className="trail-menu-stop-label"
-                              title={`Fly to ${v ? `${v.bookName} ${v.chapter}:${v.verse}` : vid}`}
-                              onClick={() => {
-                                const vv = verseById.get(vid)
-                                if (vv) warpToVerse(vv)
-                                setTrailMenuOpen(false)
-                              }}
-                            >
-                              {v ? `${v.bookName} ${v.chapter}:${v.verse}` : vid}
-                            </button>
+                      {trailItems.map((item) => (
+                        <div key={item.key} className={`trail-menu-stop${item.ember ? ' ember' : ''}`}>
+                          <button
+                            type="button"
+                            className="trail-menu-stop-label"
+                            disabled={!item.reachable}
+                            title={item.reachable ? `Fly to ${item.label}` : `${item.label} — left the field`}
+                            onClick={() => {
+                              item.fly()
+                              setTrailMenuOpen(false)
+                            }}
+                          >
+                            {item.icon} {item.label}
+                            {item.tag && <small className="trail-menu-kind">{item.tag}</small>}
+                          </button>
+                          {item.remove && (
                             <button
                               type="button"
                               className="trail-menu-stop-del"
-                              aria-label={`Remove ${v ? `${v.bookName} ${v.chapter}:${v.verse}` : vid} from trail`}
-                              title="Remove this stop"
-                              onClick={() => removeVisit(vid)}
+                              aria-label={item.removeLabel}
+                              title={item.kind === 'pin' ? 'Remove this pin' : item.kind === 'mark' ? 'Remove this mark' : 'Remove this stop'}
+                              onClick={item.remove}
                             >
                               ✕
                             </button>
-                          </div>
-                        )
-                      })}
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                   <div className="trail-menu-actions">
@@ -4139,7 +4408,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                         type="button"
                         className="trail-menu-action"
                         disabled={visitOrder.length < 2}
-                        title={visitOrder.length < 2 ? 'Visit at least two verses to save a path' : 'Save your footsteps as a named path'}
+                        title={visitOrder.length < 2 ? 'Visit at least two verses to save a path' : 'Save your steps as a named path'}
                         onClick={() => setPathNameOpen(true)}
                       >
                         Save path
@@ -4155,6 +4424,19 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                       }}
                     >
                       Clear all
+                    </button>
+                    <button
+                      type="button"
+                      className="trail-menu-action danger"
+                      disabled={pins.length === 0}
+                      onClick={() => {
+                        if (window.confirm(`Remove all ${pins.length} pinned verse${pins.length === 1 ? '' : 's'}?`)) {
+                          clearPins()
+                          setPins([])
+                        }
+                      }}
+                    >
+                      Clear pins
                     </button>
                   </div>
                 </div>
@@ -4209,10 +4491,16 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     rings={browseRings}
                     beams={browseBeams}
                     place={browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : 'verses'}
+                    viewTune={
+                      LEVEL_VIEW_TUNE[
+                        browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+                      ]
+                    }
                     ghosts={browseGhosts}
                     transition={flyThrough}
-                    skyTrails={skyArcs}
+                    dockExtra={personCard}
                     theme={theme}
+                    userId={userId}
                   />
                   {!activeJourney && (
                     <div className={`browse-rail${indexOpen ? ' index-open' : ''}`}>
@@ -4568,6 +4856,16 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                   )}
                 </div>
               </Suspense>
+              {diveFlash && (
+                <div
+                  key={diveFlash}
+                  className="wf-dive-flash"
+                  aria-hidden="true"
+                  onAnimationEnd={(e) => {
+                    if (e.target === e.currentTarget) setDiveFlash(null)
+                  }}
+                />
+              )}
               {ctxMenu && (
                 <div className="wf-ctx-menu" style={{ top: ctxMenu.y, left: ctxMenu.x }} onPointerDown={(e) => e.stopPropagation()}>
                   <div className="wf-ctx-ref">{ctxMenu.label}</div>
@@ -4602,6 +4900,25 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                         }}
                       >
                         Open in Reader
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          togglePin(ctxMenu.verseId!)
+                          setPins(getPins())
+                          setCtxMenu(null)
+                        }}
+                      >
+                        {pins.some((p) => p.verseId === ctxMenu.verseId) ? 'Unpin verse' : 'Pin verse'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onToggleBookmark?.(ctxMenu.verseId!)
+                          setCtxMenu(null)
+                        }}
+                      >
+                        {bookmarks.some((b) => b.verseId === ctxMenu.verseId) ? 'Remove bookmark' : 'Bookmark verse'}
                       </button>
                       <button
                         type="button"
@@ -4641,23 +4958,53 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                   </button>
                 </div>
               )}
+              {/* Temp dev tool — position the camera at the view you want as
+                  a level's default, tap 📸, and the capture list can be copied
+                  out. Moves into developer settings later. */}
+              <div className="wf-viewcap">
+                <button
+                  type="button"
+                  className="wf-viewcap-btn"
+                  onClick={captureView}
+                  title="Capture the current camera view for this level"
+                >
+                  📸 {viewCaptures.length > 0 ? viewCaptures.length : 'view'}
+                </button>
+                {capOpen && viewCaptures.length > 0 && (
+                  <div className="wf-viewcap-panel">
+                    <div className="wf-viewcap-head">
+                      <b>View captures</b>
+                      <button type="button" onClick={() => setCapOpen(false)}>✕</button>
+                    </div>
+                    <div className="wf-viewcap-list">
+                      {viewCaptures.map((c, i) => (
+                        <div key={i} className="wf-viewcap-row">
+                          <b>{c.level}</b>
+                          {` pos(${c.position.x.toFixed(1)}, ${c.position.y.toFixed(1)}, ${c.position.z.toFixed(1)}) tgt(${c.target.x.toFixed(1)}, ${c.target.y.toFixed(1)}, ${c.target.z.toFixed(1)}) fov ${c.fov?.toFixed(0) ?? '—'} dist ${c.distance.toFixed(0)} fit ${c.fitDistance.toFixed(0)}`}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="wf-viewcap-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            void navigator.clipboard?.writeText(JSON.stringify(viewCaptures, null, 2))
+                          } catch {
+                            /* clipboard unavailable */
+                          }
+                        }}
+                      >
+                        Copy JSON
+                      </button>
+                      <button type="button" onClick={() => setViewCaptures([])}>Clear</button>
+                    </div>
+                  </div>
+                )}
+              </div>
       </div>
 
-          {selectedCharacter && !storyInCard && (
-            <PersonDockCard
-              character={selectedCharacter}
-              stops={stops}
-              activeStopIndex={activeStopIndex}
-              isPlaying={isPlaying}
-              theme={theme}
-              onPrev={() => setActiveStopIndex((i) => Math.max(0, i - 1))}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
-              onNext={() => setActiveStopIndex((i) => Math.min(stops.length - 1, i + 1))}
-              onStopIndex={setActiveStopIndex}
-              onOpenVerse={onSelect}
-              onClose={() => { setSelectedId(null); setStoryViaCard(false) }}
-            />
-          )}
+
     </div>
   )
 }

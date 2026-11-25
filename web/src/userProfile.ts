@@ -13,6 +13,19 @@ export const VERSION_PINNED_CHANGED_EVENT = 'bible-study-yv-version-pinned-ids-c
 export const VERSION_READ_KEY = 'bible-study-yv-version-read-ids'
 export const VERSION_READ_CHANGED_EVENT = 'bible-study-yv-version-read-ids-changed'
 
+// Wayfinder trail-pulse appearance — set in Settings → Look & feel, read
+// live by the 3D scene. Values match CometMode in NetworkThreeScene.
+export const TRAIL_PULSE_KEY = 'wayfinder-trail-pulse'
+export const TRAIL_PULSE_CHANGED_EVENT = 'wayfinder-trail-pulse-changed'
+
+// Wayfinder ambient events — the rare atmospheric moments (comets,
+// kindled stars, tides, whispers). 'off' | 'subtle' | 'full'.
+export const AMBIENCE_KEY = 'wayfinder-ambience'
+export const AMBIENCE_CHANGED_EVENT = 'wayfinder-ambience-changed'
+// Settings peek fires one sample event so the picked mode is visible on
+// the live scene — real events are minutes apart, too rare to preview.
+export const AMBIENCE_PREVIEW_EVENT = 'wayfinder-ambience-preview'
+
 function userStorageKey(userId: string | null | undefined, key: string): string {
   return `bible-study-yv-user-${userId ?? ANONYMOUS_USER_ID}-${key}`
 }

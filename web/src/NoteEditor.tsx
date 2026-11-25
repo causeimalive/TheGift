@@ -211,7 +211,7 @@ export function NoteEditor({
         <div className='yv-note-editor-actions'>
           {hasExisting && onDelete && (
             <button type='button' className='yv-note-editor-delete' onClick={remove}>
-              <Trash2 size={15} /> Delete
+              <Trash2 size={16} /> Delete
             </button>
           )}
           <span className='yv-note-editor-spacer' />
@@ -219,7 +219,7 @@ export function NoteEditor({
             Cancel
           </button>
           <button type='button' className='yv-note-editor-save' disabled={!canSave} onClick={save}>
-            <Check size={15} /> {hasExisting ? 'Save' : 'Add note'}
+            <Check size={16} /> {hasExisting ? 'Save' : 'Add note'}
           </button>
         </div>
       </div>

@@ -7,10 +7,43 @@ export type ScenePalette = {
   edgeColors: Record<string, RgbTuple>
 }
 
-export const SCENE_PALETTE: Record<'dark' | 'light', ScenePalette> = {
+export const SCENE_PALETTE: Record<'dark' | 'black' | 'light', ScenePalette> = {
   dark: {
     clearColor: [0.089, 0.107, 0.13, 1],
     fogColor: [0.089, 0.107, 0.13],
+    nodeColors: {
+      center: [232, 198, 126],
+      verse: [241, 212, 146],
+      person: [188, 172, 136],
+      place: [170, 151, 110],
+      theme: [220, 193, 134],
+      originalWord: [199, 184, 126],
+      topic: [210, 174, 108],
+      doctrine: [232, 204, 150],
+      related: [220, 191, 127],
+      echo: [188, 172, 136],
+      ambient: [170, 151, 110],
+      userWaypoint: [199, 184, 126],
+      friendWaypoint: [132, 210, 190],
+      event: [188, 172, 136],
+      book: [241, 212, 146],
+      chapter: [199, 184, 126],
+      strong: [220, 191, 127],
+      medium: [195, 162, 101],
+      soft: [167, 132, 74],
+    },
+    edgeColors: {
+      crossReference: [232, 204, 150],
+      theme: [210, 174, 108],
+      bridge: [232, 204, 150],
+      spoke: [158, 126, 74],
+    },
+  },
+  // Pitch black — same star palette, but the WebGL clear and fog go to
+  // true black so the scene matches the OLED ground around it.
+  black: {
+    clearColor: [0, 0, 0, 1],
+    fogColor: [0, 0, 0],
     nodeColors: {
       center: [232, 198, 126],
       verse: [241, 212, 146],
@@ -74,4 +107,14 @@ export const SCENE_PALETTE: Record<'dark' | 'light', ScenePalette> = {
       spoke: [118, 88, 44],
     },
   },
+}
+
+// Pitch black is a CSS-level variant — components still carry 'dark', so
+// the resolver checks the real attribute for the places it matters (the
+// WebGL clear color, fog, and anything else that paints a background).
+export function scenePalette(theme: 'dark' | 'light'): ScenePalette {
+  if (theme === 'dark' && typeof document !== 'undefined' && document.documentElement.dataset.theme === 'black') {
+    return SCENE_PALETTE.black
+  }
+  return SCENE_PALETTE[theme]
 }

@@ -28,6 +28,12 @@ import {
   Copy,
   Sparkles,
   Flame,
+  Link2,
+  FileDown,
+  Info,
+  Languages,
+  Scale,
+  GitBranch,
 } from 'lucide-react'
 import { GoogleMap, Marker, Polyline, useJsApiLoader } from '@react-google-maps/api'
 import MapMarkers from './MapMarkers'
@@ -50,11 +56,15 @@ import {
   getYvToLocalMap,
   loadBible,
   lookupLexicon,
+  parseVerseReference,
   searchBible,
   searchLexicon,
   type NetworkTheme,
   type VerseMatch,
 } from './bible'
+import { getVerseLemmaEntries, lemmaTopBooks, lemmaTotal } from './lemmas'
+import { getViewpointForVerse } from './viewpoints'
+import { getCommentaryForVerse } from './commentary'
 import { buildKnowledgeGraphSeed } from './knowledgeGraph'
 import { redLetterVerseHtml } from './redLetter'
 import { useEntityData } from './useEntityData'
@@ -85,25 +95,26 @@ import {
 } from './characters'
 import { BASE_LAYERS, getMapOptions, type MapBaseLayer } from './mapTileLayers'
 import WikiMediaCard from './WikiMediaCard'
-import LexiconTab from './LexiconTab'
+import { LexiconPage } from './LexiconTab'
+import { ArcingTab } from './ArcingTab'
+import type { ArcSeed } from './arcs'
 import WayfinderTab from './WayfinderTab'
 import SermonTab from './SermonTab'
 import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
 import YouVersionReaderTab, {
-  ALL_VERSIONS_CACHE_KEY,
-  ALL_VERSIONS_CACHE_UPDATED_EVENT,
   LOCAL_FALLBACK_VERSION_COUNT,
 } from './YouVersionReaderTab'
-import { getCachedData } from './indexedStorage'
+import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import type { BibleVersion } from '@youversion/platform-core'
 import SyncVersionMenu from './SyncVersionMenu'
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
-import { SCENE_PALETTE } from './relationshipGraph/palette'
+import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { AuthSignOutButton } from './AuthGate'
 import {
   addRecentSearch,
   clearCurrentUser,
+  deleteHighlight,
   deleteMemory,
   getBookmarks,
   getCurrentUserId,
@@ -132,6 +143,9 @@ import type { Character } from './types'
 import { useI18n } from './i18n'
 import ErrorBoundary from './ErrorBoundary'
 import { NoteEditor } from './NoteEditor'
+import { NoteBody } from './NoteBody'
+import { getNoteBacklinks, noteBodyText, type ResolvedNoteLink } from './noteLinks'
+import { downloadStudySessionMarkdown } from './studyExport'
 import {
   getUserPreference,
   setUserPreference,
@@ -140,7 +154,34 @@ import {
   VERSION_BROWSE_LANGUAGE_CHANGED_EVENT,
   type VersionBrowseLanguagePreference,
   markVersionRead,
+  TRAIL_PULSE_KEY,
+  TRAIL_PULSE_CHANGED_EVENT,
+  AMBIENCE_KEY,
+  AMBIENCE_CHANGED_EVENT,
+  AMBIENCE_PREVIEW_EVENT,
 } from './userProfile'
+import type { CometMode } from './NetworkThreeScene'
+// Single source of truth for the settings row — ids mirror CometMode in
+// NetworkThreeScene; kept local so the 3D chunk stays lazy.
+const TRAIL_PULSE_OPTIONS: { id: CometMode; label: string; icon: string }[] = [
+  { id: 'off', label: 'Off', icon: '🚫' },
+  { id: 'sprites', label: 'Comet', icon: '☄️' },
+  { id: 'wave', label: 'Wave', icon: '🌊' },
+  { id: 'wake', label: 'Wake', icon: '💫' },
+  { id: 'ribbon', label: 'Ribbon', icon: '🎀' },
+  { id: 'filament', label: 'Filament', icon: '⚡' },
+  { id: 'spark', label: 'Spark', icon: '🎇' },
+  { id: 'beads', label: 'Beads', icon: '📿' },
+  { id: 'ripple', label: 'Ripple', icon: '🌀' },
+  { id: 'burst', label: 'Burst', icon: '💥' },
+  { id: 'braid', label: 'Braid', icon: '🧬' },
+]
+type AmbienceMode = 'off' | 'subtle' | 'full'
+const AMBIENCE_OPTIONS: { id: AmbienceMode; label: string; icon: string }[] = [
+  { id: 'off', label: 'Off', icon: '🚫' },
+  { id: 'subtle', label: 'Subtle', icon: '🌙' },
+  { id: 'full', label: 'Full', icon: '✨' },
+]
 import { buildLanguageOptions, type LanguageOption } from './languageCatalog'
 import LanguageSearchDropdown from './LanguageSearchDropdown'
 import { getWikipediaLink, useWikiImages, useWikiSummary, type WikiImage } from './wikipedia'
@@ -156,7 +197,7 @@ import {
   hashString,
 } from './graphFactories'
 
-type Tab = 'search' | 'reader' | 'wayfinder' | 'map' | 'forge'
+type Tab = 'search' | 'reader' | 'wayfinder' | 'map' | 'lexicon' | 'arcing' | 'forge'
 
 const USFM_BOOK_NORMALIZE: Record<string, string> = {
   genesis: 'Gen', exodus: 'Exod', leviticus: 'Lev', numbers: 'Num', deuteronomy: 'Deut',
@@ -269,11 +310,15 @@ function SettingsMenu({
   userId: propsUserId,
   activeTab,
   onTabZoomChange,
+  theme,
+  onThemeChange,
 }: {
   lastReadBook: string
   userId?: string | null
   activeTab: Tab
   onTabZoomChange?: () => void
+  theme: 'dark' | 'black' | 'light'
+  onThemeChange?: (theme: 'dark' | 'black' | 'light') => void
 }) {
   const { auth, userInfo } = useYVAuth()
   const { language, setLanguage } = useI18n()
@@ -294,6 +339,78 @@ function SettingsMenu({
       ) as Record<Tab, number>,
   )
   const [category, setCategory] = useState<'look-feel' | 'youversion'>('look-feel')
+  // Wayfinder trail pulse — the traveling light on constellation trails.
+  // Per-user preference, dispatched live so the scene restyles instantly.
+  const [trailPulse, setTrailPulse] = useState<CometMode>(() => {
+    const saved = getUserPreference(userId, TRAIL_PULSE_KEY)
+    return TRAIL_PULSE_OPTIONS.some((o) => o.id === saved) ? (saved as CometMode) : 'sprites'
+  })
+  // While the pointer is on the pulse row — and for a couple of seconds
+  // after each tap — the dialog ghosts back so the picked style shows on
+  // the real Wayfinder behind it. The scene is the preview.
+  const [pulsePeek, setPulsePeek] = useState(false)
+  // Which Look & feel card is being used — tracked in JS because touch
+  // taps don't reliably produce :hover/:focus-within (esp. iOS), and the
+  // pseudo-class exemption was letting the active card ghost + die.
+  const [peekCard, setPeekCard] = useState<string | null>(null)
+  const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const peek = useCallback((on: boolean) => {
+    if (peekTimer.current) {
+      clearTimeout(peekTimer.current)
+      peekTimer.current = null
+    }
+    setPulsePeek(on)
+  }, [])
+  const peekBrief = useCallback(() => {
+    setPulsePeek(true)
+    if (peekTimer.current) clearTimeout(peekTimer.current)
+    peekTimer.current = setTimeout(() => setPulsePeek(false), 2600)
+  }, [])
+  // Look & feel: any press (slider drag, +/- tap) ghosts the menu so the
+  // change shows on the app behind it, restoring shortly after release.
+  const peekWhileHeld = useCallback(() => {
+    peek(true)
+    const end = () => {
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      peekBrief()
+    }
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  }, [peek, peekBrief])
+  useEffect(
+    () => () => {
+      if (peekTimer.current) clearTimeout(peekTimer.current)
+    },
+    [],
+  )
+  const handleTrailPulse = useCallback(
+    (mode: CometMode) => {
+      setTrailPulse(mode)
+      setUserPreference(userId, TRAIL_PULSE_KEY, mode)
+      window.dispatchEvent(new CustomEvent(TRAIL_PULSE_CHANGED_EVENT))
+      peekBrief()
+    },
+    [userId, peekBrief],
+  )
+  // Wayfinder ambience — how alive the constellation's rare atmospheric
+  // events are. Off silences them, Subtle keeps only the quiet ones.
+  const [ambience, setAmbience] = useState<AmbienceMode>(() => {
+    const saved = getUserPreference(userId, AMBIENCE_KEY)
+    return saved === 'off' || saved === 'subtle' || saved === 'full' ? saved : 'full'
+  })
+  const handleAmbience = useCallback(
+    (mode: AmbienceMode) => {
+      setAmbience(mode)
+      setUserPreference(userId, AMBIENCE_KEY, mode)
+      window.dispatchEvent(new CustomEvent(AMBIENCE_CHANGED_EVENT))
+      // Fire one sample event so the mode is visible on the live scene —
+      // real ambience is minutes apart, too rare to preview by watching.
+      window.dispatchEvent(new CustomEvent(AMBIENCE_PREVIEW_EVENT, { detail: { mode } }))
+      peekBrief()
+    },
+    [userId, peekBrief],
+  )
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDialogElement | null>(null)
@@ -471,7 +588,7 @@ function SettingsMenu({
         <Cog size={18} />
       </button>
       <dialog
-        className="header-settings-dialog"
+        className={`header-settings-dialog ${pulsePeek ? 'pulse-peek' : ''}`}
         ref={dialogRef}
         onClose={() => setIsOpen(false)}
         onClick={(e) => {
@@ -507,11 +624,55 @@ function SettingsMenu({
                 )
               })}
             </div>
-            <div className="header-settings-content">
+            <div
+              className="header-settings-content"
+              onPointerDown={(e) => {
+                if (category !== 'look-feel') return
+                const card = (e.target as HTMLElement).closest?.('[data-peek-card]')
+                if (card) setPeekCard(card.getAttribute('data-peek-card'))
+                peekWhileHeld()
+              }}
+              onKeyDown={(e) => {
+                if (category !== 'look-feel') return
+                const card = (e.target as HTMLElement).closest?.('[data-peek-card]')
+                if (card) setPeekCard(card.getAttribute('data-peek-card'))
+                if (/^(Arrow|Home|End|Page|Enter| |\+|-)/.test(e.key)) peekBrief()
+              }}
+            >
               {category === 'look-feel' && (
                 <>
                   <h3 className="header-settings-content-title">Look & feel</h3>
-                  <div className="header-settings-card">
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span style={{ marginBottom: '0.15rem' }}>Theme</span>
+                    <small style={{ color: 'var(--text-muted)' }}>
+                      Pitch black is a true-black variant for OLED screens — same palette, deepest background.
+                    </small>
+                    <div
+                      className="header-settings-language-buttons"
+                      role="group"
+                      aria-label="Theme"
+                      style={{ marginTop: '0.45rem' }}
+                    >
+                      {([
+                        { id: 'dark', label: 'Dark' },
+                        { id: 'black', label: 'Pitch black' },
+                        { id: 'light', label: 'Light' },
+                      ] as const).map(({ id, label }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`secondary ${theme === id ? 'active' : ''}`}
+                          onClick={() => onThemeChange?.(id)}
+                          title={label}
+                          aria-label={`Theme: ${label}`}
+                          aria-pressed={theme === id}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className={`header-settings-card ${peekCard === 'ui-scale' ? 'peek-live' : ''}`} data-peek-card="ui-scale">
                     <span>UI scale</span>
                     <div className="header-settings-range">
                       <button
@@ -540,7 +701,7 @@ function SettingsMenu({
                       </button>
                     </div>
                   </div>
-                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                  <div className={`header-settings-card ${peekCard === 'tab-size' ? 'peek-live' : ''}`} data-peek-card="tab-size" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
                     <span style={{ marginBottom: '0.15rem' }}>Tab size — scale each tab on its own</span>
                     <small style={{ color: 'var(--text-muted)' }}>
                       Current tab: {Math.round(tabZooms[activeTab] * 100)}% — changes apply immediately
@@ -575,6 +736,62 @@ function SettingsMenu({
                         </button>
                       </div>
                     ))}
+                  </div>
+                  <div className={`header-settings-card trail-pulse-card ${peekCard === 'pulse' ? 'peek-live' : ''}`} data-peek-card="pulse" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span style={{ marginBottom: '0.15rem' }}>Wayfinder trail pulse</span>
+                    <small style={{ color: 'var(--text-muted)' }}>
+                      The light that travels your constellation trails — or turn it off. Hover or tap an icon to see it live on Wayfinder.
+                    </small>
+                    <div
+                      className="header-settings-language-buttons trail-pulse-row"
+                      role="group"
+                      aria-label="Trail pulse style"
+                      style={{ marginTop: '0.45rem' }}
+                      onPointerEnter={() => { setPeekCard('pulse'); peek(true) }}
+                      onPointerLeave={() => peek(false)}
+                    >
+                      {TRAIL_PULSE_OPTIONS.map(({ id, label, icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`secondary trail-pulse-icon ${trailPulse === id ? 'active' : ''}`}
+                          onClick={() => handleTrailPulse(id)}
+                          title={label}
+                          aria-label={`Trail pulse: ${label}`}
+                          aria-pressed={trailPulse === id}
+                        >
+                          {icon}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className={`header-settings-card ${peekCard === 'ambience' ? 'peek-live' : ''}`} data-peek-card="ambience" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span style={{ marginBottom: '0.15rem' }}>Wayfinder ambience</span>
+                    <small style={{ color: 'var(--text-muted)' }}>
+                      The rare atmospheric moments in the constellation — passing glory, kindled stars, drifting tides, whispered verses.
+                    </small>
+                    <div
+                      className="header-settings-language-buttons"
+                      role="group"
+                      aria-label="Wayfinder ambience"
+                      style={{ marginTop: '0.45rem' }}
+                      onPointerEnter={() => { setPeekCard('ambience'); peek(true) }}
+                      onPointerLeave={() => peek(false)}
+                    >
+                      {AMBIENCE_OPTIONS.map(({ id, label, icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`secondary ${ambience === id ? 'active' : ''}`}
+                          onClick={() => handleAmbience(id)}
+                          title={label}
+                          aria-label={`Wayfinder ambience: ${label}`}
+                          aria-pressed={ambience === id}
+                        >
+                          {icon} {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </>
               )}
@@ -772,14 +989,26 @@ export default function App() {
   const { t, language } = useI18n()
   const { auth: yvAuth, userInfo } = useYVAuth()
   const yvUserId = yvAuth.isAuthenticated ? userInfo?.userId : undefined
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('bible-study-theme') as 'dark' | 'light' | null
-    if (saved === 'dark' || saved === 'light') return saved
+  const [theme, setTheme] = useState<'dark' | 'black' | 'light'>(() => {
+    const saved = localStorage.getItem('bible-study-theme')
+    if (saved === 'dark' || saved === 'light' || saved === 'black') return saved
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   })
+  // 'black' only differs in the CSS variables it overrides — every
+  // component receives the normalized two-value theme and treats it as dark.
+  const uiTheme: 'dark' | 'light' = theme === 'light' ? 'light' : 'dark'
+  const cycleTheme = useCallback(() => {
+    setTheme((cur) => (cur === 'dark' ? 'black' : cur === 'black' ? 'light' : 'dark'))
+  }, [])
+  const themeName = theme === 'black' ? t('blackMode') : theme === 'light' ? t('lightMode') : t('darkMode')
+  const themeToggleButton = (
+    <button className="theme-toggle" onClick={cycleTheme} title={`Theme: ${themeName} — tap to cycle`}>
+      {theme === 'light' ? <Sun size={18} /> : theme === 'black' ? <Moon size={18} fill="currentColor" /> : <Moon size={18} />}
+    </button>
+  )
   const [tab, setTabState] = useState<Tab>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('bible-study-tab') : null
-    return saved === 'reader' || saved === 'wayfinder' || saved === 'map' || saved === 'forge' || saved === 'search' ? saved : 'search'
+    return saved === 'reader' || saved === 'wayfinder' || saved === 'map' || saved === 'forge' || saved === 'lexicon' || saved === 'arcing' || saved === 'search' ? saved : 'search'
   })
   const setTab = (next: Tab) => {
     setTabState(next)
@@ -800,6 +1029,7 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [headerQuery, setHeaderQuery] = useState(query)
   const [mapFocusPlace, setMapFocusPlace] = useState<{ id: string; ts: number } | null>(null)
+  const [arcSeed, setArcSeed] = useState<ArcSeed | null>(null)
   // ?map=Jerusalem — open the map focused on a place, shareable like the
   // Wayfinder's constellation links.
   useEffect(() => {
@@ -890,9 +1120,19 @@ export default function App() {
   const [audioPlaying, setAudioPlaying] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
-  const selected = useMemo(() => (selectedId ? findVerse(selectedId) : undefined), [selectedId])
-  const hovered = useMemo(() => (hoveredId ? findVerse(hoveredId) : undefined), [hoveredId])
-  const recentVerse = useMemo(() => (recentSearches[0] ? findVerse(recentSearches[0].verseId) : undefined), [recentSearches])
+  // Saved marks store the full verse object — when one is clicked it's held
+  // here as an override so the dock renders even if corpus lookup misses.
+  const [selectedVerseOverride, setSelectedVerseOverride] = useState<Verse | null>(null)
+  // `loading` is a dep because findVerse reads the async-loaded verses array —
+  // without it, a restored selection resolves to undefined before bible.json
+  // arrives and the memo caches that miss permanently.
+  const selected = useMemo(() => {
+    if (!selectedId) return undefined
+    if (selectedVerseOverride?.id === selectedId) return selectedVerseOverride
+    return findVerse(selectedId)
+  }, [selectedId, selectedVerseOverride, loading])
+  const hovered = useMemo(() => (hoveredId ? findVerse(hoveredId) : undefined), [hoveredId, loading])
+  const recentVerse = useMemo(() => (recentSearches[0] ? findVerse(recentSearches[0].verseId) : undefined), [recentSearches, loading])
   const detailVerse = selected ?? hovered ?? recentVerse
   const detailVersionId = readerVersion ? String(readerVersion.id) : (detailVerse?.translation ?? '')
   const detailVersionAbbr = readerVersion ? (readerVersion.abbreviation || readerVersion.name) : (detailVerse?.translation.toUpperCase() ?? '')
@@ -908,7 +1148,19 @@ export default function App() {
     () => (detailVerse ? notes.find((n) => n.verseId === detailVerse.id)?.body ?? '' : ''),
     [detailVerse, notes],
   )
+  // Backlinks — other notes whose [[links]] point at this verse, so a note
+  // web forms across the canon instead of isolated sticky notes.
+  const detailBacklinks = useMemo(
+    () =>
+      detailVerse
+        ? getNoteBacklinks(notes, (l) => l.kind === 'verse' && l.verseId === detailVerse.id).filter(
+            (b) => b.note.verseId !== detailVerse.id,
+          )
+        : [],
+    [detailVerse, notes],
+  )
   const [detailCopied, setDetailCopied] = useState(false)
+  const [echoLegendOpen, setEchoLegendOpen] = useState(false)
   const detailCopiedTimerRef = useRef<number | null>(null)
   const detailShareText = useMemo(() => {
     if (!detailVerse) return ''
@@ -1107,9 +1359,39 @@ export default function App() {
     }
   }, [selected, readerVersion, lastReadBook, lastReadChapter, lastReadBookName])
 
+  // Wayfinder search: while the constellation is up, the header search
+  // flies there instead of jumping tabs — a verse reference dives straight
+  // to its star; anything else rides the top text match.
+  const [wayfinderTarget, setWayfinderTarget] = useState<{ verseId?: string; personId?: string; ts: number } | null>(null)
+  // Live suggestions — verse references resolve first, then text matches.
+  // Deferred so each keystroke stays cheap over the full canon.
+  const deferredHeaderQuery = useDeferredValue(headerQuery)
+  const [sugsOpen, setSugsOpen] = useState(true)
+  const searchSugs = useMemo(() => {
+    const q = deferredHeaderQuery.trim()
+    if (q.length < 2 || tab === 'search') return []
+    return searchBible(q, searchTranslation || undefined).slice(0, 7)
+  }, [deferredHeaderQuery, tab, searchTranslation])
+  const pickSuggestion = (v: Verse) => {
+    if (tab === 'wayfinder') setWayfinderTarget({ verseId: v.id, ts: Date.now() })
+    else openVerseInReader(v.id)
+    setHeaderQuery('')
+    setSugsOpen(false)
+  }
   const runSearch = (q: string) => {
+    if (tab === 'wayfinder') {
+      const refs = parseVerseReference(q)
+      const hit = refs?.[0] ?? searchBible(q, searchTranslation || undefined)[0]?.verse
+      if (hit) {
+        setWayfinderTarget({ verseId: hit.id, ts: Date.now() })
+        setHeaderQuery('')
+        setSugsOpen(false)
+        return
+      }
+    }
     setQuery(q)
     setTab('search')
+    setSugsOpen(false)
   }
 
   const resolveReaderVersionId = useCallback((versionId?: string, versionAbbreviation?: string) => {
@@ -1163,12 +1445,40 @@ export default function App() {
     openVerseInReader(verseId, resolvedVersionId, resolvedVersionAbbreviation)
   }, [openVerseInReader, readerVersion])
 
+  // [[Wiki links]] inside notes — verse refs open in the reader, places fly
+  // to the map, people dive to their Wayfinder constellation.
+  const handleOpenNoteLink = useCallback((link: ResolvedNoteLink) => {
+    if (link.kind === 'verse') {
+      openVerseInReader(link.verseId)
+      return
+    }
+    if (link.kind === 'place') {
+      setMapFocusPlace({ id: link.placeId, ts: Date.now() })
+      setTab('map')
+      return
+    }
+    setWayfinderTarget({ personId: link.characterId, ts: Date.now() })
+    setTab('wayfinder')
+  }, [openVerseInReader])
+
   const handleBookmark = (verseId: string, versionId?: string, versionAbbreviation?: string) => {
     const v = versionId ?? (readerVersion ? String(readerVersion.id) : '')
     const a = versionAbbreviation ?? (readerVersion ? (readerVersion.abbreviation || readerVersion.name) : '')
     toggleBookmark(verseId, v, a)
     setBookmarks(getBookmarks())
     setHighlightsState(getHighlights())
+  }
+
+  // Wayfinder trails menu → remove every mark attached to a verse:
+  // highlights/bookmarks (unified store), notes, and memories.
+  const handleRemoveMarks = (verseId: string) => {
+    getHighlights().filter((h) => h.verseId === verseId).forEach((h) => deleteHighlight(h.id))
+    getNotes().filter((n) => n.verseId === verseId).forEach((n) => deleteNote(n.id))
+    getMemories().filter((m) => m.verseId === verseId).forEach((m) => deleteMemory(m.id))
+    setBookmarks(getBookmarks())
+    setHighlightsState(getHighlights())
+    setNotesState(getNotes())
+    setMemories(getMemories())
   }
 
   const handleToggleHighlight = (verseId: string, versionId?: string, versionAbbreviation?: string, color?: string) => {
@@ -1181,6 +1491,41 @@ export default function App() {
 
   const detailRelatedMatches = useMemo(
     () => (detailVerse ? getCrossReferenceMatches(detailVerse) : []),
+    [detailVerse],
+  )
+
+  const detailVerseLemmas = useMemo(
+    () => (detailVerse ? getVerseLemmaEntries(detailVerse.id) : []),
+    [detailVerse],
+  )
+  const [expandedLemma, setExpandedLemma] = useState<string | null>(null)
+  useEffect(() => { setExpandedLemma(null) }, [detailVerse?.id])
+  const [dockTab, setDockTab] = useState<'study' | 'words' | 'related' | 'notes'>('study')
+
+  const detailViewpoint = useMemo(
+    () => (detailVerse ? getViewpointForVerse(detailVerse) : null),
+    [detailVerse],
+  )
+
+  // Study tab enrichments — key original-language terms (function words
+  // filtered out), people & places mentioned, theme chips, and curated
+  // exposition. All from data already loaded at boot.
+  const detailKeyLemmas = useMemo(() => {
+    const stop = new Set([
+      'G1161', 'G2532', 'G3588', 'G1510', 'G846', 'G3779', 'G3778', 'G2443', 'G1063',
+      'G1519', 'G1722', 'G3754', 'G3361', 'G3956', 'G5100', 'G1438', 'G3004',
+      'H853', 'H834', 'H5921', 'H413', 'H4480',
+    ])
+    return detailVerseLemmas.filter(({ code }) => !stop.has(code)).slice(0, 5)
+  }, [detailVerseLemmas])
+  const detailCharacters = useMemo(() => (detailVerse ? getCharactersForVerse(detailVerse, 6) : []), [detailVerse])
+  const detailPlaces = useMemo(() => (detailVerse ? getPlacesForVerse(detailVerse, 6) : []), [detailVerse])
+  const detailThemes = useMemo<NetworkTheme[]>(
+    () => (detailVerse ? deriveNetworkThemes([detailVerse, ...detailRelatedMatches.map((m) => m.verse)], 6) : []),
+    [detailVerse, detailRelatedMatches],
+  )
+  const detailCommentary = useMemo(
+    () => (detailVerse ? getCommentaryForVerse(detailVerse) : null),
     [detailVerse],
   )
 
@@ -1220,18 +1565,18 @@ export default function App() {
           <img
             className={isNative ? 'brand-logo' : 'brand-wordmark'}
             src={isNative
-              ? (theme === 'dark'
+              ? (uiTheme === 'dark'
                 ? `/branding/tan/logo-192.png?v=${BRANDING_ASSET_VERSION}`
                 : `/branding/green/logo-192.png?v=${BRANDING_ASSET_VERSION}`)
-              : (theme === 'dark'
+              : (uiTheme === 'dark'
                 ? `/branding/tan/wordmark-192.png?v=${BRANDING_ASSET_VERSION}`
                 : `/branding/green/wordmark-192.png?v=${BRANDING_ASSET_VERSION}`)}
             srcSet={
               isNative
-                ? (theme === 'dark'
+                ? (uiTheme === 'dark'
                   ? `/branding/tan/logo-96.png?v=${BRANDING_ASSET_VERSION} 1x, /branding/tan/logo-192.png?v=${BRANDING_ASSET_VERSION} 2x, /branding/tan/logo-512.png?v=${BRANDING_ASSET_VERSION} 3x`
                   : `/branding/green/logo-96.png?v=${BRANDING_ASSET_VERSION} 1x, /branding/green/logo-192.png?v=${BRANDING_ASSET_VERSION} 2x, /branding/green/logo-512.png?v=${BRANDING_ASSET_VERSION} 3x`)
-                : (theme === 'dark'
+                : (uiTheme === 'dark'
                   ? `/branding/tan/wordmark-64.png?v=${BRANDING_ASSET_VERSION} 1x, /branding/tan/wordmark-128.png?v=${BRANDING_ASSET_VERSION} 2x, /branding/tan/wordmark-192.png?v=${BRANDING_ASSET_VERSION} 3x`
                   : `/branding/green/wordmark-64.png?v=${BRANDING_ASSET_VERSION} 1x, /branding/green/wordmark-128.png?v=${BRANDING_ASSET_VERSION} 2x, /branding/green/wordmark-192.png?v=${BRANDING_ASSET_VERSION} 3x`)
             }
@@ -1240,10 +1585,8 @@ export default function App() {
           />
           {isNative && (
             <span className="header-actions">
-              <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? t('lightMode') : t('darkMode')}>
-                {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-              </button>
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} /> : null}
+              {themeToggleButton}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </span>
           )}
@@ -1260,6 +1603,12 @@ export default function App() {
           </button>
           <button className={`tab ${tab === 'map' ? 'active' : ''}`} onClick={() => setTab('map')}>
             <MapIcon size={16} /> {t('map')}
+          </button>
+          <button className={`tab ${tab === 'lexicon' ? 'active' : ''}`} onClick={() => setTab('lexicon')}>
+            <Languages size={16} /> {t('lexicon')}
+          </button>
+          <button className={`tab ${tab === 'arcing' ? 'active' : ''}`} onClick={() => setTab('arcing')}>
+            <GitBranch size={16} /> {t('arcing')}
           </button>
           <button className={`tab ${tab === 'forge' ? 'active' : ''}`} onClick={() => setTab('forge')}>
             <Flame size={16} /> {t('forge')}
@@ -1285,7 +1634,15 @@ export default function App() {
                   enterKeyHint="search"
                   placeholder="Search"
                   value={headerQuery}
-                  onChange={(e) => setHeaderQuery(e.target.value)}
+                  onChange={(e) => {
+                    setHeaderQuery(e.target.value)
+                    setSugsOpen(true)
+                  }}
+                  onFocus={() => setSugsOpen(true)}
+                  onBlur={() => window.setTimeout(() => setSugsOpen(false), 120)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSugsOpen(false)
+                  }}
                 />
                 {headerQuery && (
                   <button
@@ -1301,14 +1658,43 @@ export default function App() {
                   </button>
                 )}
               </form>
+              {sugsOpen && headerQuery.trim().length >= 2 && searchSugs.length > 0 && (
+                <div className="header-search-sugs" role="listbox">
+                  {searchSugs.map(({ verse }) => (
+                    <button
+                      key={verse.id}
+                      type="button"
+                      className="header-search-sug"
+                      role="option"
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        pickSuggestion(verse)
+                      }}
+                    >
+                      <span className="header-search-sug-ref">
+                        {verse.bookName} {verse.chapter}:{verse.verse}
+                      </span>
+                      <span className="header-search-sug-text">{verse.text}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="header-search-sug header-search-sug-all"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      runSearch(headerQuery.trim())
+                    }}
+                  >
+                    All results for “{headerQuery.trim()}” →
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {!isNative && (
             <>
-              <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? t('lightMode') : t('darkMode')}>
-                {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-              </button>
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} /> : null}
+              {themeToggleButton}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </>
           )}
@@ -1330,7 +1716,7 @@ export default function App() {
               onSearch={runSearch}
               results={results}
               selectedId={selectedId}
-              onSelect={setSelectedId}
+              onSelect={(id, verse) => { setSelectedVerseOverride(verse ?? null); setSelectedId(id) }}
               readerVersion={readerVersion}
               searchTranslation={searchTranslation}
               onSearchTranslationChange={setSearchTranslation}
@@ -1344,13 +1730,14 @@ export default function App() {
               notes={notes}
               onDeleteNote={handleDeleteNote}
               onEditNote={handleEditNoteById}
+              onOpenNoteLink={handleOpenNoteLink}
             />
           )}
           {tab === 'reader' && (
             YOUVERSION_APP_KEY ? (
               <YouVersionProvider
                 appKey={YOUVERSION_APP_KEY}
-                theme={theme}
+                theme={uiTheme}
                 includeAuth={true}
                 authRedirectUrl={getYouVersionRedirectUrl()}
               >
@@ -1412,17 +1799,30 @@ export default function App() {
               }}
               onSaveMemory={handleSaveMemory}
               onDeleteMemory={handleDeleteMemory}
+              navTarget={wayfinderTarget}
+              onToggleBookmark={handleBookmark}
+              onRemoveMarks={handleRemoveMarks}
               onSaveFriend={handleSaveFriend}
               onDeleteFriend={handleDeleteFriend}
               externalJourney={externalJourney}
               onAddToSermon={setSermonPickVerse}
-              theme={theme}
+              theme={uiTheme}
+            />
+          )}
+          {tab === 'lexicon' && (
+            <LexiconPage onSelect={(id) => { setSelectedId(id); setTab('search') }} />
+          )}
+          {tab === 'arcing' && (
+            <ArcingTab
+              seed={arcSeed}
+              onSeedConsumed={() => setArcSeed(null)}
+              onSelectVerse={(id) => { setSelectedId(id); setTab('search') }}
             />
           )}
           {tab === 'forge' && (
             <SermonTab
               userId={yvUserId}
-              theme={theme}
+              theme={uiTheme}
               onSelect={setSelectedId}
               onFollowTrail={(name, verseIds) => {
                 setExternalJourney({ id: `sermon-${Date.now()}`, name, verseIds })
@@ -1435,7 +1835,8 @@ export default function App() {
               selectedVerse={selected}
               onSelect={setSelectedId}
               selectedId={selectedId}
-              theme={theme}
+              theme={uiTheme}
+              pitchBlack={theme === 'black'}
               query={headerQuery}
               onQuery={setHeaderQuery}
               searchResultsHost={mapSearchResultsHost}
@@ -1446,9 +1847,16 @@ export default function App() {
             />
           )}
           {tab === 'search' && (
-            <aside className="sidebar verse-sidebar">
+            <aside className={`sidebar verse-sidebar ${(selected ?? hovered) ? 'open' : ''}`}>
               {detailVerse ? (
                 <>
+                  <button
+                    className="verse-sidebar-back"
+                    onClick={() => setSelectedId(null)}
+                    aria-label={t('back')}
+                  >
+                    <ChevronLeft size={16} /> {t('back')}
+                  </button>
                   <section className="detail-card detail-card-hero">
                     <div className="detail-hero-ref">
                       <strong>{detailVerse.bookName} {detailVerse.chapter}:{detailVerse.verse}</strong>
@@ -1456,7 +1864,7 @@ export default function App() {
                       {detailMark?.color && (
                         <span className="highlight-swatch" style={{ backgroundColor: detailMark.color }} aria-label={detailMark.label || detailMark.color} title={detailMark.label || detailMark.color} />
                       )}
-                      {detailNoteBody && <span className="verse-meta-pill detail-note-pill"><PenLine size={11} /> Note</span>}
+                      {detailNoteBody && <span className="verse-meta-pill detail-note-pill"><PenLine size={14} /> Note</span>}
                     </div>
                     <div className="verse-text detail-hero-text">{detailVerse.text}</div>
                     <div className="detail-actions">
@@ -1464,13 +1872,13 @@ export default function App() {
                         className="detail-action detail-action-primary"
                         onClick={() => recordSearchSelection(detailVerse.id, `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`, detailVersionId, detailVersionAbbr)}
                       >
-                        <BookOpen size={15} /> Read
+                        <BookOpen size={16} /> Read
                       </button>
                       <button
                         className={`detail-action ${detailMarked ? 'active' : ''}`}
                         onClick={() => handleBookmark(detailVerse.id, detailVersionId, detailVersionAbbr)}
                       >
-                        <Bookmark size={15} /> {detailMarked ? t('unbookmark') : t('bookmark')}
+                        <Bookmark size={16} /> {detailMarked ? t('unbookmark') : t('bookmark')}
                       </button>
                       <button
                         className="detail-action"
@@ -1481,18 +1889,46 @@ export default function App() {
                           body: detailNoteBody,
                         })}
                       >
-                        <PenLine size={15} /> {detailNoteBody ? 'Edit note' : 'Note'}
+                        <PenLine size={16} /> {detailNoteBody ? 'Edit note' : 'Note'}
                       </button>
                       <button className="detail-action detail-action-icon" onClick={copyDetailVerse} aria-label="Copy verse" title="Copy verse">
-                        <Copy size={15} />
+                        <Copy size={16} />
                       </button>
                       <button className="detail-action detail-action-icon" onClick={shareDetailVerse} aria-label="Share verse" title="Share verse">
-                        <Share2 size={15} />
+                        <Share2 size={16} />
+                      </button>
+                      <button
+                        className="detail-action detail-action-icon"
+                        onClick={() => { setArcSeed({ verseIds: [detailVerse.id], ts: Date.now() }); setTab('arcing') }}
+                        aria-label={t('arcSendToArc')}
+                        title={t('arcSendToArc')}
+                      >
+                        <GitBranch size={16} />
                       </button>
                     </div>
                   </section>
 
-                  {wordStudyMatch && (
+                  <div className="dock-tabs" role="tablist" aria-label="Study sections">
+                    {([
+                      ['study', t('study')],
+                      ['words', t('words')],
+                      ['related', t('related')],
+                      ['notes', t('notes')],
+                    ] as const).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={dockTab === id}
+                        className={`dock-tab ${dockTab === id ? 'active' : ''}`}
+                        onClick={() => setDockTab(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {dockTab === 'study' && wordStudyMatch && (
                     <section className="detail-card">
                       <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('words')}</h4>
                       <div className="meaning-box meaning-box-word-study">
@@ -1505,20 +1941,206 @@ export default function App() {
                     </section>
                   )}
 
+                  {dockTab === 'study' && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('aiInsight')}</h4>
                     <div className="meaning-box meaning-box-highlight">
                       <p>{generateInsight(detailVerse, detailRelatedMatches.map((match) => match.verse))}</p>
                     </div>
                   </section>
+                  )}
 
+                  {dockTab === 'study' && detailCommentary && (
+                  <section className="detail-card">
+                    <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('commentary')}</h4>
+                    <p className="viewpoint-topic">{detailCommentary.title}</p>
+                    <div className="meaning-box">
+                      <p>{detailCommentary.body}</p>
+                    </div>
+                  </section>
+                  )}
+
+                  {dockTab === 'study' && detailKeyLemmas.length > 0 && (
+                  <section className="detail-card">
+                    <h4 className="section-title detail-section-title"><Languages size={14} /> {t('studyKeyWords')}</h4>
+                    <div className="study-keywords">
+                      {detailKeyLemmas.map(({ code, entry }) => (
+                        <button
+                          key={code}
+                          className="study-keyword"
+                          onClick={() => { setDockTab('words'); setExpandedLemma(code) }}
+                        >
+                          <span className="lemma-script" dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{entry.l}</span>
+                          <span className="study-keyword-meta">
+                            <strong>{entry.t}</strong>
+                            <small>{code} · {entry.d}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  )}
+
+                  {dockTab === 'study' && (detailCharacters.length > 0 || detailPlaces.length > 0) && (
+                  <section className="detail-card">
+                    <h4 className="section-title detail-section-title"><Users size={14} /> {t('peoplePlaces')}</h4>
+                    <div className="study-chip-row">
+                      {detailCharacters.map((c) => (
+                        <button
+                          key={c.id}
+                          className="verse-meta-pill study-chip"
+                          title={c.summary}
+                          onClick={() => { setWayfinderTarget({ personId: c.id, ts: Date.now() }); setTab('wayfinder') }}
+                        >
+                          {c.name}
+                        </button>
+                      ))}
+                      {detailPlaces.map((p) => (
+                        <button
+                          key={p.id}
+                          className="verse-meta-pill study-chip study-chip-place"
+                          title={p.description}
+                          onClick={() => { setMapFocusPlace({ id: p.id, ts: Date.now() }); setTab('map') }}
+                        >
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  )}
+
+                  {dockTab === 'study' && detailThemes.length > 0 && (
+                  <section className="detail-card">
+                    <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('themesTopics')}</h4>
+                    <div className="study-chip-row">
+                      {detailThemes.map((th) => (
+                        <span key={th.label} className="network-term-chip">{th.label} · {th.count}</span>
+                      ))}
+                    </div>
+                  </section>
+                  )}
+
+                  {dockTab === 'study' && detailViewpoint && (
+                  <section className="detail-card">
+                    <h4 className="section-title detail-section-title"><Scale size={14} /> {t('viewpoints')}</h4>
+                    <p className="viewpoint-topic">{detailViewpoint.title} · {detailViewpoint.ref}</p>
+                    <div className="viewpoint-list">
+                      {detailViewpoint.views.map((view) => (
+                        <div key={view.tradition} className="viewpoint-view">
+                          <span className="viewpoint-tradition">{view.tradition}</span>
+                          <p className="viewpoint-summary">{view.summary}</p>
+                          {view.verses.length > 0 && (
+                            <div className="viewpoint-verses">
+                              {view.verses.map((v) => <span key={v} className="viewpoint-verse">{v}</span>)}
+                            </div>
+                          )}
+                          {view.voices.length > 0 && (
+                            <small className="viewpoint-voices">{view.voices.join(' · ')}</small>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                  )}
+
+                  {dockTab === 'words' && detailVerseLemmas.length > 0 && (
+                    <section className="detail-card">
+                      <h4 className="section-title detail-section-title"><Languages size={14} /> {t('originalWords')}</h4>
+                      <div className="lemma-list">
+                        {detailVerseLemmas.map(({ code, entry, morph }) => {
+                          const open = expandedLemma === code
+                          const total = lemmaTotal(entry)
+                          const topBooks = lemmaTopBooks(entry)
+                          const maxBook = topBooks[0]?.[1] ?? 1
+                          return (
+                            <div key={code} className={`lemma-item ${open ? 'open' : ''}`}>
+                              <button
+                                type="button"
+                                className="lemma-head"
+                                onClick={() => setExpandedLemma(open ? null : code)}
+                              >
+                                <span className="lemma-script" dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{entry.l}</span>
+                                <span className="lemma-meta">
+                                  <strong>{entry.t}</strong>
+                                  <small>{code} · {total}×{morph && <> · <em className="lemma-morph-tag">{morph.code}</em></>}</small>
+                                </span>
+                              </button>
+                              {open && (
+                                <div className="lemma-body">
+                                  {morph && (
+                                    <p className="lemma-morph">
+                                      <span className="lemma-morph-code">{morph.code}</span>
+                                      {morph.gloss}
+                                    </p>
+                                  )}
+                                  {entry.d && <p className="lemma-def">{entry.d}</p>}
+                                  {entry.r.length > 0 && (
+                                    <div className="lemma-block">
+                                      <span className="lemma-label">{t('semanticRange')}</span>
+                                      <div className="lemma-renderings">
+                                        {entry.r.map((r) => <span key={r} className="lemma-rendering">{r}</span>)}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {topBooks.length > 0 && (
+                                    <div className="lemma-block">
+                                      <span className="lemma-label">{t('usageByBook')}</span>
+                                      <div className="lemma-books">
+                                        {topBooks.map(([book, n]) => (
+                                          <div key={book} className="lemma-book-row">
+                                            <span className="lemma-book-name">{book}</span>
+                                            <span className="lemma-book-track">
+                                              <span className="lemma-book-bar" style={{ width: `${Math.max(6, (n / maxBook) * 100)}%` }} />
+                                            </span>
+                                            <span className="lemma-book-count">{n}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {dockTab === 'related' && (
                   <section className="detail-card">
                     <div className="detail-card-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
                       <h4 className="section-title detail-section-title" style={{ marginBottom: 0 }}><Highlighter size={14} /> {t('related')}</h4>
-                      {detailRelatedMatches.some((match) => match.source === 'curated') && (
-                        <span className="verse-meta-pill">Curated OpenBible</span>
-                      )}
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        {detailRelatedMatches.some((match) => match.source === 'curated') && (
+                          <span className="verse-meta-pill">Curated OpenBible</span>
+                        )}
+                        <button
+                          className={`echo-info-btn ${echoLegendOpen ? 'active' : ''}`}
+                          onClick={() => setEchoLegendOpen((o) => !o)}
+                          aria-label={t('echoAbout')}
+                          title={t('echoAbout')}
+                        >
+                          <Info size={13} />
+                        </button>
+                      </span>
                     </div>
+                    {echoLegendOpen && (
+                      <div className="echo-legend">
+                        <div className="echo-legend-row">
+                          <span className="echo-pill echo-pill-quotation">{t('echo_quotation')}</span>
+                          <span className="echo-legend-desc">{t('echoQuoteDesc')}</span>
+                        </div>
+                        <div className="echo-legend-row">
+                          <span className="echo-pill echo-pill-allusion">{t('echo_allusion')}</span>
+                          <span className="echo-legend-desc">{t('echoAllusionDesc')}</span>
+                        </div>
+                        <div className="echo-legend-row">
+                          <span className="echo-pill echo-pill-echo">{t('echo_echo')}</span>
+                          <span className="echo-legend-desc">{t('echoEchoDesc')}</span>
+                        </div>
+                      </div>
+                    )}
                     <div className="verse-list detail-related-list">
                       {detailRelatedMatches.slice(0, 8).map((match) => {
                         const v = match.verse
@@ -1526,7 +2148,7 @@ export default function App() {
                           <div key={v.id} className="verse-card detail-related-card" onClick={() => setSelectedId(v.id)}>
                             <div className="verse-ref" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', justifyContent: 'space-between' }}>
                               <span>{v.bookName} {v.chapter}:{v.verse}</span>
-                              {match.source === 'curated' && <span className="verse-meta-pill" style={{ padding: '0.24rem 0.5rem', fontSize: '0.7rem' }}>Curated</span>}
+                              {match.kind && <span className={`echo-pill echo-pill-${match.kind}`}>{t(`echo_${match.kind}`)}</span>}
                             </div>
                             <div className="verse-text">{v.text.slice(0, 120)}{v.text.length > 120 ? '…' : ''}</div>
                           </div>
@@ -1534,6 +2156,37 @@ export default function App() {
                       })}
                     </div>
                   </section>
+                  )}
+
+                  {dockTab === 'notes' && detailNoteBody && (
+                    <section className="detail-card">
+                      <h4 className="section-title detail-section-title"><PenLine size={14} /> {t('note')}</h4>
+                      <NoteBody body={detailNoteBody} className="verse-note-body detail-note-body" onOpenLink={handleOpenNoteLink} />
+                    </section>
+                  )}
+
+                  {dockTab === 'notes' && detailBacklinks.length > 0 && (
+                    <section className="detail-card">
+                      <h4 className="section-title detail-section-title"><Link2 size={14} /> {t('linkedNotes')}</h4>
+                      <div className="detail-backlinks">
+                        {detailBacklinks.map(({ note, verse }) => (
+                          <button
+                            key={note.id}
+                            className="detail-backlink"
+                            onClick={() => verse && setSelectedId(verse.id)}
+                            title={verse ? `${verse.bookName} ${verse.chapter}:${verse.verse}` : note.verseId}
+                          >
+                            <strong>{verse ? `${verse.bookName} ${verse.chapter}:${verse.verse}` : note.verseId}</strong>
+                            <span className="detail-backlink-snippet">{noteBodyText(note.body).slice(0, 90)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {dockTab === 'notes' && !detailNoteBody && detailBacklinks.length === 0 && (
+                    <div className="dock-empty">{t('noNotesHint')}</div>
+                  )}
                 </>
               ) : (
                 <div className="detail-empty">
@@ -1793,13 +2446,14 @@ function SearchTab({
   notes,
   onDeleteNote,
   onEditNote,
+  onOpenNoteLink,
 }: {
   query: string
   onQuery: (q: string) => void
   onSearch: (q: string) => void
   results: { verse: Verse; score: number }[]
   selectedId: string | null
-  onSelect: (id: string) => void
+  onSelect: (id: string, verse?: Verse) => void
   readerVersion: { id: number; name: string; abbreviation: string } | null
   searchTranslation: string
   onSearchTranslationChange: (translation: string) => void
@@ -1813,24 +2467,19 @@ function SearchTab({
   notes?: NoteType[]
   onDeleteNote?: (id: string) => void
   onEditNote?: (noteId: string) => void
+  onOpenNoteLink?: (link: ResolvedNoteLink) => void
 }) {
   const { t } = useI18n()
-  const [mode, setMode] = useState<'search' | 'saved' | 'lexicon'>('search')
+  const [mode, setMode] = useState<'search' | 'saved'>('search')
   const [savedFilter, setSavedFilter] = useState<'all' | 'marks' | 'notes'>('all')
   const all = getAllVerses()
   const availableTranslations = useMemo(() => {
     const allSet = new Set<string>()
-    for (const v of all) allSet.add(v.translation)
-    // Only show versions the user actually has saved marks in.
-    const marked = new Set<string>()
-    for (const h of highlights) {
-      const abbr = (h.versionAbbreviation || '').toLowerCase()
-      if (abbr) marked.add(abbr)
-    }
-    if (!marked.size) return ['', ...Array.from(allSet).sort()]
-    const filtered = Array.from(allSet).filter((t) => marked.has(t.toLowerCase())).sort()
-    return ['', ...filtered]
-  }, [all, highlights])
+    for (const v of getAllVerses()) allSet.add(v.translation)
+    return ['', ...Array.from(allSet).sort()]
+    // results dep: getAllVerses reads the async corpus — recompute once real
+    // results arrive so the picker isn't stuck empty from an early render.
+  }, [results])
   const currentVersionId = readerVersion ? String(readerVersion.id) : ''
   type SavedItem = {
     id: string
@@ -1894,7 +2543,6 @@ function SearchTab({
   )
 
   const showingSaved = mode === 'saved'
-  const showingLexicon = mode === 'lexicon'
   const savedItemsByFilter = useMemo(() => {
     if (savedFilter === 'marks') return allSavedItems.filter((i) => i.kind === 'mark')
     if (savedFilter === 'notes') return allSavedItems.filter((i) => i.kind === 'note')
@@ -1918,8 +2566,8 @@ function SearchTab({
   )
 
   const resultCount = useMemo(
-    () => (showingLexicon ? 0 : showingSaved ? filteredSavedItems.length : query.trim() ? results.length : recentSearchCount),
-    [showingLexicon, showingSaved, filteredSavedItems.length, query, results.length, recentSearchCount],
+    () => (showingSaved ? filteredSavedItems.length : query.trim() ? results.length : recentSearchCount),
+    [showingSaved, filteredSavedItems.length, query, results.length, recentSearchCount],
   )
 
   return (
@@ -1937,12 +2585,6 @@ function SearchTab({
             onClick={() => setMode('saved')}
           >
             <Bookmark size={14} /> {t('saved')}
-          </button>
-          <button
-            className={`search-mode-btn ${mode === 'lexicon' ? 'active' : ''}`}
-            onClick={() => setMode('lexicon')}
-          >
-            <BookOpen size={14} /> Lexicon
           </button>
         </div>
         {showingSaved && (
@@ -1965,6 +2607,13 @@ function SearchTab({
             >
               <Highlighter size={14} /> Notes
             </button>
+            <button
+              className="search-mode-btn saved-export-btn"
+              onClick={() => downloadStudySessionMarkdown(notes ?? [], highlights, all)}
+              title="Export notes & marks as Markdown"
+            >
+              <FileDown size={14} />
+            </button>
           </div>
         )}
         <div className="search-bar">
@@ -1975,7 +2624,7 @@ function SearchTab({
             value={query}
             autoFocus
             onChange={(e) => onQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && !showingSaved && !showingLexicon && onSearch(query)}
+            onKeyDown={(e) => e.key === 'Enter' && !showingSaved && onSearch(query)}
           />
           {query && (
             <button className="search-clear" onClick={() => { onQuery(''); setMode('search') }}>
@@ -1997,7 +2646,7 @@ function SearchTab({
             </select>
           )}
         </div>
-        {!showingLexicon && (query.trim() || showingSaved) && resultCount > 0 && (
+        {(query.trim() || showingSaved) && resultCount > 0 && (
           <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
         )}
       </div>
@@ -2010,7 +2659,7 @@ function SearchTab({
               <div
                 key={`${item.kind}-${item.id}`}
                 className={`verse-card ${selectedId === item.verse.id ? 'active' : ''}`}
-                onClick={() => onSelect(item.verse.id)}
+                onClick={() => onSelect(item.verse.id, item.verse)}
                 onDoubleClick={() => onSelectResult(item.verse.id, `${item.verse.bookName} ${item.verse.chapter}:${item.verse.verse}`, item.versionId, item.versionAbbreviation)}
                 onPointerEnter={() => onHoverVerse(item.verse.id)}
                 onFocus={() => onHoverVerse(item.verse.id)}
@@ -2066,7 +2715,7 @@ function SearchTab({
                   </span>
                 </div>
                 {item.kind === 'note' && item.noteBody && (
-                  <div className="verse-note-body">{item.noteBody}</div>
+                  <NoteBody body={item.noteBody} onOpenLink={onOpenNoteLink} />
                 )}
                 <div
                   className="verse-text"
@@ -2077,8 +2726,6 @@ function SearchTab({
               </div>
             ))
           )
-        ) : showingLexicon ? (
-          <LexiconTab query={query} onQuery={onQuery} onSelect={onSelect} mode="entry" />
         ) : !query.trim() ? (
           <div className="recent-searches">
             <div className="recent-searches-heading">
@@ -2098,7 +2745,7 @@ function SearchTab({
                     <div
                       key={recent.id}
                       className={`verse-card ${selectedId === verse.id ? 'active' : ''}`}
-                      onClick={() => onSelect(recent.verseId)}
+                      onClick={() => onSelect(recent.verseId, verse)}
                       onDoubleClick={() => onSelectResult(recent.verseId, recent.query, recent.versionId, recent.versionAbbreviation)}
                       onPointerEnter={() => onHoverVerse(verse.id)}
                       onFocus={() => onHoverVerse(verse.id)}
@@ -2137,7 +2784,7 @@ function SearchTab({
             <div
               key={verse.id}
               className={`verse-card ${selectedId === verse.id ? 'active' : ''}`}
-              onClick={() => onSelect(verse.id)}
+              onClick={() => onSelect(verse.id, verse)}
               onDoubleClick={() => onSelectResult(verse.id, query, readerVersion ? String(readerVersion.id) : verse.translation, readerVersion ? (readerVersion.abbreviation || readerVersion.name) : verse.translation.toUpperCase())}
               onPointerEnter={() => onHoverVerse(verse.id)}
               onFocus={() => onHoverVerse(verse.id)}
@@ -2762,7 +3409,7 @@ function OldNetworkTab({
 
   const personPaths = useMemo(() => {
     if (!personPath.length) return []
-    const color = SCENE_PALETTE[theme].nodeColors.person
+    const color = scenePalette(theme).nodeColors.person
     const points = personPath.map((n) => ({ x: n.x, y: n.y, z: n.z }))
     return [{ id: focusedNodeId ?? 'person-path', points, color }]
   }, [personPath, focusedNodeId, theme])
@@ -2814,7 +3461,7 @@ function OldNetworkTab({
 
   const userJourneyPaths = useMemo(() => {
     if (!showUserJourney || userJourneyNodes.length < 2) return []
-    const color = SCENE_PALETTE[theme].nodeColors.verse
+    const color = scenePalette(theme).nodeColors.verse
     const points = userJourneyNodes.map((n) => ({ x: n.x, y: n.y, z: n.z }))
     return [{ id: 'user-journey', points, color }]
   }, [userJourneyNodes, showUserJourney, theme])
@@ -2856,7 +3503,7 @@ function OldNetworkTab({
 
   const friendJourneyPaths = useMemo(() => {
     if (!showFriendJourney || friendWaypointNodes.length < 2) return []
-    const color = SCENE_PALETTE[theme].nodeColors.friendWaypoint
+    const color = scenePalette(theme).nodeColors.friendWaypoint
     const points = friendWaypointNodes.map((n) => ({ x: n.x, y: n.y, z: n.z }))
     return [{ id: 'friend-journey', points, color }]
   }, [friendWaypointNodes, showFriendJourney, theme])
@@ -3225,7 +3872,7 @@ function OldNetworkTab({
             ['doctrine', 'Doctrine'],
             ['userWaypoint', 'Journey'],
           ].map(([kind, label]) => {
-            const [r, g, b] = SCENE_PALETTE[theme].nodeColors[kind] ?? [128, 128, 128]
+            const [r, g, b] = scenePalette(theme).nodeColors[kind] ?? [128, 128, 128]
             return (
               <span key={kind}>
                 <span className="legend-dot" style={{ background: `rgb(${r}, ${g}, ${b})` }} /> {label}
@@ -3630,6 +4277,7 @@ const MAP_THEME_PALETTE = {
   dark: {
     fallbackBackdrop: 'linear-gradient(180deg, #181d23 0%, #101318 100%)',
     route: '#d7be7d',
+    pulse: '#d7be7d',
     markerDefault: '#a98b54',
     markerRelevant: '#8fd3c8',
     markerActive: '#f2efe6',
@@ -3639,6 +4287,9 @@ const MAP_THEME_PALETTE = {
   light: {
     fallbackBackdrop: 'linear-gradient(180deg, #f4ead7 0%, #e8ddc9 100%)',
     route: '#a98b54',
+    // Deep rust — the muted-gold route color was washing out on parchment
+    // tiles; the highlight needs to read from across the map.
+    pulse: '#a8501a',
     markerDefault: '#a98b54',
     markerRelevant: '#5f7438',
     markerActive: '#d7be7d',
@@ -3768,6 +4419,7 @@ function FallbackMapView({
   relevantIds,
   pathPoints,
   center,
+  focus,
   onSelect,
   theme,
   modernNames,
@@ -3781,6 +4433,7 @@ function FallbackMapView({
   relevantIds: Set<string>
   pathPoints: Array<{ lat: number; lng: number }>
   center: { lat: number; lng: number }
+  focus?: { lat: number; lng: number; ts: number } | null
   onSelect: (id: string) => void
   theme: 'dark' | 'light'
   modernNames?: boolean
@@ -3805,6 +4458,20 @@ function FallbackMapView({
   useEffect(() => {
     onViewChange?.(panOffset, scale)
   }, [panOffset, scale, onViewChange])
+  // Pan the focused place into view — the fallback has no panTo, so a
+  // Wayfinder jump or a selected stop recenters by math instead. Center of
+  // the viewport in world coords is centerWorld - panOffset / scale.
+  // Seed with the mount-time pulse so the restored selection doesn't
+  // yank the snapshot-restored camera — only new focuses recenter.
+  const lastFocusTsRef = useRef(focus?.ts ?? 0)
+  useEffect(() => {
+    if (!focus || focus.ts === lastFocusTsRef.current || !viewport.width || !viewport.height) return
+    lastFocusTsRef.current = focus.ts
+    const w = latLngToWorld(focus.lat, focus.lng, FALLBACK_MAP_ZOOM)
+    const s = Math.max(scaleRef.current, 2.0)
+    setScale(s)
+    setPanOffset({ x: (centerWorld.x - w.x) * s, y: (centerWorld.y - w.y) * s })
+  }, [focus, viewport.width, viewport.height, centerWorld])
   const lastResetKeyRef = useRef(resetKey)
   useEffect(() => {
     if (resetKey === lastResetKeyRef.current) return
@@ -3850,10 +4517,12 @@ function FallbackMapView({
   const tiles = useMemo(() => {
     if (!viewport.width || !viewport.height) return []
 
-    const startTileX = Math.floor(visibleTopLeft.x / TILE_SIZE)
-    const endTileX = Math.floor(visibleBottomRight.x / TILE_SIZE)
-    const startTileY = Math.floor(visibleTopLeft.y / TILE_SIZE)
-    const endTileY = Math.floor(visibleBottomRight.y / TILE_SIZE)
+    // One-tile bleed margin so a mid-gesture pan doesn't show bare backdrop
+    // at the edges before the next render catches up.
+    const startTileX = Math.floor(visibleTopLeft.x / TILE_SIZE) - 1
+    const endTileX = Math.floor(visibleBottomRight.x / TILE_SIZE) + 1
+    const startTileY = Math.floor(visibleTopLeft.y / TILE_SIZE) - 1
+    const endTileY = Math.floor(visibleBottomRight.y / TILE_SIZE) + 1
 
     const tileList: Array<{ x: number; y: number; src: string }> = []
 
@@ -3872,18 +4541,26 @@ function FallbackMapView({
     return tileList
   }, [scale, tileCount, visibleBottomRight.x, visibleBottomRight.y, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
 
+  // World projections are stable per place/path — hoist the trig out of the
+  // per-frame path so a commit only pays multiplication + a viewport filter.
+  const placeWorldPoints = useMemo(
+    () => places.map((place) => ({ place, projected: latLngToWorld(place.lat, place.lng, FALLBACK_MAP_ZOOM) })),
+    [places],
+  )
+  const pathWorldPoints = useMemo(
+    () => pathPoints.map((point) => latLngToWorld(point.lat, point.lng, FALLBACK_MAP_ZOOM)),
+    [pathPoints],
+  )
+
   const markerPoints = useMemo(() => {
     if (!viewport.width || !viewport.height) return []
 
-    return places
-      .map((place) => {
-        const projected = latLngToWorld(place.lat, place.lng, FALLBACK_MAP_ZOOM)
-        return {
-          place,
-          x: (projected.x - visibleTopLeft.x) * scale,
-          y: (projected.y - visibleTopLeft.y) * scale,
-        }
-      })
+    return placeWorldPoints
+      .map(({ place, projected }) => ({
+        place,
+        x: (projected.x - visibleTopLeft.x) * scale,
+        y: (projected.y - visibleTopLeft.y) * scale,
+      }))
       .filter(
         (point) =>
           point.x >= -64 &&
@@ -3891,21 +4568,18 @@ function FallbackMapView({
           point.y >= -64 &&
           point.y <= viewport.height + 64,
       )
-  }, [places, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
+  }, [placeWorldPoints, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
 
   const pathPixels = useMemo(() => {
     if (!viewport.width || !viewport.height) return []
 
-    return pathPoints
-      .map((point) => {
-        const projected = latLngToWorld(point.lat, point.lng, FALLBACK_MAP_ZOOM)
-        return {
-          x: (projected.x - visibleTopLeft.x) * scale,
-          y: (projected.y - visibleTopLeft.y) * scale,
-        }
-      })
+    return pathWorldPoints
+      .map((projected) => ({
+        x: (projected.x - visibleTopLeft.x) * scale,
+        y: (projected.y - visibleTopLeft.y) * scale,
+      }))
       .filter((point) => point.x >= -32 && point.x <= viewport.width + 32 && point.y >= -32 && point.y <= viewport.height + 32)
-  }, [pathPoints, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
+  }, [pathWorldPoints, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
 
   const firstCenterRunRef = useRef(true)
   useEffect(() => {
@@ -3952,6 +4626,32 @@ function FallbackMapView({
     gesture.mode = 'idle'
   }, [centerWorld.x, centerWorld.y, panOffset, scale, viewport.height, viewport.width])
 
+  const layerRef = useRef<HTMLDivElement | null>(null)
+  const gestureLiveRef = useRef<{ pan: Point; scale: number } | null>(null)
+
+  // During a gesture the whole tile+marker layer rides one composited CSS
+  // transform — React state (and the tile/marker projection pass) only runs
+  // once, when the last finger lifts, instead of on every pointermove.
+  const applyLiveTransform = useCallback(
+    (livePan: Point, liveScale: number) => {
+      const layer = layerRef.current
+      if (!layer) return
+      const k = liveScale / scale
+      const tx = viewport.width / 2 + livePan.x - k * (viewport.width / 2 + panOffset.x)
+      const ty = viewport.height / 2 + livePan.y - k * (viewport.height / 2 + panOffset.y)
+      layer.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`
+      gestureLiveRef.current = { pan: livePan, scale: liveScale }
+    },
+    [scale, panOffset.x, panOffset.y, viewport.width, viewport.height],
+  )
+
+  // Committed state renders the layer at the live position — the gesture
+  // transform is then a no-op and is dropped.
+  useLayoutEffect(() => {
+    const layer = layerRef.current
+    if (layer?.style.transform) layer.style.transform = ''
+  }, [panOffset, scale])
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.pointerType !== 'touch') return
     if ((event.target as HTMLElement | null)?.closest('button')) return
@@ -3984,7 +4684,7 @@ function FallbackMapView({
         event.preventDefault()
         const nextPan = { x: gesture.startPan.x + dx, y: gesture.startPan.y + dy }
         panOffsetRef.current = nextPan
-        setPanOffset(nextPan)
+        applyLiveTransform(nextPan, scaleRef.current)
       }
       return
     }
@@ -4001,8 +4701,7 @@ function FallbackMapView({
       }
       scaleRef.current = nextScale
       panOffsetRef.current = nextPan
-      setScale(nextScale)
-      setPanOffset(nextPan)
+      applyLiveTransform(nextPan, nextScale)
       event.preventDefault()
     }
   }
@@ -4015,6 +4714,14 @@ function FallbackMapView({
       container.releasePointerCapture(event.pointerId)
     }
     updateGestureFromPointers()
+    // Commit the live gesture once the last pointer lifts — one re-render
+    // per gesture instead of one per pointermove.
+    if (gesture.pointers.size === 0 && gestureLiveRef.current) {
+      const live = gestureLiveRef.current
+      gestureLiveRef.current = null
+      setPanOffset(live.pan)
+      setScale(live.scale)
+    }
   }
 
   return (
@@ -4027,54 +4734,61 @@ function FallbackMapView({
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
     >
-      {viewport.width > 0 && viewport.height > 0 && tiles.map((tile) => (
-        <img
-          key={`${tile.src}-${tile.x}-${tile.y}`}
-          className="map-tile"
-          src={tile.src || undefined}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          onError={(event) => {
-            // Offline/blocked tile hosts shouldn't leave a checkerboard of
-            // broken-image icons; the antique backdrop + pins still work.
-            event.currentTarget.style.visibility = 'hidden'
-          }}
-          style={{ left: tile.x, top: tile.y, width: TILE_SIZE * scale, height: TILE_SIZE * scale }}
-        />
-      ))}
-
-      <svg className="map-svg map-route-overlay" viewBox={`0 0 ${Math.max(viewport.width, 1)} ${Math.max(viewport.height, 1)}`} preserveAspectRatio="none" aria-hidden="true">
-        {pathPixels.length > 1 && (
-          <polyline
-            points={pathPixels.map((point) => `${point.x},${point.y}`).join(' ')}
-            fill="none"
-            stroke={palette.route}
-            strokeOpacity="0.95"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+      <div
+        ref={layerRef}
+        className="map-gesture-layer"
+        style={{ position: 'absolute', inset: 0, willChange: 'transform', transformOrigin: '0 0' }}
+      >
+        {viewport.width > 0 && viewport.height > 0 && tiles.map((tile) => (
+          <img
+            key={tile.src}
+            className="map-tile"
+            src={tile.src || undefined}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            decoding="async"
+            onError={(event) => {
+              // Offline/blocked tile hosts shouldn't leave a checkerboard of
+              // broken-image icons; the antique backdrop + pins still work.
+              event.currentTarget.style.visibility = 'hidden'
+            }}
+            style={{ left: tile.x, top: tile.y, width: TILE_SIZE * scale, height: TILE_SIZE * scale }}
           />
-        )}
-      </svg>
+        ))}
 
-      {markerPoints.map((point) => {
-        const active = point.place.id === activePlaceId
-        const relevant = relevantIds.has(point.place.id)
-        return (
-          <button
-            key={point.place.id}
-            type="button"
-            className={`map-pin ${active ? 'active' : ''} ${relevant ? 'relevant' : ''}`}
-            style={{ left: point.x, top: point.y }}
-            onClick={() => onSelect(point.place.id)}
-            title={modernNames && point.place.modernName ? `${point.place.name} · ${point.place.modernName}` : point.place.name}
-          >
-            <span className="map-pin-dot" />
-            <span className="map-pin-label">{modernNames ? (point.place.modernName ?? point.place.name) : point.place.name}</span>
-          </button>
-        )
-      })}
+        <svg className="map-svg map-route-overlay" viewBox={`0 0 ${Math.max(viewport.width, 1)} ${Math.max(viewport.height, 1)}`} preserveAspectRatio="none" aria-hidden="true">
+          {pathPixels.length > 1 && (
+            <polyline
+              points={pathPixels.map((point) => `${point.x},${point.y}`).join(' ')}
+              fill="none"
+              stroke={palette.route}
+              strokeOpacity="0.95"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+
+        {markerPoints.map((point) => {
+          const active = point.place.id === activePlaceId
+          const relevant = relevantIds.has(point.place.id)
+          return (
+            <button
+              key={point.place.id}
+              type="button"
+              className={`map-pin ${active ? 'active' : ''} ${relevant ? 'relevant' : ''}`}
+              style={{ left: point.x, top: point.y }}
+              onClick={() => onSelect(point.place.id)}
+              title={modernNames && point.place.modernName ? `${point.place.name} · ${point.place.modernName}` : point.place.name}
+            >
+              <span className="map-pin-dot" />
+              <span className="map-pin-label">{modernNames ? (point.place.modernName ?? point.place.name) : point.place.name}</span>
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -4293,15 +5007,15 @@ function MapPlacePopup({
 
           <div className="map-place-popup-actions">
             <button type="button" className="secondary" onClick={onShare}>
-              <Share2 size={13} /> Share card
+              <Share2 size={14} /> Share card
             </button>
             <button type="button" className="secondary" onClick={onCopyLink}>
-              <Copy size={13} /> Copy link
+              <Copy size={14} /> Copy link
             </button>
           </div>
 
           <a className="wiki-link map-place-popup-link" href={wikiLink} target="_blank" rel="noreferrer">
-            <ExternalLink size={12} /> {t('readOnWikipedia')}
+            <ExternalLink size={14} /> {t('readOnWikipedia')}
           </a>
         </div>
       </div>
@@ -4402,6 +5116,7 @@ function MapTab({
   onSelect,
   selectedId,
   theme,
+  pitchBlack,
   query,
   onQuery,
   searchResultsHost,
@@ -4414,6 +5129,7 @@ function MapTab({
   onSelect: (id: string) => void
   selectedId: string | null
   theme: 'dark' | 'light'
+  pitchBlack?: boolean
   query: string
   onQuery: (q: string) => void
   searchResultsHost: HTMLDivElement | null
@@ -4433,7 +5149,9 @@ function MapTab({
   const mapCenter = useMemo(() => getFallbackCenter(allPlaces), [allPlaces])
   const isNativePlatform = Capacitor.isNativePlatform()
   const [googleStatus, setGoogleStatus] = useState<{ isLoaded: boolean; loadError?: Error }>({ isLoaded: false })
-  const isLoaded = !isNativePlatform && googleStatus.isLoaded
+  // Google Maps now loads on native too — the WebView runs the same JS API.
+  // If the key is rejected in-app, loadError drops to the fallback map.
+  const isLoaded = googleStatus.isLoaded
   const loadError = googleStatus.loadError
 
   const relevantPlaces = useMemo(() => getPlacesForVerse(selectedVerse, 6), [selectedVerse])
@@ -4448,7 +5166,7 @@ function MapTab({
       <div className="map-search-dropdown" role="menu" aria-label={t('search')}>
         {characterResults.length > 0 && (
           <div className="map-search-group">
-            <div className="map-search-group-label"><Users size={12} /> {t('characters')}</div>
+            <div className="map-search-group-label"><Users size={14} /> {t('characters')}</div>
             {characterResults.slice(0, 25).map((c) => (
               <button key={c.id} type="button" className="map-search-result" onClick={() => selectCharacter(c, 'search')}>
                 <span>{c.name}</span>
@@ -4459,7 +5177,7 @@ function MapTab({
         )}
         {placeResults.length > 0 && (
           <div className="map-search-group">
-            <div className="map-search-group-label"><MapIcon size={12} /> {t('places')}</div>
+            <div className="map-search-group-label"><MapIcon size={14} /> {t('places')}</div>
             {placeResults.slice(0, 25).map((p) => (
               <button key={p.id} type="button" className="map-search-result" onClick={() => selectPlaceFromSearch(p.id)}>
                 <span>{p.name}</span>
@@ -4510,7 +5228,10 @@ function MapTab({
       restoreAppliedRef.current = false
       return
     }
-    if (!activeCharacter) {
+    // A queued (or just-landed) Wayfinder→map jump owns the selection —
+    // snapping to the verse-derived default here raced it and left the
+    // wrong place active in the sidebar.
+    if (!focusPlace && !activeCharacter && !focusHandledRef.current) {
       const defaultId = relevantPlaces[0]?.id ?? allPlaces[0]?.id ?? ''
       setMapActivePlaceId(defaultId)
       setSidebarPlaceId(defaultId)
@@ -4777,13 +5498,14 @@ function MapTab({
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
 
-  const selectSidebarPlace = (id: string) => {
+  const selectSidebarPlace = (id: string, moveCamera = true) => {
     setMapActivePlaceId(id)
     setSidebarPlaceId(id)
     setActiveCharacter(null)
     onQuery('')
     setSelectionSource('search')
     setShowPlacePopup(false)
+    if (!moveCamera) return
     ensurePlaceVisible(id)
     const place = getPlace(id)
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
@@ -4828,22 +5550,70 @@ function MapTab({
   const focusHandledRef = useRef(false)
   useEffect(() => {
     if (!focusPlace) return
-    // The fallback map has no Google map instance, but can still select and
-    // mark the focused place.
-    if (!isNativePlatform && !mapRef.current) return
+    // Wait for whichever surface will actually render before consuming:
+    // the Google instance pans the camera to the pulse; the fallback (a
+    // real load failure, not just a slow first paint) marks the place via
+    // the active pin. Consuming before the map exists — the old native
+    // path skipped the mapRef wait — set the pulse but never moved the
+    // camera, so the highlight landed off-screen.
+    if (!loadError && !mapRef.current) return
     const place = getPlace(focusPlace.id)
+    // Hold the focus while the place catalog is still loading — consuming it
+    // here dropped the jump entirely and the map fell back to its derived
+    // default place, which is how taps landed on the wrong location.
+    if (!place && !allPlaces.length) return
     if (place) {
-      selectSidebarPlace(focusPlace.id)
+      // Camera choreography is owned below — selectSidebarPlace's own
+      // ensurePlaceVisible pan+glide would run a second competing animation.
+      selectSidebarPlace(focusPlace.id, false)
       setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
+      // Wayfinder jumps land dead center at bird's-eye height — not just
+      // "inside the current bounds" like a casual pin tap. The zoom glides
+      // in single steps (same feel as the character-path travel) so the
+      // arrival reads as a swoop, not a cut. The pulse persists until the
+      // next selection replaces it.
+      const map = mapRef.current
+      if (map) {
+        map.panTo({ lat: place.lat, lng: place.lng })
+        const glideTo = (target: number) => {
+          const z = map.getZoom() ?? target
+          if (Math.abs(z - target) < 0.5) {
+            map.setZoom(target)
+            return
+          }
+          window.setTimeout(() => {
+            map.setZoom(z + Math.sign(target - z))
+            glideTo(target)
+          }, 180)
+        }
+        glideTo(12)
+      }
       focusHandledRef.current = true
     }
     onFocusConsumed()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusPlace, mapReady])
+  }, [focusPlace, mapReady, loadError, allPlaces])
+
+  // The sidebar opening shrinks the canvas by a third — without a resize
+  // event Google's projection goes stale and the pulse appears to drift.
+  // After the transition settles, resize then gently re-center on any
+  // freshly-pinned pulse so the highlight lands centered in the new
+  // viewport. A restored (old-ts) pulse only triggers the resize.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const id = window.setTimeout(() => {
+      google.maps.event.trigger(map, 'resize')
+      if (mapPulse && Date.now() - mapPulse.ts < 5000) {
+        map.panTo({ lat: mapPulse.lat, lng: mapPulse.lng })
+      }
+    }, 340)
+    return () => window.clearTimeout(id)
+  }, [sidebarOpen, mapPulse, mapReady])
 
   useEffect(() => {
-    mapRef.current?.setOptions(getMapOptions(baseLayer, theme))
-  }, [baseLayer, theme, mapReady])
+    mapRef.current?.setOptions(getMapOptions(baseLayer, theme, pitchBlack))
+  }, [baseLayer, theme, pitchBlack, mapReady])
 
   useEffect(() => {
     const map = mapRef.current
@@ -4897,21 +5667,23 @@ function MapTab({
   const initialMapZoom = useRef(initialCamera?.zoom ?? 2).current
   const mapOptions = useMemo(
     () => ({
-      ...getMapOptions(baseLayer, theme),
+      ...getMapOptions(baseLayer, theme, pitchBlack),
       minZoom: 1,
       maxZoom: 18,
       ...(allPlacesBounds
         ? { restriction: { latLngBounds: allPlacesBounds, strictBounds: false } }
         : {}),
     }),
-    [baseLayer, theme, allPlacesBounds],
+    [baseLayer, theme, pitchBlack, allPlacesBounds],
   )
   const routePolylineOptions = useMemo(
     () => ({ strokeColor: palette.route, strokeOpacity: 0.9, strokeWeight: 3 }),
     [palette],
   )
   useEffect(() => {
-    if (!activeEra || !mapRef.current || !eraPlaces.length) return
+    // A queued or just-landed Wayfinder jump owns the camera — fitting the
+    // era bounds here redirected mid-pan and flew the map past the pulse.
+    if (!activeEra || !mapRef.current || !eraPlaces.length || focusPlace || focusHandledRef.current) return
     const lats = eraPlaces.map((place) => place.lat)
     const lngs = eraPlaces.map((place) => place.lng)
     mapRef.current.fitBounds(
@@ -4924,8 +5696,8 @@ function MapTab({
       56,
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeEra, eraPlaces, mapReady])
-  const useFallbackMap = isNativePlatform || loadError || !isLoaded
+  }, [activeEra, eraPlaces, mapReady, focusPlace])
+  const useFallbackMap = loadError || !isLoaded
 
   return (
     <div className={`panel map-layout ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`} style={mapLayoutStyle}>
@@ -4934,7 +5706,7 @@ function MapTab({
           {searchResultsHost ? createPortal(searchResultsContent(), searchResultsHost) : null}
 
           <div className="map-canvas map-canvas-google">
-            {!isNativePlatform && <GoogleMapLoader onStatus={setGoogleStatus} />}
+            <GoogleMapLoader onStatus={setGoogleStatus} />
             {popupPlace ? (
               <MapPlacePopup
                 place={popupPlace}
@@ -4967,7 +5739,7 @@ function MapTab({
             </div>
             {mapToast && <div className="map-toast">{mapToast}</div>}
             <button type="button" className="map-reset-btn" title="Reset view to all places" onClick={resetMapView}>
-              <Maximize2 size={13} /> Reset
+              <Maximize2 size={14} /> Reset
             </button>
             {useFallbackMap ? (
               <FallbackMapView
@@ -4976,6 +5748,7 @@ function MapTab({
                 relevantIds={relevantIds}
                 pathPoints={pathCoords}
                 center={center}
+                focus={mapPulse}
                 onSelect={selectPlace}
                 theme={theme}
                 modernNames={showModernNames}
@@ -4987,42 +5760,21 @@ function MapTab({
             ) : null}
             {loadError && !isNativePlatform && !useFallbackMap && <div className="empty">{t('mapLoadError')}</div>}
             {!useFallbackMap && !isLoaded && (
-              <div className="empty" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div className="empty loading">
                 <Loader2 className="spin" size={18} /> {t('loading')}
               </div>
             )}
             {isLoaded && !useFallbackMap && !allPlaces.length && (
-              <div className="empty" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div className="empty loading">
                 <Loader2 className="spin" size={18} /> Loading places…
               </div>
             )}
             {isLoaded && !useFallbackMap && allPlaces.length > 0 && (<>
-              <div
-                className="map-base-control"
-                style={{
-                  position: 'absolute',
-                  top: '0.75rem',
-                  left: '0.75rem',
-                  zIndex: 10,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  flexWrap: 'wrap',
-                }}
-              >
+              <div className="map-base-control">
                 <select
                   aria-label="Base map"
                   value={baseLayer}
                   onChange={(e) => setBaseLayer(e.target.value as MapBaseLayer)}
-                  style={{
-                    padding: '0.4rem 0.6rem',
-                    borderRadius: '0.5rem',
-                    border: '1px solid color-mix(in srgb, var(--accent) 22%, var(--muted))',
-                    background: 'var(--surface)',
-                    color: 'var(--text)',
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                  }}
                 >
                   {BASE_LAYERS.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -5030,13 +5782,7 @@ function MapTab({
                     </option>
                   ))}
                 </select>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '0.4rem',
-                  }}
-                >
+                <div className="map-filter-pills">
                   {[
                     { id: 'places', label: 'Places', active: showPlaceMarkers, toggle: setShowPlaceMarkers },
                     { id: 'regions', label: 'Regions', active: showRegions, toggle: setShowRegions },
@@ -5044,39 +5790,13 @@ function MapTab({
                     { id: 'context', label: 'Context', active: showGeo, toggle: setShowGeo },
                   ].map((pill) => {
                     const isActive = pill.active
-                    const activeBg =
-                      theme === 'dark'
-                        ? 'rgba(125, 160, 210, 0.36)'
-                        : '#d6e4f5'
-                    const activeBorder =
-                      theme === 'dark'
-                        ? '1px solid rgba(150, 185, 235, 0.6)'
-                        : '1px solid #a8c0e0'
-                    const activeColor =
-                      theme === 'dark' ? '#e8f0ff' : '#142030'
                     return (
                       <button
                         key={pill.id}
                         type="button"
                         aria-pressed={isActive}
                         onClick={() => pill.toggle(!isActive)}
-                        style={{
-                          padding: '0.4rem 0.85rem',
-                          borderRadius: '9999px',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          border: isActive
-                            ? activeBorder
-                            : '1px solid color-mix(in srgb, var(--accent) 22%, var(--muted))',
-                          background: isActive ? activeBg : 'var(--surface)',
-                          color: isActive ? activeColor : 'var(--text)',
-                          boxShadow: isActive
-                            ? '0 0 0.5rem rgba(100, 140, 200, 0.22)'
-                            : '0 1px 2px rgba(0,0,0,0.06)',
-                          transition: 'all 0.15s ease',
-                          userSelect: 'none',
-                        }}
+                        className={`map-filter-pill${isActive ? ' on' : ''}`}
                       >
                         {pill.label}
                       </button>
@@ -5131,7 +5851,7 @@ function MapTab({
                   <MapPulse
                     key={mapPulse.ts}
                     position={{ lat: mapPulse.lat, lng: mapPulse.lng }}
-                    color={palette.route}
+                    color={palette.pulse}
                   />
                 )}
                 <MapRegions show={showRegions} theme={theme} selectedRegionIds={selectedRegionIds} />

@@ -1,13 +1,11 @@
 import { Component, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { findVerse, getAllVerses, searchBible } from './bible'
-import { getCachedData } from './indexedStorage'
-// Version catalog cache key — duplicated from YouVersionReaderTab so the
-// Forge doesn't import the whole YouVersion SDK module graph just for a
-// string (that import chain was also a crash risk at module load).
-const ALL_VERSIONS_CACHE_KEY = 'youversion-all-bible-versions@2'
+import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
+import { loadVersionCatalog } from './youversion'
 import { loadSavedPaths, type SavedPath } from './paths'
 import { shareJourneyCard } from './journeyCard'
+import { downloadSermon } from './sermonExport'
 import {
   INBOX_SERMON_ID,
   SERMONS_CHANGED_EVENT,
@@ -66,6 +64,7 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
   const [planWeeks, setPlanWeeks] = useState(4)
   // Right-click on a rail sermon — rename / delete live here.
   const [railCtx, setRailCtx] = useState<{ x: number; y: number; id: string } | null>(null)
+  const [exportMenu, setExportMenu] = useState<{ x: number; y: number } | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   // One-slot deferred deletion — the doomed card stays in the rail with a
   // countdown inside it; the item only leaves the store when the timer
@@ -481,13 +480,28 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
   >([])
   useEffect(() => {
     let cancelled = false
-    void getCachedData<{ id: number; name: string; abbreviation: string; language_tag?: string }[]>(
-      ALL_VERSIONS_CACHE_KEY,
-    ).then((arr) => {
-      if (!cancelled && Array.isArray(arr)) setVersionCatalog(arr.filter((v) => v && v.id && v.name))
-    })
+    // Cached catalog entries arrive in two shapes — REST `/bibles` entries
+    // carry title/localized_title; SDK BibleVersion entries carry the same
+    // but no `name`. Normalize so the picker never filters a whole shape out.
+    const apply = (arr: { id: number; name?: string; title?: string; localized_title?: string; abbreviation?: string; language_tag?: string }[]) => {
+      if (!cancelled && Array.isArray(arr)) {
+        setVersionCatalog(
+          arr
+            .map((v) => ({ ...v, name: v.name ?? v.localized_title ?? v.title ?? '' }))
+            .filter((v) => v && v.id && v.name) as { id: number; name: string; abbreviation: string; language_tag?: string }[],
+        )
+      }
+    }
+    void loadVersionCatalog().then(apply).catch(() => {})
+    const onUpdated = () => {
+      void getCachedData<{ id: number; name?: string; title?: string; localized_title?: string; abbreviation?: string; language_tag?: string }[]>(
+        ALL_VERSIONS_CACHE_KEY,
+      ).then((arr) => { if (arr?.length) apply(arr) }).catch(() => {})
+    }
+    window.addEventListener(ALL_VERSIONS_CACHE_UPDATED_EVENT, onUpdated)
     return () => {
       cancelled = true
+      window.removeEventListener(ALL_VERSIONS_CACHE_UPDATED_EVENT, onUpdated)
     }
   }, [])
   const mentionSources = {
@@ -746,6 +760,18 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                       }}
                     >
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="forge-act"
+                      title="Export sermon — print-ready HTML or Markdown"
+                      aria-label="Export sermon"
+                      onClick={(e) => {
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                        setExportMenu({ x: Math.min(r.left, window.innerWidth - 220), y: r.bottom + 6 })
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     </button>
                     <button
                       type="button"
@@ -1141,6 +1167,32 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
       </div>
       {outlineCopied &&
         createPortal(<div className="yv-copied-toast">Outline copied to clipboard</div>, document.body)}
+      {exportMenu && sermon && (
+        <>
+          <div className="forge-log-move-backdrop" onPointerDown={() => setExportMenu(null)} />
+          <div className="wf-ctx-menu" style={{ top: exportMenu.y, left: exportMenu.x }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="wf-ctx-ref">Export “{sermon.title || 'Untitled sermon'}”</div>
+            <button
+              type="button"
+              onClick={() => {
+                downloadSermon(sermon, series, 'html')
+                setExportMenu(null)
+              }}
+            >
+              Print-ready HTML <small>open → Ctrl+P → PDF</small>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                downloadSermon(sermon, series, 'md')
+                setExportMenu(null)
+              }}
+            >
+              Markdown <small>.md — Obsidian, Docs, editors</small>
+            </button>
+          </div>
+        </>
+      )}
       {railCtx &&
         (() => {
           const s = sermons.find((x) => x.id === railCtx.id)

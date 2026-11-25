@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { getVersesWithWord, lookupLexicon, searchLexicon } from './bible'
+import { Search, X } from 'lucide-react'
+import { findVerse, getVersesWithWord, lookupLexicon, searchLexicon } from './bible'
+import { getLemmaVerses, lemmaTopBooks, lemmaTotal, searchLemmas } from './lemmas'
 import { getTestamentForBook, type Testament } from './bookTaxonomy'
 import { LexiconEntry } from './types'
 import { useI18n } from './i18n'
@@ -123,6 +125,10 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
   const trimmedQuery = debouncedQuery.trim()
   const entry = useMemo(() => lookupLexicon(debouncedQuery), [debouncedQuery])
   const suggestions = useMemo(() => (trimmedQuery ? searchLexicon(debouncedQuery) : []), [debouncedQuery, trimmedQuery])
+  const lemmaResults = useMemo(
+    () => (trimmedQuery ? searchLemmas(debouncedQuery, 6) : []),
+    [debouncedQuery, trimmedQuery],
+  )
   const nameResults = useMemo(
     () => (namesLoaded && trimmedQuery ? searchOpenBibleNames(debouncedQuery, { testament: testamentFilter }) : []),
     [debouncedQuery, namesLoaded, testamentFilter, trimmedQuery],
@@ -216,6 +222,79 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
         </div>
       )}
 
+      {lemmaResults.length > 0 && (
+        <section style={cardStyle}>
+          <div className="lexicon-card-heading" style={{ marginBottom: '0.35rem' }}>
+            <h4 className="section-title" style={{ marginBottom: 0 }}>
+              {t('originalWords')}
+            </h4>
+            <span style={badgeStyle}>Strong's</span>
+          </div>
+          <div className="lemma-list">
+            {lemmaResults.map(({ code, entry: lemma }) => {
+              const topBooks = lemmaTopBooks(lemma)
+              const maxBook = topBooks[0]?.[1] ?? 1
+              const lemmaVerseIds = getLemmaVerses(code, 8)
+              return (
+                <div key={code} className="lemma-item open">
+                  <div className="lemma-head lemma-head-static">
+                    <span className="lemma-script" dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{lemma.l}</span>
+                    <span className="lemma-meta">
+                      <strong>{lemma.t}</strong>
+                      <small>{code} · {lemmaTotal(lemma)}×</small>
+                    </span>
+                  </div>
+                  <div className="lemma-body">
+                    {lemma.d && <p className="lemma-def">{lemma.d}</p>}
+                    {lemma.r.length > 0 && (
+                      <div className="lemma-block">
+                        <span className="lemma-label">{t('semanticRange')}</span>
+                        <div className="lemma-renderings">
+                          {lemma.r.map((r) => <span key={r} className="lemma-rendering">{r}</span>)}
+                        </div>
+                      </div>
+                    )}
+                    {topBooks.length > 0 && (
+                      <div className="lemma-block">
+                        <span className="lemma-label">{t('usageByBook')}</span>
+                        <div className="lemma-books">
+                          {topBooks.map(([book, n]) => (
+                            <div key={book} className="lemma-book-row">
+                              <span className="lemma-book-name">{book}</span>
+                              <span className="lemma-book-track">
+                                <span className="lemma-book-bar" style={{ width: `${Math.max(6, (n / maxBook) * 100)}%` }} />
+                              </span>
+                              <span className="lemma-book-count">{n}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {lemmaVerseIds.length > 0 && (
+                      <div className="lemma-block">
+                        <span className="lemma-label">{t('versesUsing')}</span>
+                        <div className="verse-list">
+                          {lemmaVerseIds.map((id) => {
+                            const v = findVerse(id)
+                            if (!v) return null
+                            return (
+                              <div key={id} className="verse-card" onClick={() => onSelect(v.id)}>
+                                <div className="verse-ref">{v.bookName} {v.chapter}:{v.verse}</div>
+                                <div className="verse-text">{v.text.slice(0, 120)}{v.text.length > 120 ? '…' : ''}</div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
       {entry && !isCompact && (
         <section style={cardStyle}>
           <div className="lexicon-card-heading" style={{ marginBottom: '0.35rem' }}>
@@ -299,6 +378,35 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
       {trimmedQuery && !entry && verses.length === 0 && !namesLoaded && <div className="empty">Loading study data…</div>}
 
       {!trimmedQuery && <div className="empty">Use the search bar above to look up a word or name.</div>}
+    </div>
+  )
+}
+
+/** Standalone lexicon page — owns its query + input so it doesn't depend on
+   the global header search. */
+export function LexiconPage({ onSelect }: { onSelect: (verseId: string) => void }) {
+  const { t } = useI18n()
+  const [q, setQ] = useState('')
+  return (
+    <div className="panel lexicon-page">
+      <div className="search-header">
+        <div className="search-bar">
+          <Search className="search-icon" size={18} />
+          <input
+            type="text"
+            placeholder={t('lexiconPlaceholder')}
+            value={q}
+            autoFocus
+            onChange={(e) => setQ(e.target.value)}
+          />
+          {q && (
+            <button className="search-clear" onClick={() => setQ('')}>
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+      <LexiconTab query={q} onQuery={setQ} onSelect={onSelect} mode="entry" />
     </div>
   )
 }

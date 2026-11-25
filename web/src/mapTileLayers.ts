@@ -11,6 +11,7 @@ export const BASE_LAYERS: { id: MapBaseLayer; label: string }[] = [
 export function getMapOptions(
   base: MapBaseLayer,
   theme: 'dark' | 'light',
+  pitchBlack = false,
 ): google.maps.MapOptions {
   const isSatellite = base === 'satellite'
   const isAntique = base === 'antique'
@@ -18,7 +19,7 @@ export function getMapOptions(
     // Plain string ids — no dependency on the `google` global, so callers
     // can build options before the Maps script finishes loading.
     mapTypeId: (isSatellite ? 'satellite' : 'roadmap') as google.maps.MapTypeId,
-    styles: isAntique ? getMapStyle(theme) : [],
+    styles: isAntique ? getMapStyle(theme, pitchBlack) : [],
     disableDefaultUI: true,
     // Gestures still zoom — the ± buttons were removed in favor of the
     // in-app reset-view control.

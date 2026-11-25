@@ -1,0 +1,446 @@
+{
+  "source": "Curated theological viewpoint matrices. Each entry steel-mans the strongest reading of a debated passage across major traditions.",
+  "passages": [
+    {
+      "id": "rom-9",
+      "title": "Election & predestination",
+      "ref": "Romans 9",
+      "book": "Rom",
+      "chapter": 9,
+      "views": [
+        {
+          "tradition": "Reformed / Calvinist",
+          "summary": "God's unconditional election of individuals — mercy rests on God's will, not human desire or effort (v16). Jacob/Esau demonstrates election prior to birth or works; vessels of wrath display justice.",
+          "verses": ["Rom 9:15-16", "Rom 8:29-30", "Eph 1:4-5"],
+          "voices": ["Augustine", "John Calvin", "Thomas Schreiner", "John Piper"]
+        },
+        {
+          "tradition": "Catholic",
+          "summary": "Corporate and vocational election — God chooses Israel and the church for a mission; predestination is real but works with free cooperation (gratuity of grace, Trent on justification).",
+          "verses": ["Rom 9:6-8", "Rom 11:1-2", "2 Tim 2:20-21"],
+          "voices": ["Thomas Aquinas", "Council of Trent", "Scott Hahn"]
+        },
+        {
+          "tradition": "Eastern Orthodox",
+          "summary": "Election is God's foreknowledge of free response — He elects whom He foresees will choose Him, without violating synergy (cooperation). Pharaoh's hardening is God's response to prior self-hardening.",
+          "verses": ["Rom 9:18", "Exod 8:15", "1 Tim 2:4"],
+          "voices": ["John Chrysostom", "St. John Cassian", "David Bentley Hart"]
+        },
+        {
+          "tradition": "Wesleyan / Arminian",
+          "summary": "Prevenient grace enables all to respond; election is conditional on foreseen faith. Romans 9 concerns nations/roles in redemptive history (Israel vs. church), not individual eternal destinies.",
+          "verses": ["Rom 9:30-33", "John 12:32", "Titus 2:11"],
+          "voices": ["Jacobus Arminius", "John Wesley", "Ben Witherington III"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "Paul is mid-argument about Israel's surprising unbelief — using diatribe rhetoric and Midrashic re-reading of Exodus, not constructing systematic predestination doctrine. Read as theodicy within covenant history.",
+          "verses": ["Rom 9:6", "Rom 9:19-21", "Rom 11:25-32"],
+          "voices": ["N.T. Wright", "James D.G. Dunn", "Krister Stendahl"]
+        }
+      ]
+    },
+    {
+      "id": "gen-1",
+      "title": "Creation & the days of Genesis",
+      "ref": "Genesis 1–2",
+      "book": "Gen",
+      "chapter": 1,
+      "views": [
+        {
+          "tradition": "Young-earth (literal day)",
+          "summary": "Six ordinary 24-hour days ~6,000–10,000 years ago; 'evening and morning' marks literal days; death enters only after the Fall. Scientific appearance of age or catastrophism explains geology.",
+          "verses": ["Gen 1:5", "Exod 20:11", "Rom 5:12"],
+          "voices": ["Henry Morris", "Ken Ham", "Andrew Snelling"]
+        },
+        {
+          "tradition": "Old-earth / Day-age",
+          "summary": "Each 'day' (yom) is an epoch — the order broadly tracks cosmological and biological history; accepts mainstream science while affirming God as sole Creator.",
+          "verses": ["Gen 2:4", "Ps 90:4", "2 Pet 3:8"],
+          "voices": ["Hugh Ross", "Gleason Archer", "J.P. Moreland"]
+        },
+        {
+          "tradition": "Literary framework / analogical",
+          "summary": "The chapter is structured liturgically — two triads of forming (days 1–3) and filling (days 4–6) — proclaiming God as cosmic temple-builder, not describing chronological mechanics.",
+          "verses": ["Gen 1:3-31", "Ps 104:1-9", "Heb 4:3-4"],
+          "voices": ["Augustine", "John Walton", "John Lennox"]
+        },
+        {
+          "tradition": "Catholic",
+          "summary": "Formal position since Pius XII: the soul is directly created; the body's origins may be investigated by science. Genesis teaches truths (one God, ordered creation, human dignity) non-mechanistically.",
+          "verses": ["Gen 1:27", "Wis 11:17", "Col 1:16"],
+          "voices": ["Humani Generis (1950)", "Pontifical Academy of Sciences", "N.T. Wright"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "Gen 1 is Priestly exilic literature answering Babylonian creation myths (Enuma Elish) — demoting sun/moon to 'lights' and rest to Sabbath theology. Composition history matters more than harmonization.",
+          "verses": ["Gen 1:14-16", "Gen 2:2-3", "Isa 51:9-10"],
+          "voices": ["Richard Elliott Friedman", "John Collins", "Michael Heiser"]
+        }
+      ]
+    },
+    {
+      "id": "rom-3-4",
+      "title": "Justification by faith",
+      "ref": "Romans 3–4",
+      "book": "Rom",
+      "chapter": 3,
+      "views": [
+        {
+          "tradition": "Reformed (imputation)",
+          "summary": "Justification is a forensic declaration — Christ's righteousness imputed to the believer, received by faith alone (sola fide), apart from works of the law. Works demonstrate but never contribute.",
+          "verses": ["Rom 3:28", "Rom 4:4-5", "Gal 2:16"],
+          "voices": ["Martin Luther", "John Calvin", "John Piper"]
+        },
+        {
+          "tradition": "Catholic",
+          "summary": "Justification is transformation as well as declaration — infused grace makes the believer actually righteous; faith working through love justifies; Trent anathematized 'sola fide' as excluding charity.",
+          "verses": ["Rom 5:5", "Gal 5:6", "Jas 2:24"],
+          "voices": ["Council of Trent", "Thomas Aquinas", "Catechism §1987-1995"]
+        },
+        {
+          "tradition": "New Perspective on Paul",
+          "summary": "'Works of the law' are Jewish boundary markers (circumcision, food, Sabbath) — Paul's polemic is about Gentile inclusion in the covenant people, not abstract legalism vs. grace.",
+          "verses": ["Rom 3:29-30", "Gal 2:11-14", "Eph 2:11-16"],
+          "voices": ["E.P. Sanders", "James D.G. Dunn", "N.T. Wright"]
+        },
+        {
+          "tradition": "Eastern Orthodox",
+          "summary": "Theosis — salvation is participation in divine life, not merely legal status. Faith and works are one synergistic ascent; 'righteousness of God' is God's own rectifying activity, not a courtroom ledger.",
+          "verses": ["2 Pet 1:4", "Rom 6:4-5", "Phil 2:12-13"],
+          "voices": ["St. Athanasius", "St. Maximus", "Kallistos Ware"]
+        }
+      ]
+    },
+    {
+      "id": "jas-2",
+      "title": "Faith and works",
+      "ref": "James 2",
+      "book": "Jas",
+      "chapter": 2,
+      "views": [
+        {
+          "tradition": "Reformed",
+          "summary": "James uses 'justified' as 'vindicated/shown genuine' — true saving faith necessarily produces works; James attacks dead profession, Paul attacks meritorious works-righteousness. No contradiction.",
+          "verses": ["Jas 2:18-22", "Eph 2:8-10", "Tit 1:16"],
+          "voices": ["John Calvin", "Douglas Moo", "Thomas Schreiner"]
+        },
+        {
+          "tradition": "Catholic / Orthodox",
+          "summary": "James simply states what Paul means: justifying faith is never alone — it is 'faith working through love' (Gal 5:6). Justification genuinely increases through cooperation.",
+          "verses": ["Jas 2:24", "Gal 5:6", "Mt 25:31-46"],
+          "voices": ["Council of Trent", "John Chrysostom", "Bede"]
+        },
+        {
+          "tradition": "Lutheran (tension held)",
+          "summary": "Luther called James 'epistle of straw' — law/gospel hermeneutic keeps them distinct; James speaks to those who've turned grace into license. Both stand, different diagnoses.",
+          "verses": ["Jas 2:14", "Rom 3:28", "Rom 6:1-2"],
+          "voices": ["Martin Luther", "Paul Althaus"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "James may answer a distorted popularization of Paul — early Jewish-Christian wisdom paraenesis, not a systematic soteriology. The 'contradiction' is a later framing problem.",
+          "verses": ["Jas 1:1", "Jas 2:5", "1QS scrolls parallels"],
+          "voices": ["Martin Dibelius", "Luke Timothy Johnson", "Patrick Hartin"]
+        }
+      ]
+    },
+    {
+      "id": "1tim-2",
+      "title": "Women teaching & authority",
+      "ref": "1 Timothy 2:8-15",
+      "book": "1Tim",
+      "chapter": 2,
+      "views": [
+        {
+          "tradition": "Complementarian",
+          "summary": "Creation order grounds a lasting role distinction — women learn and serve fully but authoritative teaching/eldership over men is reserved. 'She will be saved through childbearing' = faithfulness within her domain.",
+          "verses": ["1 Tim 2:12-14", "1 Cor 11:3", "Gen 2:18-23"],
+          "voices": ["Wayne Grudem", "John Piper", "Thomas Schreiner"]
+        },
+        {
+          "tradition": "Egalitarian",
+          "summary": "The prohibition targets a specific Ephesian crisis (false teaching via women, Artemis cult context) — authentein likely means domineering misuse, not ordinary authority. Junia was an apostle; Priscilla taught Apollos.",
+          "verses": ["1 Tim 2:12", "Rom 16:7", "Acts 18:26", "Gal 3:28"],
+          "voices": ["Philip Payne", "Craig Keener", "Linda Belleville"]
+        },
+        {
+          "tradition": "Catholic / Orthodox (ordination)",
+          "summary": "The male apostolate images Christ the bridegroom — ordination is sacramental, not a rights issue. Women hold immense authority elsewhere (Theotokos, doctors of the church like Catherine, Teresa).",
+          "verses": ["Jn 20:1", "Lk 1:38", "Catechism §1577"],
+          "voices": ["John Paul II (Ordinatio Sacerdotalis)", "Thomas Hopko", "St. Teresa of Ávila"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "Many scholars read the Pastorals as post-Pauline consolidation — the restriction reflects second-century institutionalization, debated rather than apostolic norm. Even if Pauline, it's local instruction.",
+          "verses": ["1 Tim 2:9-10", "1 Cor 14:34-35", "Tit 1:5-9"],
+          "voices": ["Raymond Collins", "Margaret MacDonald", "Jorunn Økland"]
+        }
+      ]
+    },
+    {
+      "id": "1cor-11",
+      "title": "Head coverings & the gathering",
+      "ref": "1 Corinthians 11:2-16",
+      "book": "1Cor",
+      "chapter": 11,
+      "views": [
+        {
+          "tradition": "Complementarian (principled)",
+          "summary": "Headship order (God–Christ–man–woman) is creational, but coverings were cultural signifiers — the *principle* (honoring God-given roles) transcends the *symbol*.",
+          "verses": ["1 Cor 11:3-7", "1 Tim 2:13"],
+          "voices": ["Thomas Schreiner", "Wayne Grudem", "D.A. Carson"]
+        },
+        {
+          "tradition": "Head coverings today",
+          "summary": "The command is given as apostolic tradition 'everywhere' (v16) — churches that practice it argue Paul's reasoning is creational, not cultural; covering is the obedience itself.",
+          "verses": ["1 Cor 11:2", "1 Cor 11:16"],
+          "voices": ["Headcovering movement", "Early church fathers (Tertullian)", "Bruce Terry"]
+        },
+        {
+          "tradition": "Egalitarian / Mutualist",
+          "summary": "Paul affirms women praying/prophesying publicly (v5) — the covering debate concerns honor-shame decorum, not hierarchy; 'source of man' (v8-9) is balanced by 'all things from God' (v12).",
+          "verses": ["1 Cor 11:5", "1 Cor 11:11-12", "Gal 3:28"],
+          "voices": ["Gordon Fee", "Craig Keener", "Lucy Peppiatt"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "Corinth was Rome's most status-diverse church — head coverings signaled class/propriety. Some read 14:34-35 as a marginal gloss; the letter negotiates social disruption, not timeless dress code.",
+          "verses": ["1 Cor 11:17-22", "1 Cor 14:34-35"],
+          "voices": ["Bruce Winter", "Antoinette Wire", "Gerd Theissen"]
+        }
+      ]
+    },
+    {
+      "id": "mt-26-eucharist",
+      "title": "'This is my body'",
+      "ref": "Matthew 26:26-29 & parallels",
+      "book": "Matt",
+      "chapter": 26,
+      "views": [
+        {
+          "tradition": "Catholic (transubstantiation)",
+          "summary": "Christ's words are literal-sacrificial — bread and wine become His Body and Blood, the once-for-all sacrifice made sacramentally present (John 6 read literally: 'my flesh is true food').",
+          "verses": ["Mt 26:26-28", "Jn 6:51-56", "1 Cor 10:16", "1 Cor 11:27-29"],
+          "voices": ["Council of Trent", "Thomas Aquinas", "Ignatius of Antioch"]
+        },
+        {
+          "tradition": "Orthodox (mystery)",
+          "summary": "Real presence affirmed as holy mystery — the epiclesis of the Spirit changes the gifts; Orthodox resist scholastic definition (transubstantiation's 'accidents') while insisting the Eucharist IS Christ.",
+          "verses": ["Lk 24:30-31", "Jn 6:53-57", "1 Cor 10:16-17"],
+          "voices": ["John Chrysostom", "John of Damascus", "Alexander Schmemann"]
+        },
+        {
+          "tradition": "Reformed (spiritual presence)",
+          "summary": "Christ is truly present — but spiritually by the Spirit, received by faith. The elements remain bread/wine; the supper is real communion, not re-sacrifice or mere recollection.",
+          "verses": ["1 Cor 10:16", "Mt 26:29", "Westminster Conf. 29.7"],
+          "voices": ["John Calvin", "Institutes 4.17", "Robert Letham"]
+        },
+        {
+          "tradition": "Memorial (Baptist/Zwinglian)",
+          "summary": "'This is' = 'this signifies' — the Supper is covenant memorial and proclamation 'until he comes.' Eating worthily means discerning the church-body, not metaphysical presence.",
+          "verses": ["1 Cor 11:24-26", "Lk 22:19", "Exod 12:14"],
+          "voices": ["Huldrych Zwingli", "Baptist confessions", "A.J. Heschel (seder analogy)"]
+        }
+      ]
+    },
+    {
+      "id": "heb-6",
+      "title": "Can the saved fall away?",
+      "ref": "Hebrews 6:4-8",
+      "book": "Heb",
+      "chapter": 6,
+      "views": [
+        {
+          "tradition": "Reformed (perseverance)",
+          "summary": "The enlightened who fall were never truly regenerate — 'impossible to restore' proves the warning is hypothetical/hyperbolic for the elect; God preserves His own (Phil 1:6; Jn 10:28-29).",
+          "verses": ["Heb 6:9", "Jn 10:28-29", "1 Jn 2:19", "Phil 1:6"],
+          "voices": ["John Calvin", "Thomas Schreiner", "Wayne Grudem"]
+        },
+        {
+          "tradition": "Wesleyan / Arminian",
+          "summary": "Genuine apostasy is possible — the descriptors (tasted the heavenly gift, shared in the Spirit) can only describe real Christians. Warnings are real means of perseverance, not bluffs.",
+          "verses": ["Heb 6:4-6", "Heb 10:26-31", "Ezek 18:24", "2 Pet 2:20-22"],
+          "voices": ["John Wesley", "I. Howard Marshall", "Ben Witherington"]
+        },
+        {
+          "tradition": "Catholic / Orthodox",
+          "summary": "Mortal sin can forfeit grace — restoration is possible through repentance/confession (the 'impossible' refers to re-crucifixion imagery, i.e., baptism can't be repeated, not that return is barred).",
+          "verses": ["Heb 6:6", "Jas 5:19-20", "Rev 2:5"],
+          "voices": ["Council of Trent", "John Chrysostom", "Ambrose"]
+        },
+        {
+          "tradition": "Corporate / Covenant reading",
+          "summary": "The warning addresses the community wavering between temple Judaism and Christ — 'falling away' is corporate apostasy (returning to sacrifices), not an individual's ledger of sins.",
+          "verses": ["Heb 6:1-3", "Heb 10:19-25", "Heb 13:13-14"],
+          "voices": ["William Lane", "Peter O'Brien", "N.T. Wright"]
+        }
+      ]
+    },
+    {
+      "id": "rev-20",
+      "title": "The millennium",
+      "ref": "Revelation 20",
+      "book": "Rev",
+      "chapter": 20,
+      "views": [
+        {
+          "tradition": "Premillennial",
+          "summary": "Christ returns physically, then reigns 1,000 years on earth before the final judgment — the most face-value reading of v4-6, harmonizing OT kingdom promises literally.",
+          "verses": ["Rev 20:4-6", "Isa 11:6-9", "Zech 14:16", "Acts 1:6-7"],
+          "voices": ["Justin Martyr", "Papias", "John Walvoord", "Wayne Grudem"]
+        },
+        {
+          "tradition": "Amillennial",
+          "summary": "The millennium is now — Christ reigns from heaven through the church age; Satan is 'bound' for the nations since Calvary; one return, one resurrection, one judgment.",
+          "verses": ["Rev 20:1-3", "Mt 12:29", "Jn 5:28-29", "2 Pet 3:8"],
+          "voices": ["Augustine", "Geerhardus Vos", "Anthony Hoekema"]
+        },
+        {
+          "tradition": "Postmillennial",
+          "summary": "The gospel progressively Christianizes the world before Christ returns — the millennium is a golden age of gospel triumph within history.",
+          "verses": ["Mt 13:31-33", "Ps 2:8", "Hab 2:14", "1 Cor 15:25"],
+          "voices": ["Jonathan Edwards", "Charles Hodge", "R.C. Sproul (partial)"]
+        },
+        {
+          "tradition": "Preterist / Idealist",
+          "summary": "Revelation encodes AD-70 judgment on Jerusalem/Rome in apocalyptic symbols — the millennium is vindication of the martyrs' souls, not political chronology; structure trumps timeline.",
+          "verses": ["Rev 1:1-3", "Rev 17:9-10", "Mt 24:34"],
+          "voices": ["R.C. Sproul", "Kenneth Gentry", "G.K. Beale (modified idealist)"]
+        }
+      ]
+    },
+    {
+      "id": "gen-6",
+      "title": "The Nephilim & sons of God",
+      "ref": "Genesis 6:1-4",
+      "book": "Gen",
+      "chapter": 6,
+      "views": [
+        {
+          "tradition": "Angel / Watchers",
+          "summary": "'Sons of God' are fallen angels who took human wives — matching the Second Temple reading (1 Enoch) that Jude and Peter appear to echo; Nephilim are giant offspring.",
+          "verses": ["Gen 6:2-4", "Jude 6-7", "2 Pet 2:4-5", "Job 1:6"],
+          "voices": ["1 Enoch", "Michael Heiser", "Many early church fathers"]
+        },
+        {
+          "tradition": "Sethite / Lineage",
+          "summary": "The godly Sethite line intermarrying with Cain's line — 'sons of God' = covenant line; Nephilim were already on earth and unrelated to the unions.",
+          "verses": ["Gen 4:26", "Gen 6:4", "Mt 22:30"],
+          "voices": ["Augustine", "John Calvin", "Meredith Kline"]
+        },
+        {
+          "tradition": "Ruler / Dynastic",
+          "summary": "'Sons of God' = Ancient Near Eastern royal/divine-king ideology — tyrant kings taking harems (the 'daughters of men'), a polemic against despotic violence preceding the flood.",
+          "verses": ["Gen 6:4", "Ps 82:1-6", "Gen 10:8-10"],
+          "voices": ["Umberto Cassuto", "Klaas Smelik", "John Walton"]
+        },
+        {
+          "tradition": "Critical / Mythological",
+          "summary": "A fragment of older mythology inserted as etiology for flood-violence — possibly polemic against Canaanite divine-council myths; its strangeness is deliberate, not accidental.",
+          "verses": ["Gen 6:3", "Gen 11:6-8"],
+          "voices": ["Hermann Gunkel", "Ronald Hendel", "John Collins"]
+        }
+      ]
+    },
+    {
+      "id": "acts-2-38",
+      "title": "Baptism & salvation",
+      "ref": "Acts 2:38",
+      "book": "Acts",
+      "chapter": 2,
+      "views": [
+        {
+          "tradition": "Baptismal regeneration",
+          "summary": "Baptism is the God-appointed means of forgiveness and Spirit — 'be baptized FOR the remission of sins' taken at face value; baptism is where conversion becomes effective.",
+          "verses": ["Acts 2:38", "Acts 22:16", "1 Pet 3:21", "Jn 3:5"],
+          "voices": ["Churches of Christ", "Early fathers (Justin, Cyril)", "Catholic Catechism"]
+        },
+        {
+          "tradition": "Credo (symbolic but essential)",
+          "summary": "Baptism symbolizes the salvation already received by faith — 'for' (eis) can mean 'because of'; the thief on the cross and Acts' order (believing then baptized) set the norm.",
+          "verses": ["Acts 8:36-37", "Acts 16:31-34", "Rom 6:3-4", "Lk 23:43"],
+          "voices": ["Baptist tradition", "Charles Spurgeon", "G.R. Beasley-Murray (as symbol)"]
+        },
+        {
+          "tradition": "Covenant paedobaptist",
+          "summary": "Baptism is the new-covenant sign replacing circumcision — infants of believers are covenant members; 'promise is for you and your children' (v39) is the linchpin.",
+          "verses": ["Acts 2:39", "Col 2:11-12", "Gen 17:7", "1 Cor 7:14"],
+          "voices": ["John Calvin", "Presbyterian/Reformed confessions", "P.C. Marcel"]
+        },
+        {
+          "tradition": "Catholic / Orthodox sacramental",
+          "summary": "Baptism truly regenerates (removes original sin, grafts into Christ) — infants included since the household pattern; salvation is sacramental participation, not decision-mechanics.",
+          "verses": ["Acts 16:15-33", "Tit 3:5", "Jn 3:5", "Mk 16:16"],
+          "voices": ["Catechism §1250-1284", "Didache", "Cyril of Jerusalem"]
+        }
+      ]
+    },
+    {
+      "id": "isa-53",
+      "title": "The Suffering Servant",
+      "ref": "Isaiah 53",
+      "book": "Isa",
+      "chapter": 53,
+      "views": [
+        {
+          "tradition": "Messianic / Christian",
+          "summary": "Prophecy of Christ's atoning death — pierced for transgressions, silent before accusers, buried with the rich; the NT uniformly reads it so (Acts 8, 1 Pet 2).",
+          "verses": ["Isa 53:5-7", "Acts 8:32-35", "1 Pet 2:24", "Mt 27:57-60"],
+          "voices": ["Philip & the Ethiopian", "Justin Martyr", "Alec Motyer"]
+        },
+        {
+          "tradition": "Corporate Israel",
+          "summary": "The servant is Israel/Jacob (explicitly named servant throughout Isa 40-49) — suffering and vindication of the exiled nation among the Gentiles.",
+          "verses": ["Isa 41:8-9", "Isa 44:1", "Isa 49:3", "Isa 52:13"],
+          "voices": ["Rashi", "Modern rabbinic tradition", "Some critical scholars"]
+        },
+        {
+          "tradition": "Remnant / Righteous sufferer",
+          "summary": "An unnamed righteous individual (possibly prophet/kingly figure) whose suffering vindicates the nation — Jewish tradition that predates Christianity also knew messianic readings (Talmud, Zohar).",
+          "verses": ["Isa 53:8", "Isa 53:11", "Sanhedrin 98b"],
+          "voices": ["Talmudic sages", "Michael Brown", "Jacob Neusner"]
+        },
+        {
+          "tradition": "Critical / Historical",
+          "summary": "The fourth Servant Song depicts the exilic community's fate — or a martyred prophet — in Persian-period idiom; Christian application is genuine but typological, not predictive mechanics.",
+          "verses": ["Isa 42:1-4", "Isa 49:1-6", "Isa 50:4-9"],
+          "voices": ["Brevard Childs", "John Goldingay", "Christopher North"]
+        }
+      ]
+    },
+    {
+      "id": "mt-24",
+      "title": "The Olivet Discourse",
+      "ref": "Matthew 24",
+      "book": "Matt",
+      "chapter": 24,
+      "views": [
+        {
+          "tradition": "Futurist / Premillennial",
+          "summary": "Primarily describes end-time tribulation and the Second Coming — abomination of desolation, cosmic signs, gathering of the elect still future; 'this generation' means the generation seeing the signs.",
+          "verses": ["Mt 24:21-31", "Dan 9:27", "Rev 6-19", "2 Thess 2:3-4"],
+          "voices": ["Dispensational tradition", "John Walvoord", "Tim LaHaye"]
+        },
+        {
+          "tradition": "Preterist (AD 70)",
+          "summary": "Fulfilled in the temple's destruction — 'this generation will not pass' (v34) is chronological anchor; 'coming on clouds' is covenant-judgment language, cosmic imagery standard prophetic idiom for regime collapse.",
+          "verses": ["Mt 24:34", "Mt 24:2", "Isa 13:9-10", "Lk 21:20-24"],
+          "voices": ["R.C. Sproul", "Kenneth Gentry", "Josephus (War 6)"]
+        },
+        {
+          "tradition": "Partial / Already-not-yet",
+          "summary": "AD 70 is the near horizon, but it typifies the final return — discourse deliberately merges the two (v36 'that day' pivot); both horizons stand.",
+          "verses": ["Mt 24:36-42", "Mt 24:27", "Lk 21:28-33"],
+          "voices": ["D.A. Carson", "N.T. Wright", "George Beasley-Murray"]
+        },
+        {
+          "tradition": "Idealist / Literary",
+          "summary": "Apocalyptic discourse encoding the church's perennial situation — wars, false christs, vigilance — the 'end' is pattern, not timetable; structure dominates.",
+          "verses": ["Mt 24:4-14", "Mt 25:13"],
+          "voices": ["G.B. Caird", "William Hendriksen"]
+        }
+      ]
+    }
+  ]
+}

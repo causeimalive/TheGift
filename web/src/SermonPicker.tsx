@@ -80,7 +80,7 @@ export default function SermonPicker({
           </div>
           <span className="sermon-picker-ref">{verseLabel}</span>
           <button type="button" className="sermon-picker-close" onClick={onClose} aria-label="Close">
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
         <div className="sermon-picker-list">
@@ -91,7 +91,7 @@ export default function SermonPicker({
             onClick={() => onPick(inbox.id)}
           >
             <span className="sermon-picker-item-title">
-              <Archive size={12} /> {inbox.title}
+              <Archive size={14} /> {inbox.title}
             </span>
             <small>
               {inbox.stops.length} stop{inbox.stops.length === 1 ? '' : 's'} · hold it here until it has a home

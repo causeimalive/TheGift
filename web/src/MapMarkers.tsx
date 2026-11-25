@@ -21,23 +21,68 @@ type MapMarkersProps = {
   modernNames?: boolean
 }
 
-const BOUNCE_DURATION = 1400
 // Matches SuperClusterAlgorithm's maxZoom below: once the map is at or past
 // this zoom, SuperCluster won't split a cluster any further, so zooming in
 // again can't reveal more structure and we fall back to spiderfying instead.
 const CLUSTER_MAX_ZOOM = 16
 const CLUSTER_ZOOM_STEP = 3
 
-function buildIcon(active: boolean, relevant: boolean, palette: MapMarkersProps['palette']) {
-  return {
-    path: google.maps.SymbolPath.CIRCLE,
-    scale: active ? 10 : relevant ? 8 : 5,
-    fillColor: active ? palette.markerActive : relevant ? palette.markerRelevant : palette.markerDefault,
-    fillOpacity: 1,
-    strokeColor: active ? palette.markerActiveStroke : palette.markerStroke,
-    strokeWeight: active ? 2.5 : 1,
-  }
+type MarkerVisualState = 'default' | 'relevant' | 'active'
+
+function markerVisual(active: boolean, relevant: boolean): MarkerVisualState {
+  return active ? 'active' : relevant ? 'relevant' : 'default'
 }
+
+// Medallion-style markers: an inked ring around a colored disc with a center
+// pip, so a dot reads as a designed waypoint rather than a flat circle. SVG
+// data-URIs keep markers on the fast canvas path (no DOM nodes per marker)
+// and are cached per state×scale so animation frames reuse identical icons.
+const markerIconCache = new Map<string, google.maps.Icon>()
+
+function buildMarkerIcon(state: MarkerVisualState, palette: MapMarkersProps['palette'], scaleK = 1) {
+  const key = `${state}:${scaleK.toFixed(3)}`
+  const cached = markerIconCache.get(key)
+  if (cached) return cached
+
+  const baseR = state === 'active' ? 10 : state === 'relevant' ? 7.5 : 5.5
+  const r = baseR * scaleK
+  const pad = state === 'active' ? 9 : 5
+  const size = Math.ceil((r + pad) * 2)
+  const c = size / 2
+
+  const fill = state === 'active' ? palette.markerActive : state === 'relevant' ? palette.markerRelevant : palette.markerDefault
+  const stroke = state === 'active' ? palette.markerActiveStroke : palette.markerStroke
+  const sw = state === 'active' ? 2.4 : 1.6
+  // Center pip always uses the dark ink stroke so it contrasts against every
+  // fill in both themes (the active stroke is pale cream).
+  const pip = palette.markerStroke
+
+  const halo =
+    state === 'active'
+      ? `<circle cx="${c}" cy="${c}" r="${(r + 5.5).toFixed(2)}" fill="none" stroke="${fill}" stroke-opacity="0.45" stroke-width="1.6"/>` +
+        `<circle cx="${c}" cy="${c}" r="${(r + 2.75).toFixed(2)}" fill="none" stroke="${fill}" stroke-opacity="0.25" stroke-width="1"/>`
+      : ''
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+    halo +
+    `<circle cx="${c}" cy="${c}" r="${r.toFixed(2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>` +
+    `<circle cx="${c}" cy="${c}" r="${(r * 0.34).toFixed(2)}" fill="${pip}"/>` +
+    `</svg>`
+
+  const icon: google.maps.Icon = {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    scaledSize: new google.maps.Size(size, size),
+    anchor: new google.maps.Point(c, c),
+  }
+  markerIconCache.set(key, icon)
+  return icon
+}
+
+// Selection pop — the active marker springs in with an overshoot instead of
+// snapping between icon sizes. Steps land back on scale 1 exactly.
+const POP_SCALES = [0.55, 0.82, 1.02, 1.18, 1.24, 1.18, 1.08, 1.0]
+const POP_FRAME_MS = 44
 
 function getZIndex(active: boolean, relevant: boolean) {
   return active ? 100 : relevant ? 50 : 10
@@ -82,8 +127,11 @@ function buildClusterIcon(count: number, theme: 'dark' | 'light') {
   const label = count > 999 ? '999+' : count.toString()
 
   const strokeWidth = count >= 50 ? 2 : 1.5
+  const innerR = radius - 4.5
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
-    `<circle cx="${center}" cy="${center}" r="${radius}" fill="${fill}" fill-opacity="0.78" stroke="${stroke}" stroke-width="${strokeWidth}"/>` +
+    `<circle cx="${center}" cy="${center + 1.5}" r="${radius}" fill="${isDark ? '#000' : '#3d2f18'}" fill-opacity="${isDark ? 0.45 : 0.18}"/>` +
+    `<circle cx="${center}" cy="${center}" r="${radius}" fill="${fill}" fill-opacity="0.82" stroke="${stroke}" stroke-width="${strokeWidth}"/>` +
+    `<circle cx="${center}" cy="${center}" r="${innerR}" fill="none" stroke="${stroke}" stroke-opacity="0.35" stroke-width="1"/>` +
     `<text x="50%" y="52%" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="600" fill="${textColor}">${label}</text>` +
     `</svg>`
 
@@ -136,6 +184,19 @@ type SpiderfyState = {
   clickListener: google.maps.MapsEventListener
   zoomListener: google.maps.MapsEventListener
   dragListener: google.maps.MapsEventListener
+  rafId: number
+}
+
+// Lat/lng lerp — only used across the few dozen pixels of a spiderfy fan,
+// where a straight interpolation is indistinguishable from a great-circle.
+function lerpLatLng(a: google.maps.LatLng, b: google.maps.LatLng, t: number) {
+  return new google.maps.LatLng(a.lat() + (b.lat() - a.lat()) * t, a.lng() + (b.lng() - a.lng()) * t)
+}
+
+function easeOutBack(t: number) {
+  const c = 1.7
+  const u = t - 1
+  return 1 + (c + 1) * u * u * u + c * u * u
 }
 
 function MapMarkers({
@@ -151,7 +212,7 @@ function MapMarkers({
   const map = useGoogleMap()
   const markersRef = useRef<Map<string, google.maps.Marker>>(new Map())
   const clustererRef = useRef<MarkerClusterer | null>(null)
-  const bounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const popTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const prevActiveRef = useRef<string | undefined>(undefined)
   const spiderfyRef = useRef<SpiderfyState | null>(null)
 
@@ -176,6 +237,7 @@ function MapMarkers({
         google.maps.event.clearInstanceListeners(m)
         m.setMap(null)
       })
+      cancelAnimationFrame(s.rafId)
       google.maps.event.removeListener(s.clickListener)
       google.maps.event.removeListener(s.zoomListener)
       google.maps.event.removeListener(s.dragListener)
@@ -220,6 +282,8 @@ function MapMarkers({
         bearingById.set(w.marker, (2 * Math.PI * i) / zeroDistance.length)
       })
 
+      const targets: { satellite: google.maps.Marker; line: google.maps.Polyline; lineStart: google.maps.LatLng; satPos: google.maps.LatLng }[] = []
+
       withGeometry.forEach(({ marker: original, distanceMeters }) => {
         const bearing = bearingById.get(original) ?? 0
         const actualPixels = distanceMeters / mpp
@@ -229,7 +293,7 @@ function MapMarkers({
         const lineStart = offsetLatLng(center, bearing, clusterRadiusMeters)
         const line = new google.maps.Polyline({
           map: clusterMap,
-          path: [lineStart, satPos],
+          path: [lineStart, lineStart],
           strokeColor: theme === 'dark' ? '#7d8fa3' : '#8c7349',
           strokeOpacity: 0.45,
           strokeWeight: 1,
@@ -240,7 +304,7 @@ function MapMarkers({
         const placeId = (original as any).__placeId as string | undefined
         const satellite = new google.maps.Marker({
           map: clusterMap,
-          position: satPos,
+          position: center,
           title: original.getTitle() ?? undefined,
           icon: original.getIcon() as any,
           zIndex: 950,
@@ -249,18 +313,47 @@ function MapMarkers({
           if (placeId) onSelectRef.current(placeId)
         })
         satellites.push(satellite)
+        targets.push({ satellite, line, lineStart, satPos })
       })
+
+      // Fan-out: satellites spring from the cluster center along their leader
+      // lines with a light stagger, so the cluster visibly unpacks.
+      const FAN_MS = 320
+      const STAGGER_MS = 22
+      const fanStart = performance.now()
+      let rafId = 0
+      const fan = (now: number) => {
+        const elapsed = now - fanStart
+        let done = true
+        targets.forEach((t, i) => {
+          const local = Math.min(1, Math.max(0, (elapsed - i * STAGGER_MS) / FAN_MS))
+          if (local < 1) done = false
+          const k = local <= 0 ? 0 : local >= 1 ? 1 : easeOutBack(local)
+          const pos = lerpLatLng(center, t.satPos, k)
+          t.satellite.setPosition(pos)
+          t.line.setPath([t.lineStart, pos])
+        })
+        if (!done && spiderfyRef.current?.key === key) {
+          rafId = requestAnimationFrame(fan)
+        } else if (done && spiderfyRef.current) {
+          targets.forEach((t) => {
+            t.satellite.setPosition(t.satPos)
+            t.line.setPath([t.lineStart, t.satPos])
+          })
+        }
+      }
+      rafId = requestAnimationFrame(fan)
 
       const clickListener = clusterMap.addListener('click', collapseSpiderfy)
       const zoomListener = clusterMap.addListener('zoom_changed', collapseSpiderfy)
       const dragListener = clusterMap.addListener('dragstart', collapseSpiderfy)
 
-      spiderfyRef.current = { key, lines, markers: satellites, clickListener, zoomListener, dragListener }
+      spiderfyRef.current = { key, lines, markers: satellites, clickListener, zoomListener, dragListener, rafId }
     }
 
     const clusterer = new MarkerClusterer({
       map,
-      algorithm: new SuperClusterAlgorithm({ radius: 80, maxZoom: CLUSTER_MAX_ZOOM, minPoints: 3 }),
+      algorithm: new SuperClusterAlgorithm({ radius: 64, maxZoom: CLUSTER_MAX_ZOOM, minPoints: 3 }),
       onClusterClick: (_event, cluster, clusterMap) => {
         const clusterMarkers = (cluster as any).markers as google.maps.Marker[] | undefined
         const clusterCount = clusterMarkers?.length ?? cluster.count
@@ -320,12 +413,27 @@ function MapMarkers({
       const marker = new google.maps.Marker({
         position: { lat: place.lat, lng: place.lng },
         title: modernNames && place.modernName ? `${place.name} · ${place.modernName}` : place.name,
-        icon: buildIcon(active, relevant, palette),
+        icon: buildMarkerIcon(markerVisual(active, relevant), palette),
         zIndex: getZIndex(active, relevant),
         optimized: true,
+        cursor: 'pointer',
       })
       ;(marker as any).__placeId = place.id
       listeners.push(marker.addListener('click', () => onSelectRef.current(place.id)))
+      // Hover grow — the dot swells a touch under the pointer so it reads as
+      // interactive before the click lands.
+      listeners.push(
+        marker.addListener('mouseover', () => {
+          if (place.id === activePlaceIdRef.current) return
+          marker.setIcon(buildMarkerIcon(markerVisual(false, relevantIdsRef.current.has(place.id)), palette, 1.3))
+        }),
+      )
+      listeners.push(
+        marker.addListener('mouseout', () => {
+          if (place.id === activePlaceIdRef.current) return
+          marker.setIcon(buildMarkerIcon(markerVisual(false, relevantIdsRef.current.has(place.id)), palette))
+        }),
+      )
       listeners.push(
         marker.addListener('rightclick', (e: google.maps.MapMouseEvent) => {
           const de = e.domEvent as MouseEvent | undefined
@@ -374,7 +482,7 @@ function MapMarkers({
 
     return () => {
       collapseSpiderfy()
-      if (bounceTimerRef.current) clearTimeout(bounceTimerRef.current)
+      if (popTimerRef.current) clearInterval(popTimerRef.current)
       google.maps.event.removeListener(idleListener)
       listeners.forEach((l) => l.remove())
       clusterer.clearMarkers()
@@ -390,7 +498,7 @@ function MapMarkers({
     markersRef.current.forEach((marker, id) => {
       const active = id === activePlaceIdRef.current
       const relevant = relevantIds.has(id)
-      marker.setIcon(buildIcon(active, relevant, palette))
+      marker.setIcon(buildMarkerIcon(markerVisual(active, relevant), palette))
       marker.setZIndex(getZIndex(active, relevant))
     })
   }, [relevantIds, palette])
@@ -403,33 +511,52 @@ function MapMarkers({
       if (!marker) return
       const active = id === activePlaceId
       const relevant = relevantIdsRef.current.has(id)
-      marker.setIcon(buildIcon(active, relevant, palette))
+      // The pop animation owns the incoming active marker's icon — setting it
+      // here would flash the full-size state before frame one shrinks it.
+      if (!active) marker.setIcon(buildMarkerIcon(markerVisual(false, relevant), palette))
       marker.setZIndex(getZIndex(active, relevant))
     }
     update(prevActiveRef.current)
     update(activePlaceId)
   }, [activePlaceId, palette])
 
+  // Selection pop — step the icon scale through an overshoot curve so the
+  // marker springs into its active state instead of snapping. Replaces the
+  // old BOUNCE: a pop keeps the pin anchored while still saying "you're here".
   useEffect(() => {
-    if (bounceTimerRef.current) {
-      clearTimeout(bounceTimerRef.current)
-      bounceTimerRef.current = null
+    if (popTimerRef.current) {
+      clearInterval(popTimerRef.current)
+      popTimerRef.current = null
     }
     const previous = prevActiveRef.current
-    if (previous) {
+    if (previous && previous !== activePlaceId) {
       const prev = markersRef.current.get(previous)
-      if (prev) prev.setAnimation(null)
+      if (prev) {
+        prev.setIcon(buildMarkerIcon(markerVisual(false, relevantIdsRef.current.has(previous)), palette))
+      }
     }
     prevActiveRef.current = activePlaceId
     if (!activePlaceId) return
     const marker = markersRef.current.get(activePlaceId)
     if (!marker) return
-    marker.setAnimation(google.maps.Animation.BOUNCE)
-    bounceTimerRef.current = setTimeout(() => {
-      marker.setAnimation(null)
-      bounceTimerRef.current = null
-    }, BOUNCE_DURATION)
-  }, [activePlaceId])
+    let frame = 0
+    popTimerRef.current = setInterval(() => {
+      if (frame >= POP_SCALES.length) {
+        if (popTimerRef.current) clearInterval(popTimerRef.current)
+        popTimerRef.current = null
+        marker.setIcon(buildMarkerIcon('active', palette))
+        return
+      }
+      marker.setIcon(buildMarkerIcon('active', palette, POP_SCALES[frame]))
+      frame += 1
+    }, POP_FRAME_MS)
+    return () => {
+      if (popTimerRef.current) {
+        clearInterval(popTimerRef.current)
+        popTimerRef.current = null
+      }
+    }
+  }, [activePlaceId, palette])
 
   return null
 }

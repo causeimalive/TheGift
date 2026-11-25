@@ -37,11 +37,11 @@ export default function WikiMediaCard({
 
       <div className="wiki-links">
         <a className="wiki-link" href={wikiLink} target="_blank" rel="noreferrer">
-          <ExternalLink size={12} /> {t('readOnWikipedia')}
+          <ExternalLink size={14} /> {t('readOnWikipedia')}
         </a>
         {passages?.map((passage, i) => (
           <a key={i} className="wiki-link" href={bibleGatewayLink(passage)} target="_blank" rel="noreferrer">
-            <ExternalLink size={12} /> {formatPassage(passage)} · {t('bibleGateway')}
+            <ExternalLink size={14} /> {formatPassage(passage)} · {t('bibleGateway')}
           </a>
         ))}
       </div>

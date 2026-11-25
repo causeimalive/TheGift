@@ -1,3 +1,11 @@
+import {
+  ALL_VERSIONS_CACHE_KEY,
+  ALL_VERSIONS_CACHE_UPDATED_EVENT,
+  LEGACY_VERSIONS_CACHE_KEY,
+  getCachedData,
+  setCachedData,
+} from './indexedStorage'
+
 export const YOUVERSION_API_BASE = 'https://rootedinchrist.faith/api/youversion/v1'
 export const DEFAULT_YOUVERSION_LANGUAGE_RANGES = 'en'
 
@@ -120,7 +128,9 @@ async function requestYouVersion<T>(path: string, query?: Record<string, string 
 
   if (!response.ok) {
     const message = await response.text().catch(() => '')
-    throw new Error(`YouVersion request failed (${response.status}): ${message || response.statusText}`)
+    const error = new Error(`YouVersion request failed (${response.status}): ${message || response.statusText}`) as Error & { status?: number }
+    error.status = response.status
+    throw error
   }
 
   return response.json() as Promise<T>
@@ -322,4 +332,131 @@ export async function fetchYouVersionVotd(day?: number, languageRanges = 'en'): 
 
 export async function fetchYouVersionImage(imageId: string): Promise<YouVersionImage> {
   return requestYouVersion<YouVersionImage>(`/images/${encodeURIComponent(imageId)}`)
+}
+
+// ---- Shared version catalog loader -------------------------------------
+// One fetch feeds every surface (Reader, Wayfinder, Forge). The wildcard
+// catalog is ~15 paginated requests; a naive burst 429s mid-pagination and
+// previously left pickers EMPTY (the swallowed-catch path in Wayfinder).
+// This loader paces pages, shares a 10-minute cooldown with the reader's
+// SDK path (same localStorage slot), single-flights concurrent callers,
+// and degrades to the legacy cache snapshot rather than empty when the
+// network fetch fails outright.
+const VERSIONS_RATE_LIMIT_KEY = 'youversion-versions-rate-limited-until'
+const VERSIONS_RATE_LIMIT_MS = 10 * 60 * 1000
+const VERSION_CATALOG_PAGE_DELAY_MS = 180
+
+function versionsRateLimitedUntil(): number {
+  const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(VERSIONS_RATE_LIMIT_KEY) : null
+  const parsed = raw ? Number(raw) : 0
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function markVersionsRateLimited(): void {
+  try {
+    localStorage.setItem(VERSIONS_RATE_LIMIT_KEY, String(Date.now() + VERSIONS_RATE_LIMIT_MS))
+  } catch {
+    // best-effort only
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// Catalog entries arrive in two shapes depending on the fetch path: REST
+// `/bibles` uses title/localized_title, the SDK's BibleVersion uses `name`.
+// Consumers filter on `name` — normalize so the cached shape always has it.
+function normalizeCatalogEntry(v: YouVersionVersion): YouVersionVersion & { name: string } {
+  return { ...v, name: (v as { name?: string }).name ?? v.localized_title ?? v.title ?? '' }
+}
+
+type CatalogPageSubscriber = (versions: (YouVersionVersion & { name: string })[]) => void
+const catalogSubscribers = new Set<CatalogPageSubscriber>()
+let versionCatalogPromise: Promise<(YouVersionVersion & { name: string })[]> | null = null
+
+async function fetchVersionCatalogPages(): Promise<(YouVersionVersion & { name: string })[]> {
+  const results: YouVersionVersion[] = []
+  let pageToken: string | undefined
+  let isFirstPage = true
+  const seenTokens = new Set<string>()
+  let pages = 0
+  do {
+    if (!isFirstPage) await sleep(VERSION_CATALOG_PAGE_DELAY_MS)
+    isFirstPage = false
+    if (Date.now() < versionsRateLimitedUntil()) {
+      throw new Error('YouVersion rate-limit cooldown active')
+    }
+    let page: { data?: YouVersionVersion[]; next_page_token?: string | null } | YouVersionVersion[]
+    try {
+      page = await requestYouVersion('/bibles', {
+        'language_ranges[]': '*',
+        page_token: pageToken,
+        page_size: 99,
+      })
+    } catch (error) {
+      if ((error as { status?: number }).status === 429) markVersionsRateLimited()
+      throw error
+    }
+    if (Array.isArray(page)) {
+      results.push(...page)
+      break
+    }
+    results.push(...(page.data ?? []))
+    const snapshot = results.map(normalizeCatalogEntry)
+    catalogSubscribers.forEach((cb) => {
+      try { cb(snapshot) } catch { /* subscriber errors must not break pagination */ }
+    })
+    const next = page.next_page_token ?? undefined
+    pageToken = next && !seenTokens.has(next) && pages < 40 ? next : undefined
+    if (next) seenTokens.add(next)
+    pages += 1
+  } while (pageToken)
+  return results.map(normalizeCatalogEntry)
+}
+
+function fetchVersionCatalog(): Promise<(YouVersionVersion & { name: string })[]> {
+  if (!versionCatalogPromise) {
+    versionCatalogPromise = fetchVersionCatalogPages()
+      .then(async (all) => {
+        try {
+          await setCachedData(ALL_VERSIONS_CACHE_KEY, all)
+          window.dispatchEvent(new CustomEvent(ALL_VERSIONS_CACHE_UPDATED_EVENT, { detail: all.length }))
+        } catch {
+          // cache write is best-effort
+        }
+        return all
+      })
+      .finally(() => {
+        versionCatalogPromise = null
+        catalogSubscribers.clear()
+      })
+  }
+  return versionCatalogPromise
+}
+
+// The single entry point every surface should use: fresh namespaced cache
+// hit → shared live fetch → legacy snapshot → error. onPage subscribers get
+// progressive snapshots as pages arrive.
+export async function loadVersionCatalog(
+  onPage?: CatalogPageSubscriber,
+): Promise<(YouVersionVersion & { name: string })[]> {
+  try {
+    const cached = await getCachedData<(YouVersionVersion & { name: string })[]>(ALL_VERSIONS_CACHE_KEY)
+    if (cached?.length) return cached
+  } catch {
+    // IndexedDB is optional; fall through to the network.
+  }
+  if (onPage) catalogSubscribers.add(onPage)
+  try {
+    return await fetchVersionCatalog()
+  } catch (error) {
+    try {
+      const legacy = await getCachedData<(YouVersionVersion & { name: string })[]>(LEGACY_VERSIONS_CACHE_KEY)
+      if (legacy?.length) return legacy
+    } catch {
+      // ignore — rethrow the real error below
+    }
+    throw error
+  }
 }

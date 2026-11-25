@@ -10,3 +10,51 @@ When a request involves Flutter, always ask whether it is for phone, web, window
 - The licensed English catalog (`language_ranges[]=en`) is exactly 20 bibles — that's the complete YouVersion English offering for this key; bigger names like ESV/CSB/NKJV are not licensed through the Platform API at all. Local fallbacks KJV (-1) and NLT (-2) are synthetic entries layered on top.
 - `/bibles` requires the `language_ranges[]` bracket param (a bare `language_ranges` value returns 422 "Request validation failed") and paginates via `next_page_token` with `page_size` capped at 99.
 - API.Bible entitlements for AMP, TPT, NASB, and EASY are no longer the current bottleneck for the English probe; AMP, NASB 1995/2020, and EASY are already working.
+
+## Paused work — ranked feature list (stashed 2026-11-25)
+
+After repeated regressions on the Study dock, all session work was reverted to
+commit 8747894 (the pre-session checkpoint). The work is preserved in a git
+stash — `git stash list` / `git stash pop` to recover. New code lives in
+untracked files inside the stash (lemmas.ts, arcs.ts, ArcingTab.tsx,
+noteLinks.ts, NoteBody.tsx, studyExport.ts, sermonExport.ts, viewpoints.ts,
+build-lemmas.cjs, build-morph.cjs, plus generated data: lemmas.json,
+verse-words.json, verse-morph.json, morph.json, viewpoints.json).
+
+### What was being built (ranked list, all items reached "shipped")
+
+1. Scroll-synced split panes — already existed
+2. Note `[[links]]` + backlinks (NoteBody, noteLinks.ts, person/place/verse chips)
+3. Markdown export (study session + Forge sermon HTML/MD)
+4. Echoes & Allusions classification on cross-refs (quote/allusion/echo pills + legend)
+5. Lemma ingestion → Original Words dock section, semantic range, book-usage bars,
+   plus TOTHT/TAGNT morphology ingestion
+6. Curated Theological Viewpoint Matrix (12 debated passages, traditions card)
+7. Arcing canvas — clause-break + logical-connector workspace (arcs.ts, ArcingTab.tsx)
+
+### UX changes shipped alongside
+
+- Dock reworked into sub-tabs: Study · Words · Related · Notes
+- Lexicon promoted to top-level tab (lemma search + verse lists)
+- Pitch-black map style for the black theme (Antique layer)
+- Wayfinder→map camera fixes (era fitBounds guard, resize after sidebar, dual-animation)
+- Saved-verse resolution: `loading` dep on findVerse memos, selectedVerseOverride passthrough
+
+### Resolution — confirmed 2026-11-25
+
+Work was restored via `git stash pop` after the root cause was proven to be
+**wedged client-side data on the user's machine**, not the code — the app failed
+to load on two entirely different codebases (Nov-22 checkpoint AND Sep-11
+commit) but loaded fine once their stored data was bypassed/cleared.
+
+- User-reported failure chain: saved marks showed no study info → searches too →
+  infinite "Loading Bible data". Fixes deployed along the way: `loading` dep on
+  findVerse memos, selectedVerseOverride passthrough, IndexedDB hardening
+  (openDB 2s timeout, onblocked→unversioned fallback, getCachedData network
+  fallthrough, deleteCachedData, fetch 30s timeout, DB_VERSION 3,
+  DATA_CACHE_VERSION bump), corpus shape validation in loadBible, mobile ≤720px
+  detail sheet, morph-code padding normalization, translation-dropdown unfilter.
+- Recovery path if storage wedges again: DevTools → Application → IndexedDB →
+  delete `rooted-bible-study` (localStorage holds authoritative marks/notes).
+- Deploy note: `ship_portal_to_production.ps1` exists only post-checkpoint;
+  on pre-8747894 commits deploy with `firebase deploy --only hosting` from web/.

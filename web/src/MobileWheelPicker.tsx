@@ -244,7 +244,7 @@ function MobileWheelPicker<T extends string | number>({
         </div>
         {searchPlaceholder ? (
           <div className="mobile-picker-search">
-            <Search size={15} aria-hidden="true" />
+            <Search size={16} aria-hidden="true" />
             <input
               ref={searchRef}
               type="search"
