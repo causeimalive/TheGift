@@ -11,7 +11,7 @@ import {
 import { fetchNltPassage, NLT_ATTRIBUTION } from './nlt'
 import { fetchBibleApiPassage } from './bibleApiFallback'
 import { fetchApiBiblePassage } from './apiBible'
-import { EXTRA_VERSIONS, type ApiBibleVersionEntry } from './apiBibleVersions'
+import { EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, type ApiBibleVersionEntry } from './apiBibleVersions'
 
 import { resolveVersionSources } from './bibleSources'
 import { EXCLUDED_VERSION_IDS } from './workingVersionIds'
@@ -530,31 +530,11 @@ function formatVersionLabel(version: { title: string; localized_title?: string; 
   }
 }
 
-const LOCAL_KJV_VERSION_ID = -1
-const LOCAL_KJV_VERSION: VersionMenuEntry = {
-  id: LOCAL_KJV_VERSION_ID,
-  title: 'King James Version',
-  localized_title: 'King James Version',
-  abbreviation: 'KJV',
-  localized_abbreviation: 'KJV',
-  language_tag: 'en',
-  copyright: 'Public domain',
-}
-
-// NLT text is copyrighted, so unlike KJV it can't be bundled locally -- it's
-// fetched live from Tyndale's NLT.TO API (see ./nlt.ts) using this synthetic
-// version id. It still needs a stable local entry so it always shows up in
-// the picker even if YouVersion's catalog doesn't include it for this app key.
-const LOCAL_NLT_VERSION_ID = -2
-const LOCAL_NLT_VERSION: VersionMenuEntry = {
-  id: LOCAL_NLT_VERSION_ID,
-  title: 'New Living Translation',
-  localized_title: 'New Living Translation',
-  abbreviation: 'NLT',
-  localized_abbreviation: 'NLT',
-  language_tag: 'en',
-  copyright: NLT_ATTRIBUTION,
-}
+// KJV (-1, bundled) and NLT (-2, streamed from Tyndale's api.nlt.to) are
+// defined in ./apiBibleVersions so the reader picker and the Wayfinder sky
+// share one source of truth for these synthetic entries.
+const LOCAL_KJV_VERSION_ID = LOCAL_KJV_VERSION.id
+const LOCAL_NLT_VERSION_ID = LOCAL_NLT_VERSION.id
 
 type VersionLike = {
   id: number

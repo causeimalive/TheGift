@@ -1,4 +1,28 @@
 import type { VersionMenuEntry } from './bibleSources'
+import { NLT_ATTRIBUTION } from './nlt'
+
+// Bundled/streamed locals — KJV ships in bible.json, NLT streams from
+// Tyndale's api.nlt.to. Single source for both the reader picker and the
+// Wayfinder sky so the two never drift.
+export const LOCAL_KJV_VERSION: VersionMenuEntry = {
+  id: -1,
+  title: 'King James Version',
+  localized_title: 'King James Version',
+  abbreviation: 'KJV',
+  localized_abbreviation: 'KJV',
+  language_tag: 'en',
+  copyright: 'Public domain',
+}
+
+export const LOCAL_NLT_VERSION: VersionMenuEntry = {
+  id: -2,
+  title: 'New Living Translation',
+  localized_title: 'New Living Translation',
+  abbreviation: 'NLT',
+  localized_abbreviation: 'NLT',
+  language_tag: 'en',
+  copyright: NLT_ATTRIBUTION,
+}
 
 // Synthetic (non-YouVersion) catalog entries for versions our API.Bible key
 // can serve but YouVersion doesn't license to this app -- most importantly

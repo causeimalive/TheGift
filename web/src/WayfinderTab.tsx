@@ -11,7 +11,7 @@ import { fetchNltPassage } from './nlt'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import { fetchWikiSummary, useWikiSummary } from './wikipedia'
 import { EXCLUDED_VERSION_IDS, WORKING_VERSION_IDS } from './workingVersionIds'
-import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS } from './apiBibleVersions'
+import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION } from './apiBibleVersions'
 import { fetchApiBibleVerse } from './apiBible'
 import { fetchBibleApiPassage } from './bibleApiFallback'
 import {
@@ -2135,20 +2135,23 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         // field, so without these fallbacks every star was labeled by
         // its abbreviation.
         name: String(v.name ?? v.localized_title ?? v.title ?? v.abbreviation ?? ''),
-        abbreviation: String(v.abbreviation ?? v.localized_abbreviation ?? v.name ?? ''),
+        // Uppercased so catalog drift ("kjv" vs "KJV") can't produce
+        // differently-cased star labels or break the dedupe below.
+        abbreviation: String(v.abbreviation ?? v.localized_abbreviation ?? v.name ?? '').toUpperCase(),
         language_tag: v.language_tag ? String(v.language_tag) : undefined,
       }))
       .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
       .filter((v) => !seen.has(v.id) && seen.add(v.id))
       .filter((v) => !seenAbbr.has(normAbbr(v.abbreviation)) && seenAbbr.add(normAbbr(v.abbreviation)))
-    // Synthetic API.Bible / bible-api.com entries (NIV, CSB, NKJV, …) aren't
-    // in the YouVersion catalog but belong in the sky too. YouVersion
-    // entries populated seenAbbr first, so they win abbreviation ties (they
-    // support highlights/sync); a synthetic stand-in for an excluded/broken
-    // YouVersion entry still appears since those never reach the list.
-    for (const extra of EXTRA_VERSIONS) {
+    // Synthetic entries aren't in the YouVersion catalog but belong in the
+    // sky too: bundled KJV, streamed NLT, and the API.Bible / bible-api.com
+    // extras (NIV, CSB, NKJV, …). YouVersion entries populated seenAbbr
+    // first, so they win abbreviation ties (they support highlights/sync);
+    // a synthetic stand-in for an excluded/broken YouVersion entry still
+    // appears since those never reach the list.
+    for (const extra of [LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, ...EXTRA_VERSIONS]) {
       if (seen.has(extra.id)) continue
-      const abbr = String(extra.abbreviation ?? '')
+      const abbr = String(extra.abbreviation ?? '').toUpperCase()
       if (!abbr || seenAbbr.has(normAbbr(abbr))) continue
       seenAbbr.add(normAbbr(abbr))
       list.push({
