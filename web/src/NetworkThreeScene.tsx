@@ -78,6 +78,9 @@ export type NetworkNode = {
    *  abbreviation on top and the full translation name beneath so the whole
    *  identity is readable without selecting it. */
   labelSub?: string
+  /** Fixed-size label pill (version stars) — every star gets the same box so
+   *  the cross/ring layout stays uniform regardless of name length. */
+  uniformLabel?: boolean
   /** Visual-only glow multiplier — bigger halo without changing pick/pick layout. */
   glowScale?: number
   /** RGB 0-255 color override — wins over the kind-based palette (e.g. genre tints). */
@@ -3048,7 +3051,11 @@ const StarLabel = memo(function StarLabel({
   }
   const dark = theme === 'dark'
   if (!isTitle) {
-    // Constellation chart style: a small tinted name beside the star.
+    // Constellation chart style: a small tinted name beside the star. Nodes
+    // carrying a sub-label (version stars) get a fixed-size pill so the
+    // cross/ring layout stays uniform — same box under every star no matter
+    // how long the full name runs.
+    const uniform = !!node.uniformLabel
     return (
       <Html position={[node.x, node.y, node.z + yOffset * 0.6]} zIndexRange={[14, 0]}>
         <div
@@ -3067,7 +3074,7 @@ const StarLabel = memo(function StarLabel({
               : 'rgba(255, 250, 242, 0.85)',
             border: `1px solid ${dark ? `rgba(${r}, ${g}, ${b}, 0.4)` : `rgba(${r}, ${g}, ${b}, 0.32)`}`,
             textShadow: 'none',
-            whiteSpace: 'nowrap',
+            whiteSpace: uniform ? 'normal' : 'nowrap',
             pointerEvents: 'auto',
             cursor: 'pointer',
             // Bottom-anchored — the label hangs just above its star so the
@@ -3075,21 +3082,36 @@ const StarLabel = memo(function StarLabel({
             // painting over the star.
             transform: 'translate(-50%, -100%)',
             opacity: focusDim ? 0.25 : 0.92,
+            ...(uniform && {
+              width: '9.5rem',
+              height: '2.3rem',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              boxSizing: 'border-box',
+            }),
           }}
         >
-          <div>{node.label}</div>
+          <div style={{ whiteSpace: 'nowrap', lineHeight: 1.1 }}>{node.label}</div>
           {node.labelSub && (
             <div
               style={{
                 fontSize: '0.48rem',
                 fontWeight: 500,
                 letterSpacing: '0.01em',
-                whiteSpace: 'normal',
                 textAlign: 'center',
-                maxWidth: '11rem',
+                width: '100%',
                 lineHeight: 1.25,
                 opacity: 0.85,
-                marginTop: 1,
+                marginTop: 2,
+                // Two lines max inside the fixed box — longer names clip
+                // instead of stretching the pill.
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
               }}
             >
               {node.labelSub}

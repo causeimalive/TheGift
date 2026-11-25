@@ -94,15 +94,8 @@ export const BIBLE_API_COM_VERSIONS: VersionMenuEntry[] = [
     language_tag: 'en',
     copyright: 'Public domain',
   },
-  {
-    id: -22,
-    title: "Young's Literal Translation",
-    localized_title: "Young's Literal Translation",
-    abbreviation: 'YLT',
-    localized_abbreviation: 'YLT',
-    language_tag: 'en',
-    copyright: 'Public domain',
-  },
+  // YLT was here as id -22 but bible-api.com no longer serves it (404) and
+  // api.bible doesn't carry it — removed rather than shipping a dead entry.
   {
     id: -23,
     title: 'Open English Bible',
@@ -115,6 +108,23 @@ export const BIBLE_API_COM_VERSIONS: VersionMenuEntry[] = [
 ]
 
 export const EXTRA_VERSIONS: VersionMenuEntry[] = [...API_BIBLE_VERSIONS, ...BIBLE_API_COM_VERSIONS]
+
+// The YouVersion catalog uses nonstandard abbreviations for several
+// translations the extras also carry (NIV11/NIV, enggnv/GNV, TOJB2011/TOJB,
+// engWEBUS/WEBU) — canonicalize so the same translation can't appear twice
+// under different labels. Distinct editions stay distinct: NIVUK11 ≠ NIV,
+// NASB1995 ≠ NASB2020, NIrV ≠ NIV.
+const ABBR_CANON: Record<string, string> = {
+  niv11: 'niv',
+  enggnv: 'gnv',
+  tojb2011: 'tojb',
+  engwebus: 'webu',
+}
+
+export function canonVersionAbbr(abbr: string | undefined | null): string {
+  const n = (abbr ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  return ABBR_CANON[n] ?? n
+}
 
 export function getApiBibleId(version: VersionMenuEntry | undefined): string | null {
   return (version as ApiBibleVersionEntry | undefined)?.apiBibleId ?? null

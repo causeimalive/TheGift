@@ -11,7 +11,7 @@ import { fetchNltPassage } from './nlt'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import { fetchWikiSummary, useWikiSummary } from './wikipedia'
 import { EXCLUDED_VERSION_IDS, WORKING_VERSION_IDS } from './workingVersionIds'
-import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION } from './apiBibleVersions'
+import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr } from './apiBibleVersions'
 import { fetchApiBibleVerse } from './apiBible'
 import { fetchBibleApiPassage } from './bibleApiFallback'
 import {
@@ -77,9 +77,9 @@ type WayfinderTabProps = {
 
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
 
-// The cross's default pin slots 1,2,3 — KJV crowns the cross, NIV second,
-// The Passion Translation third. User pins rank ahead in pin order.
-const VERSION_PIN_DEFAULTS = [-1, 111, 1849]
+// The cross's default pin slots — KJV crowns, then NLT, NIV, TPT. User pins
+// rank ahead in pin order.
+const VERSION_PIN_DEFAULTS = [-1, -2, 111, 1849]
 
 // Shared empty edge set — the constellation and the journey trail both render
 // without relationship edges, so keep one stable array for the memoized scene.
@@ -167,6 +167,11 @@ function fetchVersionSample(versionId: number): Promise<string | null> {
       }
     })()
     versionSampleCache.set(versionId, cached)
+    // Cache successes only — a transient miss (offline, rate limit, corpus
+    // still loading) retries on the next open instead of sticking forever.
+    void cached.then((t) => {
+      if (!t) versionSampleCache.delete(versionId)
+    })
   }
   return cached
 }
@@ -1881,6 +1886,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         const p = lay.pts[i]
         push(`browse-ver-${v.id}`, 'theme', v.abbreviation, v.name, p.x, p.y, p.z, 104, undefined, 'Translation')
         const node = nodes[nodes.length - 1]
+        // Fixed-size pill under every version star keeps the cross uniform.
+        node.uniformLabel = true
         if (v.name && v.name !== v.abbreviation) node.labelSub = v.name
         node.glowScale = 1.4
         // Read-progress tinting: versions the user has opened glow warm,
@@ -2124,9 +2131,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   ) => {
     const seen = new Set<number>()
     // Same translation appearing under two ids (a YouVersion duplicate or a
-    // synthetic extra) mustn't paint two stars — collapse on normalized
-    // abbreviation, first-in wins.
-    const normAbbr = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+    // synthetic extra) mustn't paint two stars — collapse on canonical
+    // abbreviation (NIV11 = NIV, enggnv = GNV, …), first-in wins.
     const seenAbbr = new Set<string>()
     const list = items
       .map((v) => ({
@@ -2142,7 +2148,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }))
       .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
       .filter((v) => !seen.has(v.id) && seen.add(v.id))
-      .filter((v) => !seenAbbr.has(normAbbr(v.abbreviation)) && seenAbbr.add(normAbbr(v.abbreviation)))
+      .filter((v) => !seenAbbr.has(canonVersionAbbr(v.abbreviation)) && seenAbbr.add(canonVersionAbbr(v.abbreviation)))
     // Synthetic entries aren't in the YouVersion catalog but belong in the
     // sky too: bundled KJV, streamed NLT, and the API.Bible / bible-api.com
     // extras (NIV, CSB, NKJV, …). YouVersion entries populated seenAbbr
@@ -2152,8 +2158,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     for (const extra of [LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, ...EXTRA_VERSIONS]) {
       if (seen.has(extra.id)) continue
       const abbr = String(extra.abbreviation ?? '').toUpperCase()
-      if (!abbr || seenAbbr.has(normAbbr(abbr))) continue
-      seenAbbr.add(normAbbr(abbr))
+      if (!abbr || seenAbbr.has(canonVersionAbbr(abbr))) continue
+      seenAbbr.add(canonVersionAbbr(abbr))
       list.push({
         id: extra.id,
         name: String(extra.localized_title ?? extra.title),

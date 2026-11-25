@@ -11,7 +11,7 @@ import {
 import { fetchNltPassage, NLT_ATTRIBUTION } from './nlt'
 import { fetchBibleApiPassage } from './bibleApiFallback'
 import { fetchApiBiblePassage } from './apiBible'
-import { EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, type ApiBibleVersionEntry } from './apiBibleVersions'
+import { EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr, type ApiBibleVersionEntry } from './apiBibleVersions'
 
 import { resolveVersionSources } from './bibleSources'
 import { EXCLUDED_VERSION_IDS } from './workingVersionIds'
@@ -1181,7 +1181,18 @@ export default function YouVersionReaderTab({
         (entry) => !isLocalFallbackVersion(entry) && !excludedVersionIdSet.has(entry.id),
       ),
     ] as VersionMenuEntry[]
-    const deduped = all.filter((entry, index, arr) => arr.findIndex((candidate) => candidate.id === entry.id) === index)
+    // Collapse the same translation arriving under two ids (synthetic extra
+    // vs catalog entry — NIV vs NIV11, GNV vs enggnv, …) on canonical
+    // abbreviation; the catalog entry wins ties since it supports
+    // highlights/sync. Extras with no catalog twin stay.
+    const byAbbr = new Map<string, VersionMenuEntry>()
+    for (const entry of all) {
+      const key = canonVersionAbbr(entry.localized_abbreviation ?? entry.abbreviation ?? '')
+      const bucket = key || `id:${entry.id}`
+      const prev = byAbbr.get(bucket)
+      if (!prev || (prev.id < 0 && entry.id > 0)) byAbbr.set(bucket, entry)
+    }
+    const deduped = [...byAbbr.values()]
     return deduped.sort((a, b) => {
       const aLabel = (a.localized_title || a.title || a.abbreviation || '').toLowerCase()
       const bLabel = (b.localized_title || b.title || b.abbreviation || '').toLowerCase()
