@@ -250,8 +250,14 @@ const OSIS_TO_USFM: Record<string, string> = {
   '2John': '2JN', '3John': '3JN', Jude: 'JUD', Rev: 'REV',
 }
 
+// Accepts OSIS-style names ('1John'), raw uppercase variants ('1JOHN'), and
+// already-correct USFM ids ('1JN') — the audio API 500s on anything else.
+const USFM_BY_UPPER_BOOK: Record<string, string> = Object.fromEntries(
+  Object.entries(OSIS_TO_USFM).flatMap(([osis, usfm]) => [[osis.toUpperCase(), usfm], [usfm, usfm]]),
+)
+
 function chapterReferenceForAudio(verse: Verse): string {
-  const usfmBook = OSIS_TO_USFM[verse.book] ?? verse.book.toUpperCase()
+  const usfmBook = OSIS_TO_USFM[verse.book] ?? USFM_BY_UPPER_BOOK[verse.book.toUpperCase()] ?? verse.book.toUpperCase()
   return `${usfmBook}.${verse.chapter}`
 }
 
@@ -1317,7 +1323,7 @@ export default function App() {
     const bookReference = selected
       ? chapterReferenceForAudio(selected)
       : lastReadBook && Number.isFinite(lastReadChapter) && lastReadChapter > 0
-        ? `${lastReadBook.toUpperCase()}.${lastReadChapter}`
+        ? `${USFM_BY_UPPER_BOOK[lastReadBook.toUpperCase()] ?? lastReadBook.toUpperCase()}.${lastReadChapter}`
         : ''
     const bookName = selected ? selected.bookName : lastReadBookName || lastReadBook
     if (!bookReference) {
