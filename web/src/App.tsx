@@ -1338,34 +1338,44 @@ export default function App() {
     setAudioLoading(true)
     setAudioError('')
     const versionId = readerVersion?.id ?? 111
-    if (versionId === -1 || versionId === -2 || !Number.isFinite(versionId) || versionId <= 0) {
-      setAudioUrl('')
-      setAudioLoading(false)
-      return () => { cancelled = true }
-    }
-    fetchYouVersionAudioChapter(versionId, bookReference)
-      .then((audio) => {
-        if (cancelled) return
-        const picked = pickAudioUrl(audio)
-        if (picked) {
-          setAudioUrl(proxyMediaUrl(picked.url))
-          setAudioTitle(`${picked.title} — ${bookName} ${selected ? selected.chapter : lastReadChapter}`)
-        } else {
-          setAudioError('No audio available for this chapter.')
+    const isLocalVersion = versionId === -1 || versionId === -2 || !Number.isFinite(versionId) || versionId <= 0
+    // Most versions have no narration — try the active version first, then
+    // fall back to 111 (narration-enabled) instead of silently disabling audio.
+    const candidates = isLocalVersion ? [111] : [...new Set([versionId, 111])]
+    ;(async () => {
+      for (const id of candidates) {
+        try {
+          const audio = await fetchYouVersionAudioChapter(id, bookReference)
+          if (cancelled) return
+          const picked = pickAudioUrl(audio)
+          if (picked) {
+            setAudioUrl(proxyMediaUrl(picked.url))
+            setAudioTitle(`${picked.title} — ${bookName} ${selected ? selected.chapter : lastReadChapter}`)
+            setAudioError('')
+            return
+          }
+        } catch {
+          // try the next candidate
         }
-      })
-      .catch((error) => {
-        if (cancelled) return
-        setAudioError(error instanceof Error ? error.message : String(error))
-      })
-      .finally(() => {
-        if (!cancelled) setAudioLoading(false)
-      })
+      }
+      if (!cancelled) {
+        setAudioUrl('')
+        setAudioError('No audio available for this chapter.')
+      }
+    })().finally(() => {
+      if (!cancelled) setAudioLoading(false)
+    })
     return () => {
       cancelled = true
       setAudioLoading(false)
     }
   }, [selected, readerVersion, lastReadBook, lastReadChapter, lastReadBookName])
+
+  // Audio failures were previously invisible (audioError was never rendered)
+  // — surface them as a toast so a failed play button explains itself.
+  useEffect(() => {
+    if (audioError) showNotice(audioError)
+  }, [audioError])
 
   // Wayfinder search: while the constellation is up, the header search
   // flies there instead of jumping tabs — a verse reference dives straight
