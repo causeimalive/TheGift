@@ -270,18 +270,21 @@ export interface YouVersionAudioDownloadUrls {
   format_aac_128k?: string
 }
 
+export interface YouVersionAudioEntry {
+  id: number
+  version_id: number
+  title?: string
+  default?: boolean
+  download_urls?: YouVersionAudioDownloadUrls
+}
+
 export interface YouVersionAudioChapter {
   reference?: {
     usfm?: string[]
     human?: string
     version_id?: number
   }
-  audio?: Array<{
-    id: number
-    version_id: number
-    title?: string
-    download_urls?: YouVersionAudioDownloadUrls
-  }>
+  audio?: YouVersionAudioEntry[]
 }
 
 interface YouVersionLegacyEnvelope<T> {
@@ -295,8 +298,10 @@ interface YouVersionLegacyEnvelope<T> {
 export async function fetchYouVersionAudioChapter(
   versionId: number,
   reference: string,
-): Promise<YouVersionAudioChapter> {
-  const result = await requestYouVersionLegacy<YouVersionLegacyEnvelope<YouVersionAudioChapter>>(
+): Promise<YouVersionAudioChapter | YouVersionAudioEntry[]> {
+  // chapter.json returns response.data as a BARE ARRAY of audio entries,
+  // not an object with an `audio` key — accept both shapes.
+  const result = await requestYouVersionLegacy<YouVersionLegacyEnvelope<YouVersionAudioChapter | YouVersionAudioEntry[]>>(
     'https://audio-bible.youversionapi.com',
     '/3.1/chapter.json',
     { version_id: versionId, reference },

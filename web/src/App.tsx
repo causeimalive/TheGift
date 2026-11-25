@@ -72,6 +72,7 @@ import {
   fetchYouVersionAudioChapter,
   fetchYouVersionPassage,
   type YouVersionAudioChapter,
+  type YouVersionAudioEntry,
   type YouVersionBook,
   type YouVersionPassage,
 } from './youversion'
@@ -273,8 +274,9 @@ function proxyMediaUrl(url: string): string {
   }
 }
 
-function pickAudioUrl(audio: YouVersionAudioChapter): { url: string; title: string } | undefined {
-  const entry = audio.audio?.[0]
+function pickAudioUrl(audio: YouVersionAudioChapter | YouVersionAudioEntry[]): { url: string; title: string } | undefined {
+  const entries = Array.isArray(audio) ? audio : audio.audio ?? []
+  const entry = entries.find((e) => e.default) ?? entries[0]
   if (!entry) return undefined
   const urls = entry.download_urls ?? {}
   const url = urls.format_mp3_64k ?? urls.format_mp3_128k ?? urls.format_mp3_32k
