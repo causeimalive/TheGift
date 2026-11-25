@@ -5723,6 +5723,11 @@ function MapTab({
                       </div>
                     )}
                     <div className="map-card-actions">
+                      {dockReturnPlace && (
+                        <button className="secondary" onClick={returnToDockPlace}>
+                          <ChevronLeft size={14} /> {t('backToPlace', { place: dockReturnPlace.name })}
+                        </button>
+                      )}
                       <button className="secondary" onClick={() => void shareRoute()}>
                         <Share2 size={14} /> Share route
                       </button>
