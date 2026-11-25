@@ -11,6 +11,9 @@ import { fetchNltPassage } from './nlt'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import { fetchWikiSummary, useWikiSummary } from './wikipedia'
 import { EXCLUDED_VERSION_IDS, WORKING_VERSION_IDS } from './workingVersionIds'
+import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS } from './apiBibleVersions'
+import { fetchApiBibleVerse } from './apiBible'
+import { fetchBibleApiPassage } from './bibleApiFallback'
 import {
   getPinnedVersionIds,
   setPinnedVersionIds,
@@ -141,6 +144,22 @@ function fetchVersionSample(versionId: number): Promise<string | null> {
           const m = passage.content.match(/v="16">([\s\S]*?)(?=<span class="yv-v |$)/)
           return m ? stripVerseHtml(m[1]) : null
         }
+        // API.Bible extras (NIV, CSB, NKJV, …) — sample verse depends on
+        // canon: OT-only texts (JPS) get Genesis 1:1, everything else John
+        // 3:16.
+        const apiBibleEntry = API_BIBLE_VERSIONS.find((v) => v.id === versionId)
+        if (apiBibleEntry) {
+          const verseId = apiBibleEntry.canon === 'ot' ? 'GEN.1.1' : 'JHN.3.16'
+          const html = await fetchApiBibleVerse(apiBibleEntry.apiBibleId, verseId)
+          return html ? stripVerseHtml(html) || null : null
+        }
+        // bible-api.com extras (BBE, YLT, OEB) — chapter fetch + verse pull.
+        const bibleApiComEntry = BIBLE_API_COM_VERSIONS.find((v) => v.id === versionId)
+        if (bibleApiComEntry) {
+          const passage = await fetchBibleApiPassage(bibleApiComEntry, { bookId: 'Joh', chapter: 3 })
+          const m = passage?.content.match(/v="16">([\s\S]*?)(?=<div class="yv-v|$)/)
+          return m ? stripVerseHtml(m[1]).replace(/^\d+\s*/, '') : null
+        }
         const passage = await fetchYouVersionPassage(versionId, 'JHN.3.16', { format: 'html', includeHeadings: false, includeNotes: false })
         return stripVerseHtml(passage.content) || null
       } catch {
@@ -176,9 +195,10 @@ type VersionLike = { id: number; name: string; abbreviation?: string }
 
 function VersionSampleBlock({ version }: { version: VersionLike }) {
   const sample = useVersionSample(version.id)
+  const ref = API_BIBLE_VERSIONS.find((v) => v.id === version.id)?.canon === 'ot' ? 'Genesis 1:1' : 'John 3:16'
   return (
     <div className="ver-sample">
-      <div className="ver-sample-ref">John 3:16</div>
+      <div className="ver-sample-ref">{ref}</div>
       <div className="ver-sample-text">
         {sample === undefined ? '…' : sample ? `“${sample}”` : 'Sample unavailable'}
       </div>
@@ -2122,7 +2142,18 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }))
       .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
       .filter((v) => !seen.has(v.id) && seen.add(v.id))
-      .sort((a, b) => a.abbreviation.localeCompare(b.abbreviation))
+    // Synthetic API.Bible / bible-api.com entries (NIV, CSB, NKJV, …) aren't
+    // in the YouVersion catalog but belong in the sky too.
+    for (const extra of EXTRA_VERSIONS) {
+      if (seen.has(extra.id)) continue
+      list.push({
+        id: extra.id,
+        name: String(extra.localized_title ?? extra.title),
+        abbreviation: String(extra.abbreviation ?? ''),
+        language_tag: extra.language_tag ?? undefined,
+      })
+    }
+    list.sort((a, b) => a.abbreviation.localeCompare(b.abbreviation))
     if (list.length) setBrowseVersions(list)
   }, [])
   useEffect(() => {

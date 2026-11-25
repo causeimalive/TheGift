@@ -187,6 +187,21 @@ export async function fetchApiBiblePassage(
   }
 }
 
+type ApiBibleVerse = {
+  data: {
+    id: string
+    reference: string
+    content: string
+  }
+}
+
+// Single-verse fetch for version cards (John 3:16 samples etc.). verseId is
+// the API.Bible USFM id ("JHN.3.16").
+export async function fetchApiBibleVerse(bibleId: string, verseId: string): Promise<string | null> {
+  const result = await fetchWithKey<ApiBibleVerse>(`/bibles/${bibleId}/verses/${verseId}`)
+  return result?.data?.content || null
+}
+
 export async function probeApiBiblePassage(bibleId: string, reference: ApiBibleReference): Promise<boolean> {
   const chapterId = `${getApiBibleBookCode(reference.bookId)}.${reference.chapter}`
   const result = await fetchWithKey<ApiBibleChapter>(`/bibles/${bibleId}/chapters/${chapterId}`)
