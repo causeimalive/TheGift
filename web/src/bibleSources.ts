@@ -1,4 +1,6 @@
 import { canUseBibleApi, fetchBibleApiPassage, type VersionMenuEntry as BibleApiVersionMenuEntry } from './bibleApiFallback'
+import { fetchApiBiblePassage } from './apiBible'
+import { getApiBibleId } from './apiBibleVersions'
 
 export type VersionMenuEntry = {
   id: number
@@ -14,11 +16,17 @@ export type VersionMenuEntry = {
 export type SourceEntry =
   | { kind: 'localKjv' }
   | { kind: 'localNlt' }
+  | { kind: 'apiBible'; bibleId: string }
   | { kind: 'bibleApi' }
   | { kind: 'youversion' }
 
 export async function resolveVersionSources(version: VersionMenuEntry): Promise<SourceEntry[]> {
   const sources: SourceEntry[] = []
+
+  const apiBibleId = getApiBibleId(version)
+  if (apiBibleId) {
+    sources.push({ kind: 'apiBible', bibleId: apiBibleId })
+  }
 
   if (version.id === -1) {
     sources.push({ kind: 'localKjv' })
@@ -44,4 +52,4 @@ export async function resolveVersionSources(version: VersionMenuEntry): Promise<
   return sources
 }
 
-export { fetchBibleApiPassage }
+export { fetchBibleApiPassage, fetchApiBiblePassage }

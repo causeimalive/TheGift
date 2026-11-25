@@ -10,6 +10,8 @@ import {
 } from './youversion'
 import { fetchNltPassage, NLT_ATTRIBUTION } from './nlt'
 import { fetchBibleApiPassage } from './bibleApiFallback'
+import { fetchApiBiblePassage } from './apiBible'
+import { EXTRA_VERSIONS, type ApiBibleVersionEntry } from './apiBibleVersions'
 
 import { resolveVersionSources } from './bibleSources'
 import { EXCLUDED_VERSION_IDS } from './workingVersionIds'
@@ -1194,6 +1196,7 @@ export default function YouVersionReaderTab({
     const all = [
       LOCAL_KJV_VERSION,
       LOCAL_NLT_VERSION,
+      ...EXTRA_VERSIONS,
       ...availableVersions.filter(
         (entry) => !isLocalFallbackVersion(entry) && !excludedVersionIdSet.has(entry.id),
       ),
@@ -1256,10 +1259,13 @@ export default function YouVersionReaderTab({
   const { books: booksCollection, loading: booksLoading, error: booksError } = useBooks(resolvedVersionId ?? 1, {
     enabled: resolvedVersionId !== null && !isLocalFallbackSelected,
   })
-  const books = useMemo(
-    () => (isLocalFallbackSelected ? localFallbackBooks : booksCollection?.data ?? []),
-    [isLocalFallbackSelected, localFallbackBooks, booksCollection?.data],
-  )
+  const books = useMemo(() => {
+    if (!isLocalFallbackSelected) return booksCollection?.data ?? []
+    const canon = (selectedVersion as ApiBibleVersionEntry | undefined)?.canon
+    if (canon === 'ot') return localFallbackBooks.slice(0, 39)
+    if (canon === 'nt') return localFallbackBooks.slice(39)
+    return localFallbackBooks
+  }, [isLocalFallbackSelected, localFallbackBooks, booksCollection?.data, selectedVersion])
   const currentBook = useMemo(() => books.find((book) => book.id === bookId) ?? books[0], [books, bookId])
   const currentBookWithChapters = useMemo(
     () => (currentBook ? { ...currentBook, chapters: currentBook.chapters ?? [] } : undefined),
@@ -2065,6 +2071,9 @@ export default function YouVersionReaderTab({
             if (passage) return passage
           } else if (source.kind === 'localNlt') {
             return await fetchNltPassage(reference.bookId, reference.chapter)
+          } else if (source.kind === 'apiBible') {
+            const passage = await fetchApiBiblePassage(source.bibleId, reference)
+            if (passage) return passage
           } else if (source.kind === 'bibleApi') {
             const passage = await fetchBibleApiPassage(version, reference)
             if (passage) return passage
