@@ -6,7 +6,6 @@ import { App as CapacitorApp } from '@capacitor/app'
 import {
   BookOpen,
   Map as MapIcon,
-  ExternalLink,
   Search,
   Share2,
   Bookmark,
@@ -140,7 +139,7 @@ import {
 import { linkYouVersionToFirebase } from './youversionFirebaseBridge'
 import { getPublicMemories } from './cloudStorage'
 import { auth } from './firebase'
-import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as NoteType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type PassageMatch, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
+import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as NoteType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
 import type { Character } from './types'
 import { useI18n } from './i18n'
 import ErrorBoundary from './ErrorBoundary'
@@ -186,7 +185,6 @@ const AMBIENCE_OPTIONS: { id: AmbienceMode; label: string; icon: string }[] = [
 ]
 import { buildLanguageOptions, type LanguageOption } from './languageCatalog'
 import LanguageSearchDropdown from './LanguageSearchDropdown'
-import { getWikipediaLink, useWikiImages, useWikiSummary, type WikiImage } from './wikipedia'
 import { useYVAuth } from '@youversion/platform-react-hooks'
 import { getYouVersionRedirectUrl } from './youversionRedirect'
 import {
@@ -974,16 +972,11 @@ export default function App() {
         wheelBackdrop.click()
         return
       }
-      const popupClose = document.querySelector<HTMLElement>('.map-place-popup-close')
-      if (popupClose) {
-        popupClose.click()
-        return
-      }
       if (document.querySelector('.yv-reader-verse-mark-swatches')) {
         document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
         return
       }
-      if (document.querySelector('dialog[open], .map-place-lightbox, .yv-reader-selector-menu')) {
+      if (document.querySelector('dialog[open], .yv-reader-selector-menu')) {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
         return
       }
@@ -1918,7 +1911,6 @@ export default function App() {
               focusPlace={mapFocusPlace}
               onFocusConsumed={() => setMapFocusPlace(null)}
               onAddToSermon={setSermonPickVerse}
-              onOpenInReader={openVerseInReader}
             />
           )}
           {tab === 'search' && (
@@ -4433,7 +4425,6 @@ type MapViewSnapshot = {
   showModernNames?: boolean
   baseLayer?: MapBaseLayer
   selectionSource?: 'map' | 'search'
-  showPlacePopup?: boolean
 }
 
 // The map tab unmounts whenever the user jumps to the Reader — keep a
@@ -4829,298 +4820,6 @@ function cleanImageCaption(title: string | undefined): string {
     .trim()
 }
 
-function MapPlacePopup({
-  place,
-  onClose,
-  onOpenVerse,
-  onShare,
-  onCopyLink,
-  showModernNames,
-}: {
-  place: Place
-  onClose: () => void
-  onOpenVerse: (passage: PassageMatch) => void
-  onShare: () => void
-  onCopyLink: () => void
-  showModernNames: boolean
-}) {
-  const { t } = useI18n()
-  const { loading, data } = useWikiSummary(place.id, place.name)
-  const { images: extraImages } = useWikiImages(place.id, place.name)
-  const wikiLink = data?.pageUrl ?? getWikipediaLink(place.id, place.name)
-  const highlightedPassages = useMemo(() => place.passages.slice(0, 6), [place.passages])
-
-  const [lightboxOpen, setLightboxOpen] = useState(false)
-  const [activeImageIndex, setActiveImageIndex] = useState(0)
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
-
-  const allImages = useMemo<WikiImage[]>(() => {
-    const images: WikiImage[] = []
-    if (data?.imageUrl) {
-      images.push({
-        title: data.title,
-        url: data.imageUrl,
-        thumbUrl: data.thumbnailUrl ?? data.imageUrl,
-      })
-    } else if (data?.thumbnailUrl) {
-      images.push({
-        title: data.title,
-        url: data.thumbnailUrl,
-        thumbUrl: data.thumbnailUrl,
-      })
-    }
-    for (const image of extraImages) {
-      if (images.some((existing) => existing.url === image.url)) continue
-      images.push(image)
-    }
-    return images
-  }, [data, extraImages])
-
-  const openLightbox = useCallback(() => {
-    setLightboxOpen(true)
-  }, [])
-
-  const closeLightbox = useCallback(() => setLightboxOpen(false), [])
-
-  const nextImage = useCallback(() => {
-    setActiveImageIndex((current) => (current + 1) % allImages.length)
-  }, [allImages.length])
-
-  const previousImage = useCallback(() => {
-    setActiveImageIndex((current) => (current - 1 + allImages.length) % allImages.length)
-  }, [allImages.length])
-
-  useEffect(() => {
-    if (lightboxOpen) return
-    setActiveImageIndex(0)
-  }, [lightboxOpen, place.id])
-
-  const popupImage = allImages[activeImageIndex] ?? {
-    thumbUrl: data?.thumbnailUrl,
-    url: data?.imageUrl ?? data?.thumbnailUrl,
-    title: data?.title ?? place.name,
-  }
-
-  useEffect(() => {
-    if (!lightboxOpen) return
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeLightbox()
-      if (event.key === 'ArrowRight') nextImage()
-      if (event.key === 'ArrowLeft') previousImage()
-    }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [lightboxOpen, closeLightbox, nextImage, previousImage])
-
-  const activeImage = allImages[activeImageIndex]
-
-  const handleTouchStart = useCallback((event: React.TouchEvent) => {
-    const touch = event.touches[0]
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY }
-  }, [])
-
-  const handleTouchEnd = useCallback(
-    (event: React.TouchEvent) => {
-      const start = touchStartRef.current
-      touchStartRef.current = null
-      if (!start || allImages.length < 2) return
-      const touch = event.changedTouches[0]
-      const dx = touch.clientX - start.x
-      const dy = touch.clientY - start.y
-      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-      if (dx < 0) nextImage()
-      else previousImage()
-    },
-    [allImages.length, nextImage, previousImage],
-  )
-
-  return (
-    <>
-      <div className="map-place-popup" role="dialog" aria-label={place.name} aria-live="polite">
-        <button type="button" className="map-place-popup-close" onClick={onClose} aria-label={t('close')}>
-          <span aria-hidden="true">✕</span>
-        </button>
-
-        <div className="map-place-popup-media">
-          {loading ? (
-            <div className="map-place-popup-media-loading">
-              <Loader2 className="spin" size={16} /> {t('loading')}
-            </div>
-          ) : popupImage?.thumbUrl ? (
-            <div
-              className="map-place-popup-image-frame"
-              onTouchStart={handleTouchStart}
-              onTouchEnd={handleTouchEnd}
-            >
-              <img
-                key={activeImageIndex}
-                className="map-place-popup-image"
-                src={popupImage.thumbUrl || undefined}
-                alt={popupImage.title ?? place.name}
-                loading="lazy"
-                onClick={openLightbox}
-              />
-
-              <div className="map-place-popup-image-scrim" onClick={openLightbox} aria-hidden="true" />
-
-              {allImages.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    className="map-place-popup-image-click-zone map-place-popup-image-click-zone-left"
-                    onClick={previousImage}
-                    aria-label="Previous image"
-                  />
-                  <button
-                    type="button"
-                    className="map-place-popup-image-click-zone map-place-popup-image-click-zone-right"
-                    onClick={nextImage}
-                    aria-label="Next image"
-                  />
-
-                  <div className="map-place-popup-image-count">
-                    {activeImageIndex + 1} / {allImages.length}
-                  </div>
-
-                  <div className="map-place-popup-image-dots">
-                    {allImages.map((_, index) => (
-                      <button
-                        key={index}
-                        type="button"
-                        className={`map-place-popup-image-dot ${index === activeImageIndex ? 'active' : ''}`}
-                        onClick={() => setActiveImageIndex(index)}
-                        aria-label={`Go to image ${index + 1}`}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="map-place-popup-placeholder">
-              <MapIcon size={18} />
-              <span>{place.region}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="map-place-popup-body">
-          <div className="map-location-region">{place.region}</div>
-          <h3>{place.name}</h3>
-          {showModernNames && place.modernName && <div className="map-modern-name">Modern: {place.modernName}</div>}
-          <p>{place.description}</p>
-          {data?.extract ? <p className="map-place-popup-extract">{data.extract}</p> : null}
-
-          <div className="map-place-popup-meta">
-            <span>{place.passages.length} {t('relatedPassages')}</span>
-            <span>{place.lat.toFixed(2)}, {place.lng.toFixed(2)}</span>
-          </div>
-
-          {highlightedPassages.length > 0 && (
-            <div className="map-passage-list">
-              {highlightedPassages.map((passage, index) => (
-                <button
-                  key={`${place.id}-${index}`}
-                  type="button"
-                  className="map-passage-tag map-passage-link"
-                  title="Open in Reader"
-                  onClick={() => onOpenVerse(passage)}
-                >
-                  {formatPassage(passage)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="map-place-popup-actions">
-            <button type="button" className="secondary" onClick={onShare}>
-              <Share2 size={14} /> Share card
-            </button>
-            <button type="button" className="secondary" onClick={onCopyLink}>
-              <Copy size={14} /> Copy link
-            </button>
-          </div>
-
-          <a className="wiki-link map-place-popup-link" href={wikiLink} target="_blank" rel="noreferrer">
-            <ExternalLink size={14} /> {t('readOnWikipedia')}
-          </a>
-        </div>
-      </div>
-
-      {lightboxOpen && activeImage && (
-        <div
-          className="map-place-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Image ${activeImageIndex + 1} of ${allImages.length}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) closeLightbox()
-          }}
-        >
-          <div className="map-place-lightbox-topbar">
-            {allImages.length > 1 && (
-              <span className="map-place-lightbox-counter">
-                {activeImageIndex + 1} / {allImages.length}
-              </span>
-            )}
-            <button type="button" className="map-place-lightbox-close" onClick={closeLightbox} aria-label={t('close')}>
-              <span aria-hidden="true">✕</span>
-            </button>
-          </div>
-
-          <div
-            className="map-place-lightbox-content"
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleTouchEnd}
-          >
-            <div className="map-place-lightbox-image-wrap">
-              <div className="map-place-lightbox-image-inner">
-                <img key={activeImageIndex} src={activeImage.url || undefined} alt={activeImage.title} loading="lazy" />
-              </div>
-
-              {allImages.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    className="map-place-lightbox-image-click-zone map-place-lightbox-image-click-zone-left"
-                    onClick={previousImage}
-                    aria-label="Previous image"
-                  />
-                  <button
-                    type="button"
-                    className="map-place-lightbox-image-click-zone map-place-lightbox-image-click-zone-right"
-                    onClick={nextImage}
-                    aria-label="Next image"
-                  />
-                </>
-              )}
-            </div>
-
-            {cleanImageCaption(activeImage.title) && (
-              <div className="map-place-lightbox-caption">{cleanImageCaption(activeImage.title)}</div>
-            )}
-
-            {allImages.length > 1 && (
-              <div className="map-place-lightbox-filmstrip">
-                {allImages.map((image, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    className={`map-place-lightbox-thumb ${index === activeImageIndex ? 'active' : ''}`}
-                    onClick={() => setActiveImageIndex(index)}
-                    aria-label={`Go to image ${index + 1}`}
-                  >
-                    <img src={image.thumbUrl || image.url} alt="" loading="lazy" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
 
 // Only mounted on web — native uses the offline fallback and never pays for
 // the Google Maps script download at all.
@@ -5150,7 +4849,6 @@ function MapTab({
   focusPlace,
   onFocusConsumed,
   onAddToSermon,
-  onOpenInReader,
 }: {
   selectedVerse?: Verse
   onSelect: (id: string) => void
@@ -5163,7 +4861,6 @@ function MapTab({
   focusPlace: { id: string; ts: number } | null
   onFocusConsumed: () => void
   onAddToSermon?: (verseId: string) => void
-  onOpenInReader: (verseId: string) => void
 }) {
   const { t } = useI18n()
   const all = getAllVerses()
@@ -5229,9 +4926,7 @@ function MapTab({
   const [activeCharacter, setActiveCharacter] = useState<Character | null>(
     () => (restored?.characterId ? getCharacter(restored.characterId) ?? null : null),
   )
-  const [showPlacePopup, setShowPlacePopup] = useState(() => restored?.showPlacePopup ?? false)
   const [selectionSource, setSelectionSource] = useState<'map' | 'search'>(restored?.selectionSource ?? 'map')
-  const [isCompactMap, setIsCompactMap] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches)
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(restored?.baseLayer ?? 'antique')
   const [showRegions, setShowRegions] = useState(false)
   const [selectedRegionIds, setSelectedRegionIds] = useState<Set<string> | null>(null)
@@ -5264,17 +4959,8 @@ function MapTab({
       setSidebarPlaceId(defaultId)
       setSelectionSource('map')
     }
-    setShowPlacePopup(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedVerse, activeCharacter])
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 720px)')
-    const update = () => setIsCompactMap(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
 
   const mapActivePlace = getPlace(mapActivePlaceId) ?? allPlaces[0]
   const sidebarPlace = getPlace(sidebarPlaceId) ?? allPlaces[0]
@@ -5301,7 +4987,6 @@ function MapTab({
       const sidebar = sidebarRef.current
       if (!sidebar || sidebar.contains(event.target as Node)) return
       setSelectionSource('map')
-      setShowPlacePopup(false)
     }
     window.addEventListener('pointerdown', handlePointerDown)
     return () => window.removeEventListener('pointerdown', handlePointerDown)
@@ -5311,7 +4996,7 @@ function MapTab({
     '--map-sidebar-width': sidebarOpen ? 'clamp(360px, 34vw, 520px)' : '0px',
     '--map-sidebar-gap': sidebarOpen ? '1.25rem' : '0px',
   } as CSSProperties
-  const popupPlace = showPlacePopup && !isCompactMap ? mapActivePlace : undefined
+
 
   const path = useMemo(() => (activeCharacter ? getCharacterPath(activeCharacter) : []), [activeCharacter])
   const [stopIndex, setStopIndex] = useState(0)
@@ -5349,7 +5034,6 @@ function MapTab({
     showModernNames,
     baseLayer,
     selectionSource,
-    showPlacePopup,
   }
   useEffect(
     () => () => {
@@ -5456,16 +5140,10 @@ function MapTab({
       onQuery('')
       const pulsePlace = getPlace(id)
       if (pulsePlace) setMapPulse({ lat: pulsePlace.lat, lng: pulsePlace.lng, ts: Date.now() })
-      if (isNativePlatform || isCompactMap) {
-        setSidebarPlaceId(id)
-        setSelectionSource('search')
-        setShowPlacePopup(false)
-      } else {
-        setSelectionSource('map')
-        setShowPlacePopup(true)
-      }
+      setSidebarPlaceId(id)
+      setSelectionSource('search')
     },
-    [onQuery, isNativePlatform, isCompactMap],
+    [onQuery],
   )
 
   // Right-click on a place marker — same actions vocabulary as the
@@ -5543,7 +5221,6 @@ function MapTab({
     setActiveCharacter(null)
     onQuery('')
     setSelectionSource('search')
-    setShowPlacePopup(false)
     zoomToPlace(id)
     const place = getPlace(id)
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
@@ -5555,17 +5232,12 @@ function MapTab({
     setActiveCharacter(null)
     onQuery('')
     setSelectionSource('search')
-    setShowPlacePopup(false)
     if (!moveCamera) return
     zoomToPlace(id)
     const place = getPlace(id)
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
 
-  const openPassage = (passage: PassageMatch) => {
-    const match = all.find((v) => matchesPassage(v, passage))
-    if (match) onOpenInReader(match.id)
-  }
   const copyPlaceLink = async (place: Place) => {
     const url = new URL(window.location.href)
     url.search = ''
@@ -5676,7 +5348,6 @@ function MapTab({
   const selectCharacter = (character: Character, source: 'map' | 'search' = 'search') => {
     setActiveCharacter(character)
     setSelectionSource(source)
-    setShowPlacePopup(false)
     onQuery('')
     const first = getCharacterPath(character)[0]
     if (first?.place) {
@@ -5758,16 +5429,6 @@ function MapTab({
 
           <div className="map-canvas map-canvas-google">
             <GoogleMapLoader onStatus={setGoogleStatus} />
-            {popupPlace ? (
-              <MapPlacePopup
-                place={popupPlace}
-                onClose={() => setShowPlacePopup(false)}
-                onOpenVerse={openPassage}
-                onShare={() => void sharePlace(popupPlace)}
-                onCopyLink={() => void copyPlaceLink(popupPlace)}
-                showModernNames={showModernNames}
-              />
-            ) : null}
             {activeEra && (
               <div className="map-era-info">
                 <strong>{activeEra.label}</strong>
@@ -6088,6 +5749,14 @@ function MapTab({
                     ) : (
                       <div className="map-location-context">{t('tapAPlace')}</div>
                     )}
+                    <div className="map-card-actions">
+                      <button className="secondary" onClick={() => void sharePlace(sidebarPlace)}>
+                        <Share2 size={14} /> Share card
+                      </button>
+                      <button className="secondary" onClick={() => void copyPlaceLink(sidebarPlace)}>
+                        <Copy size={14} /> Copy link
+                      </button>
+                    </div>
                   </div>
                   }
                   tabs={[
