@@ -31,6 +31,7 @@ import {
   FileDown,
   Info,
   Languages,
+  Library,
   Scale,
   GitBranch,
 } from 'lucide-react'
@@ -43,7 +44,8 @@ import MapRouteLegend from './MapRouteLegend'
 import MapGeoData from './MapGeoData'
 import MapPulse from './MapPulse'
 import EntityDock from './EntityDock'
-import { getPlaceDictionaryEntry, loadPlaceDictionary, PLACE_DICT_SOURCES } from './placeDictionary'
+import { getCharacterDictionaryEntry, getPlaceDictionaryEntry, loadDictionary } from './dictionary'
+import DictionaryCard from './DictionaryCard'
 import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
 import { shareMapCard } from './mapShareCard'
 import { YouVersionProvider } from '@youversion/platform-react-ui'
@@ -349,7 +351,7 @@ function SettingsMenu({
         }),
       ) as Record<Tab, number>,
   )
-  const [category, setCategory] = useState<'look-feel' | 'youversion'>('look-feel')
+  const [category, setCategory] = useState<'look-feel' | 'youversion' | 'sources'>('look-feel')
   // Wayfinder trail pulse — the traveling light on constellation trails.
   // Per-user preference, dispatched live so the scene restyles instantly.
   const [trailPulse, setTrailPulse] = useState<CometMode>(() => {
@@ -501,9 +503,10 @@ function SettingsMenu({
   }, [])
   const totalVersionCount = catalogVersionCount !== null ? catalogVersionCount + LOCAL_FALLBACK_VERSION_COUNT : null
 
-  const CATEGORIES: { id: 'look-feel' | 'youversion'; label: string; icon: typeof Cog }[] = [
+  const CATEGORIES: { id: 'look-feel' | 'youversion' | 'sources'; label: string; icon: typeof Cog }[] = [
     { id: 'look-feel', label: 'Look & feel', icon: Palette },
     { id: 'youversion', label: 'YouVersion', icon: BookOpen },
+    { id: 'sources', label: 'Sources', icon: Library },
   ]
 
   useEffect(() => {
@@ -910,6 +913,56 @@ function SettingsMenu({
                       {syncMessage}
                     </small>
                   )}
+                </>
+              )}
+              {category === 'sources' && (
+                <>
+                  <h3 className="header-settings-content-title">Sources</h3>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Scripture text</span>
+                    <small>
+                      YouVersion Platform API — licensed versions. API.Bible, api.nlt.to, and
+                      bible-api.com — additional translations and fallbacks. Bundled KJV and NLT
+                      text for offline use; red-letter markup for the words of Jesus.
+                    </small>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Bible dictionaries (public domain, via CCEL)</span>
+                    <small>
+                      Easton's Bible Dictionary (1897) · Smith's Bible Dictionary (1863) · Hastings'
+                      Dictionary of the Bible · New Schaff–Herzog Encyclopedia · Hitchcock's Bible
+                      Names — shown in place and character overviews on the map.
+                    </small>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Original languages</span>
+                    <small>
+                      Strong's Greek &amp; Hebrew lexicons, TAGNT Greek New Testament morphology, and
+                      Open Scriptures Hebrew morphology — powering the lexicon and word study.
+                    </small>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Geography &amp; references</span>
+                    <small>
+                      OpenBible.info — place names, aliases, coordinates, and cross-references.
+                      Natural Earth — base geography. UBS names databases — people and places.
+                      Google Maps — map rendering.
+                    </small>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Media &amp; links</span>
+                    <small>
+                      Wikipedia and Wikimedia Commons — article summaries and site photography.
+                      Wikidata — entity lookups. BibleGateway — passage links.
+                    </small>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Study content</span>
+                    <small>
+                      Verse notes, viewpoints, character journeys, and map routes are original
+                      content authored for Abide.
+                    </small>
+                  </div>
                 </>
               )}
             </div>
@@ -5002,10 +5055,14 @@ function MapTab({
     [sidebarPlace],
   )
   const [dictReady, setDictReady] = useState(0)
-  useEffect(() => { void loadPlaceDictionary().then(() => setDictReady((n) => n + 1)) }, [])
+  useEffect(() => { void loadDictionary().then(() => setDictReady((n) => n + 1)) }, [])
   const placeDictEntry = useMemo(
     () => (sidebarPlace ? getPlaceDictionaryEntry(sidebarPlace.id) : null),
     [sidebarPlace, dictReady],
+  )
+  const characterDictEntry = useMemo(
+    () => (activeCharacter ? getCharacterDictionaryEntry(activeCharacter.id) : null),
+    [activeCharacter, dictReady],
   )
   const sidebarRef = useRef<HTMLDivElement | null>(null)
   const sidebarPreviouslyOpenRef = useRef(false)
@@ -5745,12 +5802,15 @@ function MapTab({
                   onTabChange={setMapDockTab}
                 >
                   {mapDockTab === 'overview' && (
-                    <WikiMediaCard
-                      key={`char-wiki-${activeCharacter.id}`}
-                      id={activeCharacter.id}
-                      title={activeCharacter.name}
-                      passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
-                    />
+                    <>
+                      <DictionaryCard entry={characterDictEntry} />
+                      <WikiMediaCard
+                        key={`char-wiki-${activeCharacter.id}`}
+                        id={activeCharacter.id}
+                        title={activeCharacter.name}
+                        passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
+                      />
+                    </>
                   )}
 
                   {mapDockTab === 'timeline' && (
@@ -5879,19 +5939,7 @@ function MapTab({
                         </div>
                       )}
 
-                      {placeDictEntry && (
-                        <div className="map-list-card place-dict-card">
-                          <h4><BookOpen size={14} /> {t('dictionaryEntries')}</h4>
-                          {PLACE_DICT_SOURCES.filter(({ id }) => placeDictEntry[id]?.length).map(({ id, label }) => (
-                            <details key={id} className="place-dict-entry" open={id !== 'hastings' && id !== 'schaff'}>
-                              <summary className="place-dict-source">{label}</summary>
-                              {placeDictEntry[id]!.map((text, i) => (
-                                <p key={i} className="place-dict-text">{text}</p>
-                              ))}
-                            </details>
-                          ))}
-                        </div>
-                      )}
+                      <DictionaryCard entry={placeDictEntry} />
 
                       <WikiMediaCard
                         key={`place-wiki-${sidebarPlace.id}`}

@@ -15,7 +15,9 @@ const path = require('path')
 
 const SRC = process.env.DICT_SRC || path.join(__dirname, 'dict-src')
 const PLACES_PATH = path.join(__dirname, '..', 'public', 'data', 'places.json')
+const CHARACTERS_PATH = path.join(__dirname, '..', 'public', 'data', 'characters.json')
 const OUT_PATH = path.join(__dirname, '..', 'public', 'data', 'place-dictionary.json')
+const CHAR_OUT_PATH = path.join(__dirname, '..', 'public', 'data', 'character-dictionary.json')
 const DICTS = ['easton', 'smith', 'hastings', 'schaff', 'hitchcock']
 
 const norm = (s) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '')
@@ -45,14 +47,15 @@ function loadDictionary(name) {
   return index
 }
 
-function candidatesFor(place) {
-  const terms = new Set([place.name, ...(place.aliases ?? [])])
+function candidatesFor(entity, { firstTokenFallback = true } = {}) {
+  const terms = new Set([entity.name, ...(entity.aliases ?? [])])
   const out = []
   const fallbacks = []
   for (const term of terms) {
     if (!term) continue
-    // Dataset disambiguation suffixes: "Antioch 1" -> "Antioch"
-    const base = term.replace(/\s*\d+\s*$/, '')
+    // Dataset disambiguation suffixes: "Antioch 1" -> "Antioch";
+    // parenthetical qualifiers: "John (the Apostle)" -> "John"
+    const base = term.replace(/\s*\d+\s*$/, '').replace(/\s*\([^)]*\)\s*/g, ' ')
     const upper = base.toUpperCase().replace(/\s+/g, ' ').trim()
     out.push(norm(upper))
     // Latin variants: Cenchreae -> Cenchrea/Cenchre
@@ -78,7 +81,7 @@ function candidatesFor(place) {
     // "Jordan Valley" -> "JORDAN". Deferred so aliases always win over it —
     // otherwise "Benjamin Gate" would hit the BENJAMIN tribe entry.
     const words = upper.split(' ')
-    if (words.length >= 2 && words[0].length >= 4) fallbacks.push(norm(words[0]))
+    if (firstTokenFallback && words.length >= 2 && words[0].length >= 4) fallbacks.push(norm(words[0]))
   }
   return out.concat(fallbacks).filter(Boolean)
 }
@@ -87,26 +90,36 @@ const places = JSON.parse(fs.readFileSync(PLACES_PATH, 'utf8'))
 const dicts = Object.fromEntries(DICTS.map((d) => [d, loadDictionary(d)]))
 for (const [name, idx] of Object.entries(dicts)) console.log(`${name}: ${idx.size} headwords`)
 
-const output = {}
-const stats = { matched: 0, total: places.length }
-for (const place of places) {
-  const candidates = candidatesFor(place)
-  const entry = {}
-  for (const dict of DICTS) {
-    const idx = dicts[dict]
-    const hit = candidates.map((c) => idx.get(c)).find(Boolean)
-    if (hit?.definitions?.length) {
-      entry[dict] = hit.definitions.map((d) => d.text).filter(Boolean)
+function matchEntities(entities, opts) {
+  const output = {}
+  let matched = 0
+  for (const entity of entities) {
+    const candidates = candidatesFor(entity, opts)
+    const entry = {}
+    for (const dict of DICTS) {
+      const idx = dicts[dict]
+      const hit = candidates.map((c) => idx.get(c)).find(Boolean)
+      if (hit?.definitions?.length) {
+        entry[dict] = hit.definitions.map((d) => d.text).filter(Boolean)
+      }
+    }
+    if (Object.keys(entry).length) {
+      output[entity.id] = entry
+      matched++
     }
   }
-  if (Object.keys(entry).length) {
-    output[place.id] = entry
-    stats.matched++
-  }
+  return { output, matched }
 }
 
+const { output, matched } = matchEntities(places)
 fs.writeFileSync(OUT_PATH, JSON.stringify(output))
-console.log(`wrote ${OUT_PATH} — ${stats.matched}/${stats.total} places matched (${(fs.statSync(OUT_PATH).size / 1024 / 1024).toFixed(2)} MB)`)
+console.log(`wrote ${OUT_PATH} — ${matched}/${places.length} places matched (${(fs.statSync(OUT_PATH).size / 1024 / 1024).toFixed(2)} MB)`)
+
+const characters = JSON.parse(fs.readFileSync(CHARACTERS_PATH, 'utf8'))
+// No first-token fallback for people: "John the Baptist" must not match JOHN.
+const char = matchEntities(characters, { firstTokenFallback: false })
+fs.writeFileSync(CHAR_OUT_PATH, JSON.stringify(char.output))
+console.log(`wrote ${CHAR_OUT_PATH} — ${char.matched}/${characters.length} characters matched (${(fs.statSync(CHAR_OUT_PATH).size / 1024 / 1024).toFixed(2)} MB)`)
 
 // Report notable unmatched places for tuning
 const unmatched = places.filter((p) => !output[p.id] && p.passages.length >= 3)

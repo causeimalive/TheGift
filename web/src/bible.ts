@@ -7,7 +7,7 @@ import { getCuratedCrossReferences, loadOpenBibleCrossReferences } from './openb
 import { loadLemmas } from './lemmas'
 import { loadViewpoints } from './viewpoints'
 import { loadCommentary } from './commentary'
-import { loadPlaceDictionary } from './placeDictionary'
+import { loadDictionary } from './dictionary'
 
 let verses: Verse[] = []
 let fuse: Fuse<Verse> | null = null
@@ -90,7 +90,7 @@ export type NetworkTheme = {
 }
 
 export async function loadBible(): Promise<Verse[]> {
-  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadPlaceDictionary()])
+  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadDictionary()])
   try {
     verses = await fetchCachedJson<Verse[]>('/data/bible.json', 'bible')
     // A poisoned cache entry (empty array or wrong shape stored under the
