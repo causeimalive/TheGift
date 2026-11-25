@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { Search, X } from 'lucide-react'
 import { findVerse, getVersesWithWord, lookupLexicon, searchLexicon } from './bible'
 import { getLemmaVerses, lemmaTopBooks, lemmaTotal, searchLemmas } from './lemmas'
 import { getTestamentForBook, type Testament } from './bookTaxonomy'
@@ -386,29 +385,11 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
    an optional controlled query so the header search can drive the lexicon
    when the user is on the lexicon tab (tab-scoped search). */
 export function LexiconPage({ onSelect, query, onQuery }: { onSelect: (verseId: string) => void; query?: string; onQuery?: (q: string) => void }) {
-  const { t } = useI18n()
   const [localQ, setLocalQ] = useState('')
   const q = query ?? localQ
   const setQ = onQuery ?? setLocalQ
   return (
     <div className="panel lexicon-page">
-      <div className="search-header">
-        <div className="search-bar">
-          <Search className="search-icon" size={18} />
-          <input
-            type="text"
-            placeholder={t('lexiconPlaceholder')}
-            value={q}
-            autoFocus
-            onChange={(e) => setQ(e.target.value)}
-          />
-          {q && (
-            <button className="search-clear" onClick={() => setQ('')}>
-              <X size={16} />
-            </button>
-          )}
-        </div>
-      </div>
       <LexiconTab query={q} onQuery={setQ} onSelect={onSelect} mode="entry" />
     </div>
   )

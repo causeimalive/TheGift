@@ -1672,13 +1672,13 @@ export default function App() {
           </button>
         </div>
         <div className="header-tools">
-          {tab !== 'search' && (
+          {(
             <div className="header-search-shell" ref={mapSearchResultsHostRef}>
               <form
                 className="header-search"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  const trimmed = headerQuery.trim()
+                  const trimmed = (tab === 'search' ? query : headerQuery).trim()
                   if (!trimmed) return
                   runSearch(trimmed)
                 }}
@@ -1690,9 +1690,10 @@ export default function App() {
                   type="text"
                   enterKeyHint="search"
                   placeholder={tab === 'map' ? 'Search places' : tab === 'lexicon' ? 'Search lexicon' : 'Search'}
-                  value={headerQuery}
+                  value={tab === 'search' ? query : headerQuery}
                   onChange={(e) => {
-                    setHeaderQuery(e.target.value)
+                    if (tab === 'search') setQuery(e.target.value)
+                    else setHeaderQuery(e.target.value)
                     setSugsOpen(true)
                   }}
                   onFocus={() => setSugsOpen(true)}
@@ -2674,20 +2675,6 @@ function SearchTab({
           </div>
         )}
         <div className="search-bar">
-          <Search className="search-icon" size={18} />
-          <input
-            type="text"
-            placeholder={t('searchPlaceholder')}
-            value={query}
-            autoFocus
-            onChange={(e) => onQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && !showingSaved && onSearch(query)}
-          />
-          {query && (
-            <button className="search-clear" onClick={() => { onQuery(''); setMode('search') }}>
-              <X size={16} />
-            </button>
-          )}
           {availableTranslations.length > 1 && (
             <select
               className="search-translation-select"
