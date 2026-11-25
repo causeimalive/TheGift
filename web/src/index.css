@@ -6418,6 +6418,53 @@ mark {
   overflow: hidden;
 }
 
+/* Entity suggestion rows (characters/places) carry an icon in the ref line. */
+.header-search-sug-entity .header-search-sug-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.search-entity-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.search-entity-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.search-entity-chip:hover {
+  border-color: var(--accent);
+}
+
+.search-entity-chip svg {
+  align-self: center;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.search-entity-chip span {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+
+.search-entity-chip small {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 .header-search-sug-all {
   font-size: var(--fs-sm);
   font-weight: 600;

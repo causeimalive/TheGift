@@ -1,7 +1,7 @@
 import Fuse from 'fuse.js'
 import { LexiconEntry, Verse } from './types'
-import { getAllCharacters } from './characters'
-import { matchesPassage } from './places'
+import { getAllCharacters, loadCharacters } from './characters'
+import { loadPlaces, matchesPassage } from './places'
 import { DATA_CACHE_VERSION, deleteCachedData, fetchCachedJson } from './indexedStorage'
 import { getCuratedCrossReferences, loadOpenBibleCrossReferences } from './openbibleCrossReferences'
 import { loadLemmas } from './lemmas'
@@ -90,7 +90,7 @@ export type NetworkTheme = {
 }
 
 export async function loadBible(): Promise<Verse[]> {
-  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadDictionary()])
+  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadDictionary(), loadPlaces(), loadCharacters()])
   try {
     verses = await fetchCachedJson<Verse[]>('/data/bible.json', 'bible')
     // A poisoned cache entry (empty array or wrong shape stored under the

@@ -28,6 +28,7 @@ import {
   Sparkles,
   Flame,
   Link2,
+  MapPin,
   FileDown,
   Info,
   Languages,
@@ -1088,6 +1089,7 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [headerQuery, setHeaderQuery] = useState(query)
   const [mapFocusPlace, setMapFocusPlace] = useState<{ id: string; ts: number } | null>(null)
+  const [mapFocusCharacter, setMapFocusCharacter] = useState<{ id: string; ts: number } | null>(null)
   const [arcSeed, setArcSeed] = useState<ArcSeed | null>(null)
   // ?map=Jerusalem — open the map focused on a place, shareable like the
   // Wayfinder's constellation links.
@@ -1440,10 +1442,21 @@ export default function App() {
   // Deferred so each keystroke stays cheap over the full canon.
   const deferredHeaderQuery = useDeferredValue(headerQuery)
   const [sugsOpen, setSugsOpen] = useState(true)
-  const searchSugs = useMemo(() => {
+  type SearchSug =
+    | { kind: 'character'; character: Character }
+    | { kind: 'place'; place: Place }
+    | { kind: 'verse'; verse: Verse }
+  const searchSugs = useMemo<SearchSug[]>(() => {
     const q = deferredHeaderQuery.trim()
     if (q.length < 2 || tab === 'search') return []
-    return searchBible(q, searchTranslation || undefined).slice(0, 7)
+    const sugs: SearchSug[] = []
+    // Entity matches first — searching "Jesus" should offer the person,
+    // not just every verse that mentions him. Same order as the map's
+    // own dropdown: characters, then places, then verses.
+    for (const c of searchCharacters(q).slice(0, 3)) sugs.push({ kind: 'character', character: c })
+    for (const p of searchPlaces(q).slice(0, 3)) sugs.push({ kind: 'place', place: p })
+    for (const r of searchBible(q, searchTranslation || undefined).slice(0, 7)) sugs.push({ kind: 'verse', verse: r.verse })
+    return sugs
   }, [deferredHeaderQuery, tab, searchTranslation])
   // Tab-scoped search: Map and Lexicon own their result UIs — suppress the
   // global verse suggestions there so each tab's search stays in its lane.
@@ -1451,6 +1464,15 @@ export default function App() {
   const pickSuggestion = (v: Verse) => {
     if (tab === 'wayfinder') setWayfinderTarget({ verseId: v.id, ts: Date.now() })
     else openVerseInReader(v.id)
+    setHeaderQuery('')
+    setSugsOpen(false)
+  }
+  // Entity suggestions route to the map — the same dock the map's own
+  // search opens. focusCharacter/focusPlace hand the selection to MapTab.
+  const openMapEntity = (kind: 'place' | 'character', id: string) => {
+    if (kind === 'place') setMapFocusPlace({ id, ts: Date.now() })
+    else setMapFocusCharacter({ id, ts: Date.now() })
+    setTab('map')
     setHeaderQuery('')
     setSugsOpen(false)
   }
@@ -1784,23 +1806,62 @@ export default function App() {
               </form>
               {sugsOpen && showGlobalSugs && headerQuery.trim().length >= 2 && searchSugs.length > 0 && (
                 <div className="header-search-sugs" role="listbox">
-                  {searchSugs.map(({ verse }) => (
-                    <button
-                      key={verse.id}
-                      type="button"
-                      className="header-search-sug"
-                      role="option"
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        pickSuggestion(verse)
-                      }}
-                    >
-                      <span className="header-search-sug-ref">
-                        {verse.bookName} {verse.chapter}:{verse.verse}
-                      </span>
-                      <span className="header-search-sug-text">{verse.text}</span>
-                    </button>
-                  ))}
+                  {searchSugs.map((sug) => {
+                    if (sug.kind === 'character') {
+                      const c = sug.character
+                      return (
+                        <button
+                          key={`char-${c.id}`}
+                          type="button"
+                          className="header-search-sug header-search-sug-entity"
+                          role="option"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            openMapEntity('character', c.id)
+                          }}
+                        >
+                          <span className="header-search-sug-ref"><Users size={13} /> {c.name}</span>
+                          <span className="header-search-sug-text">{c.era} — {c.summary}</span>
+                        </button>
+                      )
+                    }
+                    if (sug.kind === 'place') {
+                      const p = sug.place
+                      return (
+                        <button
+                          key={`place-${p.id}`}
+                          type="button"
+                          className="header-search-sug header-search-sug-entity"
+                          role="option"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            openMapEntity('place', p.id)
+                          }}
+                        >
+                          <span className="header-search-sug-ref"><MapPin size={13} /> {p.name}</span>
+                          <span className="header-search-sug-text">{p.region}{p.modernName ? ` — ${p.modernName}` : ''}</span>
+                        </button>
+                      )
+                    }
+                    const { verse } = sug
+                    return (
+                      <button
+                        key={verse.id}
+                        type="button"
+                        className="header-search-sug"
+                        role="option"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          pickSuggestion(verse)
+                        }}
+                      >
+                        <span className="header-search-sug-ref">
+                          {verse.bookName} {verse.chapter}:{verse.verse}
+                        </span>
+                        <span className="header-search-sug-text">{verse.text}</span>
+                      </button>
+                    )
+                  })}
                   <button
                     type="button"
                     className="header-search-sug header-search-sug-all"
@@ -1853,6 +1914,7 @@ export default function App() {
               onDeleteNote={handleDeleteNote}
               onEditNote={handleEditNoteById}
               onOpenNoteLink={handleOpenNoteLink}
+              onOpenEntity={openMapEntity}
             />
           )}
           {tab === 'reader' && (
@@ -1964,6 +2026,8 @@ export default function App() {
               searchResultsHost={mapSearchResultsHost}
               focusPlace={mapFocusPlace}
               onFocusConsumed={() => setMapFocusPlace(null)}
+              focusCharacter={mapFocusCharacter}
+              onFocusCharacterConsumed={() => setMapFocusCharacter(null)}
               onAddToSermon={setSermonPickVerse}
             />
           )}
@@ -2559,6 +2623,7 @@ function SearchTab({
   onDeleteNote,
   onEditNote,
   onOpenNoteLink,
+  onOpenEntity,
 }: {
   query: string
   onQuery: (q: string) => void
@@ -2578,9 +2643,20 @@ function SearchTab({
   onDeleteNote?: (id: string) => void
   onEditNote?: (noteId: string) => void
   onOpenNoteLink?: (link: ResolvedNoteLink) => void
+  onOpenEntity?: (kind: 'place' | 'character', id: string) => void
 }) {
   const { t } = useI18n()
   const [mode, setMode] = useState<'search' | 'saved'>('search')
+  // Entity matches — searching "Jesus" should surface the character, not
+  // just 900 verses that mention him. Same sources as the map's dropdown.
+  const entityCharacters = useMemo(
+    () => (query.trim().length >= 2 ? searchCharacters(query.trim()).slice(0, 4) : []),
+    [query],
+  )
+  const entityPlaces = useMemo(
+    () => (query.trim().length >= 2 ? searchPlaces(query.trim()).slice(0, 4) : []),
+    [query],
+  )
   const [savedFilter, setSavedFilter] = useState<'all' | 'marks' | 'notes'>('all')
   const all = getAllVerses()
   const currentVersionId = readerVersion ? String(readerVersion.id) : ''
@@ -2850,7 +2926,37 @@ function SearchTab({
               </div>
             )}
           </div>
-        ) : results.length === 0 ? (
+        ) : (
+          <>
+            {(entityCharacters.length > 0 || entityPlaces.length > 0) && (
+              <div className="search-entity-strip">
+                {entityCharacters.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="search-entity-chip"
+                    onClick={() => onOpenEntity?.('character', c.id)}
+                  >
+                    <Users size={14} />
+                    <span>{c.name}</span>
+                    <small>{c.era}</small>
+                  </button>
+                ))}
+                {entityPlaces.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="search-entity-chip"
+                    onClick={() => onOpenEntity?.('place', p.id)}
+                  >
+                    <MapPin size={14} />
+                    <span>{p.name}</span>
+                    <small>{p.region}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+            {results.length === 0 ? (
           <div className="empty">{t('noResults')}</div>
         ) : (
           results.map(({ verse }) => (
@@ -2880,6 +2986,8 @@ function SearchTab({
               </div>
             </div>
           ))
+        )}
+          </>
         )}
 
       </div>
@@ -4913,6 +5021,8 @@ function MapTab({
   searchResultsHost,
   focusPlace,
   onFocusConsumed,
+  focusCharacter,
+  onFocusCharacterConsumed,
   onAddToSermon,
 }: {
   selectedVerse?: Verse
@@ -4925,6 +5035,8 @@ function MapTab({
   searchResultsHost: HTMLDivElement | null
   focusPlace: { id: string; ts: number } | null
   onFocusConsumed: () => void
+  focusCharacter?: { id: string; ts: number } | null
+  onFocusCharacterConsumed?: () => void
   onAddToSermon?: (verseId: string) => void
 }) {
   const { t } = useI18n()
@@ -5064,6 +5176,29 @@ function MapTab({
     () => (activeCharacter ? getCharacterDictionaryEntry(activeCharacter.id) : null),
     [activeCharacter, dictReady],
   )
+  // Dictionary gets its own dock tab when the entity has entries; the
+  // effective-tab fallback covers selecting an entity without entries while
+  // the dictionary tab is active.
+  const characterDockTabs = useMemo(
+    () => [
+      { id: 'overview', label: t('overview') },
+      ...(characterDictEntry ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
+      { id: 'timeline', label: t('characterTimeline') },
+    ],
+    [characterDictEntry, t],
+  )
+  const placeDockTabs = useMemo(
+    () => [
+      { id: 'overview', label: t('overview') },
+      ...(placeDictEntry ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
+      { id: 'passages', label: t('relatedPassages') },
+      ...(placeCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
+      { id: 'nearby', label: t('nearbyPlaces') },
+    ],
+    [placeDictEntry, placeCharacters.length, t],
+  )
+  const activeDockTab = (tabs: { id: string }[]) =>
+    tabs.some((x) => x.id === mapDockTab) ? mapDockTab : 'overview'
   const sidebarRef = useRef<HTMLDivElement | null>(null)
   const sidebarPreviouslyOpenRef = useRef(false)
 
@@ -5415,6 +5550,19 @@ function MapTab({
     onFocusConsumed()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPlace, mapReady, loadError, allPlaces])
+
+  // Character focus — same pattern as focusPlace, but the dock handles the
+  // camera story (the route + first stop drive what's shown).
+  useEffect(() => {
+    if (!focusCharacter) return
+    if (!loadError && !mapRef.current) return
+    const character = getCharacter(focusCharacter.id)
+    // Hold the focus while the character catalog is still loading.
+    if (!character && !getAllCharacters().length) return
+    if (character) selectCharacter(character, 'search')
+    onFocusCharacterConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusCharacter, mapReady, loadError])
 
   // The sidebar opening shrinks the canvas by a third — without a resize
   // event Google's projection goes stale and the pulse appears to drift.
@@ -5794,26 +5942,24 @@ function MapTab({
                     </div>
                   </div>
                   }
-                  tabs={[
-                    { id: 'overview', label: t('overview') },
-                    { id: 'timeline', label: t('characterTimeline') },
-                  ]}
-                  activeTab={mapDockTab}
+                  tabs={characterDockTabs}
+                  activeTab={activeDockTab(characterDockTabs)}
                   onTabChange={setMapDockTab}
                 >
-                  {mapDockTab === 'overview' && (
-                    <>
-                      <DictionaryCard entry={characterDictEntry} />
-                      <WikiMediaCard
-                        key={`char-wiki-${activeCharacter.id}`}
-                        id={activeCharacter.id}
-                        title={activeCharacter.name}
-                        passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
-                      />
-                    </>
+                  {activeDockTab(characterDockTabs) === 'overview' && (
+                    <WikiMediaCard
+                      key={`char-wiki-${activeCharacter.id}`}
+                      id={activeCharacter.id}
+                      title={activeCharacter.name}
+                      passages={activeCharacter.events.flatMap((event) => event.passages).slice(0, 4)}
+                    />
                   )}
 
-                  {mapDockTab === 'timeline' && (
+                  {activeDockTab(characterDockTabs) === 'dictionary' && (
+                    <DictionaryCard entry={characterDictEntry} />
+                  )}
+
+                  {activeDockTab(characterDockTabs) === 'timeline' && (
                   <div className="map-list-card character-timeline-card">
                     <h4>{t('characterTimeline')}</h4>
                     <div className="timeline-controls">
@@ -5880,16 +6026,11 @@ function MapTab({
                     </div>
                   </div>
                   }
-                  tabs={[
-                    { id: 'overview', label: t('overview') },
-                    { id: 'passages', label: t('relatedPassages') },
-                    ...(placeCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
-                    { id: 'nearby', label: t('nearbyPlaces') },
-                  ]}
-                  activeTab={mapDockTab}
+                  tabs={placeDockTabs}
+                  activeTab={activeDockTab(placeDockTabs)}
                   onTabChange={setMapDockTab}
                 >
-                  {mapDockTab === 'overview' && (
+                  {activeDockTab(placeDockTabs) === 'overview' && (
                     <>
                       <div className="map-list-card place-facts-card">
                         <h4><Info size={14} /> {t('placeFacts')}</h4>
@@ -5939,8 +6080,6 @@ function MapTab({
                         </div>
                       )}
 
-                      <DictionaryCard entry={placeDictEntry} />
-
                       <WikiMediaCard
                         key={`place-wiki-${sidebarPlace.id}`}
                         id={sidebarPlace.id}
@@ -5950,7 +6089,11 @@ function MapTab({
                     </>
                   )}
 
-                  {mapDockTab === 'people' && placeCharacters.length > 0 && (
+                  {activeDockTab(placeDockTabs) === 'dictionary' && (
+                    <DictionaryCard entry={placeDictEntry} />
+                  )}
+
+                  {activeDockTab(placeDockTabs) === 'people' && placeCharacters.length > 0 && (
                     <div className="map-list-card">
                       <h4><Users size={14} /> {t('characters')}</h4>
                       <div className="map-place-list">
@@ -5964,7 +6107,7 @@ function MapTab({
                     </div>
                   )}
 
-                  {mapDockTab === 'passages' && (
+                  {activeDockTab(placeDockTabs) === 'passages' && (
                   <div className="map-list-card">
                     <h4>{t('relatedPassages')}</h4>
                     <div className="map-verse-list">
@@ -5978,7 +6121,7 @@ function MapTab({
                   </div>
                   )}
 
-                  {mapDockTab === 'nearby' && (
+                  {activeDockTab(placeDockTabs) === 'nearby' && (
                   <div className="map-list-card">
                     <h4>{t('featuredPlaces')}</h4>
                     <div className="map-place-list">
