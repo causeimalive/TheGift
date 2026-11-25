@@ -265,7 +265,10 @@ function chapterReferenceForAudio(verse: Verse): string {
 function proxyMediaUrl(url: string): string {
   try {
     const u = new URL(url)
-    const proxied = new URL(u.pathname, 'https://rootedinchrist.faith/api/youversion')
+    // Concatenate rather than new URL(pathname, base): a leading-slash
+    // pathname would REPLACE the /api/youversion prefix, routing the audio
+    // request to the SPA fallback (text/html) — "no supported sources".
+    const proxied = new URL(`https://rootedinchrist.faith/api/youversion${u.pathname}`)
     u.searchParams.forEach((value, key) => proxied.searchParams.set(key, value))
     proxied.searchParams.set('host', u.host)
     return proxied.toString()
@@ -1402,6 +1405,23 @@ export default function App() {
       const hit = refs?.[0] ?? searchBible(q, searchTranslation || undefined)[0]?.verse
       if (hit) {
         setWayfinderTarget({ verseId: hit.id, ts: Date.now() })
+        setHeaderQuery('')
+        setSugsOpen(false)
+        return
+      }
+    }
+    // In the reader, a search should jump to the verse in the reader rather
+    // than bounce back to the search tab — same pattern as Wayfinder.
+    if (tab === 'reader') {
+      const refs = parseVerseReference(q)
+      const hit = refs?.[0] ?? searchBible(q, searchTranslation || undefined)[0]?.verse
+      if (hit) {
+        recordSearchSelection(
+          hit.id,
+          q,
+          readerVersion ? String(readerVersion.id) : hit.translation,
+          readerVersion ? (readerVersion.abbreviation || readerVersion.name) : hit.translation.toUpperCase(),
+        )
         setHeaderQuery('')
         setSugsOpen(false)
         return
