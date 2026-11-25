@@ -47,8 +47,6 @@ import MapPulse from './MapPulse'
 import EntityDock from './EntityDock'
 import { getCharacterDictionaryEntry, getPlaceDictionaryEntry, loadDictionary } from './dictionary'
 import DictionaryCard from './DictionaryCard'
-import { getDepthLevel, saveDepthLevel, type DepthLevel } from './depth'
-import DepthDial from './DepthDial'
 import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
 import { shareMapCard } from './mapShareCard'
 import { YouVersionProvider } from '@youversion/platform-react-ui'
@@ -328,8 +326,6 @@ function SettingsMenu({
   onTabZoomChange,
   theme,
   onThemeChange,
-  depth,
-  onDepthChange,
 }: {
   lastReadBook: string
   userId?: string | null
@@ -337,8 +333,6 @@ function SettingsMenu({
   onTabZoomChange?: () => void
   theme: 'dark' | 'black' | 'light'
   onThemeChange?: (theme: 'dark' | 'black' | 'light') => void
-  depth: DepthLevel
-  onDepthChange: (level: DepthLevel) => void
 }) {
   const { auth, userInfo } = useYVAuth()
   const { language, setLanguage } = useI18n()
@@ -692,14 +686,6 @@ function SettingsMenu({
                         </button>
                       ))}
                     </div>
-                  </div>
-                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span>Study depth</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      One source of truth, four levels of detail — controls what the study
-                      and map docks show. 1 keeps it plain, 4 shows everything.
-                    </small>
-                    <DepthDial value={depth} onChange={onDepthChange} />
                   </div>
                   <div className={`header-settings-card ${peekCard === 'ui-scale' ? 'peek-live' : ''}`} data-peek-card="ui-scale">
                     <span>UI scale</span>
@@ -1104,14 +1090,6 @@ export default function App() {
   const [headerQuery, setHeaderQuery] = useState(query)
   const [mapFocusPlace, setMapFocusPlace] = useState<{ id: string; ts: number } | null>(null)
   const [mapFocusCharacter, setMapFocusCharacter] = useState<{ id: string; ts: number } | null>(null)
-  // Depth dial — one scholarly corpus, four presentation levels. Persisted
-  // per user; re-read when the signed-in user changes.
-  const [depthLevel, setDepthLevelState] = useState<DepthLevel>(() => getDepthLevel(yvUserId))
-  const setDepthLevel = (level: DepthLevel) => {
-    setDepthLevelState(level)
-    saveDepthLevel(yvUserId, level)
-  }
-  useEffect(() => setDepthLevelState(getDepthLevel(yvUserId)), [yvUserId])
   const [arcSeed, setArcSeed] = useState<ArcSeed | null>(null)
   // ?map=Jerusalem — open the map focused on a place, shareable like the
   // Wayfinder's constellation links.
@@ -1655,17 +1633,6 @@ export default function App() {
   useEffect(() => { setExpandedLemma(null) }, [detailVerse?.id])
   const [dockTab, setDockTab] = useState<'study' | 'words' | 'related' | 'notes'>('study')
 
-  // Depth dial — L1 hides the original-language and cross-reference tabs
-  // entirely; the effective-tab fallback covers dropping a level while a
-  // gated tab is active.
-  const verseDockTabs = [
-    { id: 'study', label: t('study') },
-    ...(depthLevel >= 2 ? [{ id: 'words', label: t('words') }] : []),
-    ...(depthLevel >= 2 ? [{ id: 'related', label: t('related') }] : []),
-    { id: 'notes', label: t('notes') },
-  ]
-  const activeVerseDockTab = verseDockTabs.some((x) => x.id === dockTab) ? dockTab : 'study'
-
   const detailViewpoint = useMemo(
     () => (detailVerse ? getViewpointForVerse(detailVerse) : null),
     [detailVerse],
@@ -1750,7 +1717,7 @@ export default function App() {
           {isNative && (
             <span className="header-actions">
               {themeToggleButton}
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} depth={depthLevel} onDepthChange={setDepthLevel} /> : null}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </span>
           )}
@@ -1912,7 +1879,7 @@ export default function App() {
           {!isNative && (
             <>
               {themeToggleButton}
-              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} depth={depthLevel} onDepthChange={setDepthLevel} /> : null}
+              {YOUVERSION_APP_KEY ? <SettingsMenu lastReadBook={lastReadBook} userId={yvUserId} activeTab={tab} onTabZoomChange={() => setTabZoomTick((n) => n + 1)} theme={theme} onThemeChange={setTheme} /> : null}
               {YOUVERSION_APP_KEY ? <AuthSignOutButton /> : null}
             </>
           )}
@@ -2061,8 +2028,6 @@ export default function App() {
               onFocusConsumed={() => setMapFocusPlace(null)}
               focusCharacter={mapFocusCharacter}
               onFocusCharacterConsumed={() => setMapFocusCharacter(null)}
-              depth={depthLevel}
-              onDepthChange={setDepthLevel}
               onAddToSermon={setSermonPickVerse}
             />
           )}
@@ -2130,14 +2095,17 @@ export default function App() {
                     </div>
                   </section>
                     }
-                    tabs={verseDockTabs}
-                    activeTab={activeVerseDockTab}
+                    tabs={[
+                      { id: 'study', label: t('study') },
+                      { id: 'words', label: t('words') },
+                      { id: 'related', label: t('related') },
+                      { id: 'notes', label: t('notes') },
+                    ]}
+                    activeTab={dockTab}
                     onTabChange={(id) => setDockTab(id as typeof dockTab)}
-                    depth={depthLevel}
-                    onDepthChange={setDepthLevel}
                   >
 
-                  {activeVerseDockTab === 'study' && wordStudyMatch && (
+                  {dockTab === 'study' && wordStudyMatch && (
                     <section className="detail-card">
                       <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('words')}</h4>
                       <div className="meaning-box meaning-box-word-study">
@@ -2150,7 +2118,7 @@ export default function App() {
                     </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && (
+                  {dockTab === 'study' && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('aiInsight')}</h4>
                     <div className="meaning-box meaning-box-highlight">
@@ -2159,7 +2127,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && detailCommentary && (
+                  {dockTab === 'study' && detailCommentary && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('commentary')}</h4>
                     <p className="viewpoint-topic">{detailCommentary.title}</p>
@@ -2169,7 +2137,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && depthLevel >= 2 && detailKeyLemmas.length > 0 && (
+                  {dockTab === 'study' && detailKeyLemmas.length > 0 && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Languages size={14} /> {t('studyKeyWords')}</h4>
                     <div className="study-keywords">
@@ -2190,7 +2158,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && (detailCharacters.length > 0 || detailPlaces.length > 0) && (
+                  {dockTab === 'study' && (detailCharacters.length > 0 || detailPlaces.length > 0) && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Users size={14} /> {t('peoplePlaces')}</h4>
                     <div className="study-chip-row">
@@ -2218,7 +2186,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && depthLevel >= 2 && detailThemes.length > 0 && (
+                  {dockTab === 'study' && detailThemes.length > 0 && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('themesTopics')}</h4>
                     <div className="study-chip-row">
@@ -2229,7 +2197,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'study' && depthLevel >= 3 && detailViewpoint && (
+                  {dockTab === 'study' && detailViewpoint && (
                   <section className="detail-card">
                     <h4 className="section-title detail-section-title"><Scale size={14} /> {t('viewpoints')}</h4>
                     <p className="viewpoint-topic">{detailViewpoint.title} · {detailViewpoint.ref}</p>
@@ -2252,7 +2220,7 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'words' && detailVerseLemmas.length > 0 && (
+                  {dockTab === 'words' && detailVerseLemmas.length > 0 && (
                     <section className="detail-card">
                       <h4 className="section-title detail-section-title"><Languages size={14} /> {t('originalWords')}</h4>
                       <div className="lemma-list">
@@ -2271,19 +2239,19 @@ export default function App() {
                                 <span className="lemma-script" dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{entry.l}</span>
                                 <span className="lemma-meta">
                                   <strong>{entry.t}</strong>
-                                  <small>{code} · {total}×{depthLevel >= 4 && morph && <> · <em className="lemma-morph-tag">{morph.code}</em></>}</small>
+                                  <small>{code} · {total}×{morph && <> · <em className="lemma-morph-tag">{morph.code}</em></>}</small>
                                 </span>
                               </button>
                               {open && (
                                 <div className="lemma-body">
-                                  {depthLevel >= 4 && morph && (
+                                  {morph && (
                                     <p className="lemma-morph">
                                       <span className="lemma-morph-code">{morph.code}</span>
                                       {morph.gloss}
                                     </p>
                                   )}
                                   {entry.d && <p className="lemma-def">{entry.d}</p>}
-                                  {depthLevel >= 4 && entry.r.length > 0 && (
+                                  {entry.r.length > 0 && (
                                     <div className="lemma-block">
                                       <span className="lemma-label">{t('semanticRange')}</span>
                                       <div className="lemma-renderings">
@@ -2291,7 +2259,7 @@ export default function App() {
                                       </div>
                                     </div>
                                   )}
-                                  {depthLevel >= 4 && topBooks.length > 0 && (
+                                  {topBooks.length > 0 && (
                                     <div className="lemma-block">
                                       <span className="lemma-label">{t('usageByBook')}</span>
                                       <div className="lemma-books">
@@ -2316,7 +2284,7 @@ export default function App() {
                     </section>
                   )}
 
-                  {activeVerseDockTab === 'related' && (
+                  {dockTab === 'related' && (
                   <section className="detail-card">
                     <div className="detail-card-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
                       <h4 className="section-title detail-section-title" style={{ marginBottom: 0 }}><Highlighter size={14} /> {t('related')}</h4>
@@ -2367,14 +2335,14 @@ export default function App() {
                   </section>
                   )}
 
-                  {activeVerseDockTab === 'notes' && detailNoteBody && (
+                  {dockTab === 'notes' && detailNoteBody && (
                     <section className="detail-card">
                       <h4 className="section-title detail-section-title"><PenLine size={14} /> {t('note')}</h4>
                       <NoteBody body={detailNoteBody} className="verse-note-body detail-note-body" onOpenLink={handleOpenNoteLink} />
                     </section>
                   )}
 
-                  {activeVerseDockTab === 'notes' && detailBacklinks.length > 0 && (
+                  {dockTab === 'notes' && detailBacklinks.length > 0 && (
                     <section className="detail-card">
                       <h4 className="section-title detail-section-title"><Link2 size={14} /> {t('linkedNotes')}</h4>
                       <div className="detail-backlinks">
@@ -2393,7 +2361,7 @@ export default function App() {
                     </section>
                   )}
 
-                  {activeVerseDockTab === 'notes' && !detailNoteBody && detailBacklinks.length === 0 && (
+                  {dockTab === 'notes' && !detailNoteBody && detailBacklinks.length === 0 && (
                     <div className="dock-empty">{t('noNotesHint')}</div>
                   )}
                   </EntityDock>
@@ -5055,8 +5023,6 @@ function MapTab({
   onFocusConsumed,
   focusCharacter,
   onFocusCharacterConsumed,
-  depth,
-  onDepthChange,
   onAddToSermon,
 }: {
   selectedVerse?: Verse
@@ -5071,14 +5037,10 @@ function MapTab({
   onFocusConsumed: () => void
   focusCharacter?: { id: string; ts: number } | null
   onFocusCharacterConsumed?: () => void
-  depth?: DepthLevel
-  onDepthChange?: (level: DepthLevel) => void
   onAddToSermon?: (verseId: string) => void
 }) {
   const { t } = useI18n()
   const all = getAllVerses()
-  // Depth dial — defaults to Curious when the host doesn't provide it.
-  const dockDepth: DepthLevel = depth ?? 2
   const [allPlaces, setAllPlaces] = useState<Place[]>(getAllPlaces)
   useEffect(() => {
     Promise.all([loadPlaces(), loadCharacters()]).then(() => {
@@ -5220,20 +5182,20 @@ function MapTab({
   const characterDockTabs = useMemo(
     () => [
       { id: 'overview', label: t('overview') },
-      ...(characterDictEntry && dockDepth >= 2 ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
+      ...(characterDictEntry ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
       { id: 'timeline', label: t('characterTimeline') },
     ],
-    [characterDictEntry, dockDepth, t],
+    [characterDictEntry, t],
   )
   const placeDockTabs = useMemo(
     () => [
       { id: 'overview', label: t('overview') },
-      ...(placeDictEntry && dockDepth >= 2 ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
+      ...(placeDictEntry ? [{ id: 'dictionary', label: t('dictionaryEntries') }] : []),
       { id: 'passages', label: t('relatedPassages') },
       ...(placeCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
       { id: 'nearby', label: t('nearbyPlaces') },
     ],
-    [placeDictEntry, placeCharacters.length, dockDepth, t],
+    [placeDictEntry, placeCharacters.length, t],
   )
   const activeDockTab = (tabs: { id: string }[]) =>
     tabs.some((x) => x.id === mapDockTab) ? mapDockTab : 'overview'
@@ -5983,10 +5945,8 @@ function MapTab({
                   tabs={characterDockTabs}
                   activeTab={activeDockTab(characterDockTabs)}
                   onTabChange={setMapDockTab}
-                  depth={dockDepth}
-                  onDepthChange={onDepthChange}
                 >
-                  {activeDockTab(characterDockTabs) === 'overview' && dockDepth >= 2 && (
+                  {activeDockTab(characterDockTabs) === 'overview' && (
                     <WikiMediaCard
                       key={`char-wiki-${activeCharacter.id}`}
                       id={activeCharacter.id}
@@ -6069,12 +6029,9 @@ function MapTab({
                   tabs={placeDockTabs}
                   activeTab={activeDockTab(placeDockTabs)}
                   onTabChange={setMapDockTab}
-                  depth={dockDepth}
-                  onDepthChange={onDepthChange}
                 >
                   {activeDockTab(placeDockTabs) === 'overview' && (
                     <>
-                      {dockDepth >= 2 && (
                       <div className="map-list-card place-facts-card">
                         <h4><Info size={14} /> {t('placeFacts')}</h4>
                         <dl className="place-facts">
@@ -6098,7 +6055,6 @@ function MapTab({
                           )}
                         </dl>
                       </div>
-                      )}
 
                       {placeEvents.length > 0 && (
                         <div className="map-list-card place-events-card">
@@ -6124,14 +6080,12 @@ function MapTab({
                         </div>
                       )}
 
-                      {dockDepth >= 2 && (
                       <WikiMediaCard
                         key={`place-wiki-${sidebarPlace.id}`}
                         id={sidebarPlace.id}
                         title={sidebarPlace.name}
                         passages={sidebarPlace.passages.slice(0, 4)}
                       />
-                      )}
                     </>
                   )}
 
