@@ -44,3 +44,6 @@ lerna-debug.log*
 # Packaged app artifacts
 installers/
 web/dist_electron/
+
+# Build script source data (downloaded datasets)
+web/scripts/pleiades-src/

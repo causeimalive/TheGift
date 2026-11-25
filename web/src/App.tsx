@@ -29,6 +29,7 @@ import {
   Flame,
   Link2,
   MapPin,
+  ExternalLink,
   FileDown,
   Info,
   Languages,
@@ -46,6 +47,7 @@ import MapGeoData from './MapGeoData'
 import MapPulse from './MapPulse'
 import EntityDock from './EntityDock'
 import { getCharacterDictionaryEntry, getPlaceDictionaryEntry, loadDictionary } from './dictionary'
+import { getHlpEntry, getPleiadesEntry } from './pleiades'
 import DictionaryCard from './DictionaryCard'
 import { MAP_ERAS, erasForPlace, type MapEra } from './mapEra'
 import { shareMapCard } from './mapShareCard'
@@ -947,14 +949,16 @@ function SettingsMenu({
                     <small>
                       OpenBible.info — place names, aliases, coordinates, and cross-references.
                       Natural Earth — base geography. UBS names databases — people and places.
-                      Google Maps — map rendering.
+                      Pleiades — scholarly ancient-world gazetteer (Institute for the Study of
+                      the Ancient World). Google Maps — map rendering.
                     </small>
                   </div>
                   <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
                     <span>Media &amp; links</span>
                     <small>
                       Wikipedia and Wikimedia Commons — article summaries and site photography.
-                      Wikidata — entity lookups. BibleGateway — passage links.
+                      Wikidata — entity lookups. HolyLandPhotos.org — Holy Land site photo
+                      galleries. BibleGateway — passage links.
                     </small>
                   </div>
                   <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
@@ -5172,6 +5176,14 @@ function MapTab({
     () => (sidebarPlace ? getPlaceDictionaryEntry(sidebarPlace.id) : null),
     [sidebarPlace, dictReady],
   )
+  const placePleiades = useMemo(
+    () => (sidebarPlace ? getPleiadesEntry(sidebarPlace.id) : null),
+    [sidebarPlace, dictReady],
+  )
+  const placeHlp = useMemo(
+    () => (sidebarPlace ? getHlpEntry(sidebarPlace.id) : null),
+    [sidebarPlace, dictReady],
+  )
   const characterDictEntry = useMemo(
     () => (activeCharacter ? getCharacterDictionaryEntry(activeCharacter.id) : null),
     [activeCharacter, dictReady],
@@ -6047,6 +6059,26 @@ function MapTab({
                           )}
                           <div className="place-fact"><dt>{t('coordinates')}</dt><dd>{sidebarPlace.lat.toFixed(2)}°, {sidebarPlace.lng.toFixed(2)}°</dd></div>
                           <div className="place-fact"><dt>{t('passagesLabel')}</dt><dd>{sidebarPlace.passages.length}</dd></div>
+                          {placePleiades && (
+                            <div className="place-fact">
+                              <dt>Pleiades</dt>
+                              <dd>
+                                <a href={placePleiades.uri} target="_blank" rel="noreferrer" title={placePleiades.snippet}>
+                                  {placePleiades.title} <ExternalLink size={11} />
+                                </a>
+                              </dd>
+                            </div>
+                          )}
+                          {placeHlp && (
+                            <div className="place-fact">
+                              <dt>{t('sitePhotos')}</dt>
+                              <dd>
+                                <a href={placeHlp.url} target="_blank" rel="noreferrer">
+                                  HolyLandPhotos.org <ExternalLink size={11} />
+                                </a>
+                              </dd>
+                            </div>
+                          )}
                           {placeEras.length > 0 && (
                             <div className="place-fact place-fact-eras">
                               <dt>{t('eras')}</dt>
