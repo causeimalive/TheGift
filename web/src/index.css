@@ -9360,6 +9360,65 @@ dialog.header-settings-dialog::backdrop {
   text-align: center;
 }
 
+/* Depth dial — four presentation levels over the same corpus. Full form
+   lives in Settings; the compact form sits above each dock's tabs. */
+.depth-dial {
+  display: flex;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+
+.depth-dial-step {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-xs);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.depth-dial-step:hover {
+  color: var(--text);
+}
+
+.depth-dial-step.active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.depth-dial-num {
+  font-weight: 800;
+}
+
+.depth-dial-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Compact — numbers only, a slim strip above dock tabs. */
+.depth-dial.compact {
+  margin-bottom: var(--space-sm);
+}
+
+.depth-dial.compact .depth-dial-step {
+  padding: var(--space-2xs) var(--space-xs);
+  font-size: var(--fs-xs);
+}
+
 /* Lexicon page — standalone dictionary tab. */
 .lexicon-page {
   max-width: 60rem;
