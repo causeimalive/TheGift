@@ -3744,6 +3744,96 @@ input:focus, textarea:focus, select:focus {
   background: color-mix(in srgb, var(--bg) 86%, var(--accent) 8%);
 }
 
+/* Place dock Overview tab — fact grid + "what happened here" event rows. */
+.place-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md) var(--space-xl);
+  margin: 0;
+}
+
+.place-fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.place-fact dt {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.place-fact dd {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.place-fact-eras {
+  grid-column: 1 / -1;
+}
+
+.place-fact-eras dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.place-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.place-event-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 88%, var(--surface));
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.place-event-row:hover {
+  border-color: var(--accent);
+}
+
+.place-event-char {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.place-event-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.place-event-body small {
+  color: var(--text-muted);
+}
+
+.place-event-row .map-passage-tag {
+  flex: 0 0 auto;
+}
+
 @media (max-width: 720px) {
   .map-grid {
     grid-template-columns: 1fr;

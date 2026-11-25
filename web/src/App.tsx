@@ -4891,7 +4891,6 @@ function MapTab({
 
   const relevantPlaces = useMemo(() => getPlacesForVerse(selectedVerse, 6), [selectedVerse])
   const relevantIds = useMemo(() => new Set(relevantPlaces.map((p) => p.id)), [relevantPlaces])
-  const relevantCharacters = useMemo(() => getCharactersForVerse(selectedVerse, 4), [selectedVerse])
   const palette = MAP_THEME_PALETTE[theme]
 
   const placeResults = useMemo(() => searchPlaces(query), [query])
@@ -4979,6 +4978,24 @@ function MapTab({
   const [sidebarRevealing, setSidebarRevealing] = useState(false)
   const [mapDockTab, setMapDockTab] = useState('overview')
   useEffect(() => { setMapDockTab('overview') }, [activeCharacter?.id, sidebarPlaceId])
+  // Place-derived context for the dock — independent of the selected verse.
+  const placeCharacters = useMemo(
+    () => (sidebarPlace ? getAllCharacters().filter((c) => c.events.some((e) => e.placeId === sidebarPlace.id)) : []),
+    [sidebarPlace],
+  )
+  const placeEvents = useMemo(
+    () =>
+      placeCharacters
+        .flatMap((character) =>
+          character.events.filter((e) => e.placeId === sidebarPlace?.id).map((event) => ({ character, event })),
+        )
+        .sort((a, b) => a.event.order - b.event.order),
+    [sidebarPlace, placeCharacters],
+  )
+  const placeEras = useMemo(
+    () => (sidebarPlace ? MAP_ERAS.filter((era) => erasForPlace(sidebarPlace).has(era.id)) : []),
+    [sidebarPlace],
+  )
   const sidebarRef = useRef<HTMLDivElement | null>(null)
   const sidebarPreviouslyOpenRef = useRef(false)
 
@@ -5778,26 +5795,76 @@ function MapTab({
                   tabs={[
                     { id: 'overview', label: t('overview') },
                     { id: 'passages', label: t('relatedPassages') },
-                    ...(relevantCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
+                    ...(placeCharacters.length > 0 ? [{ id: 'people', label: t('characters') }] : []),
                     { id: 'nearby', label: t('nearbyPlaces') },
                   ]}
                   activeTab={mapDockTab}
                   onTabChange={setMapDockTab}
                 >
                   {mapDockTab === 'overview' && (
-                    <WikiMediaCard
-                      key={`place-wiki-${sidebarPlace.id}`}
-                      id={sidebarPlace.id}
-                      title={sidebarPlace.name}
-                      passages={sidebarPlace.passages.slice(0, 4)}
-                    />
+                    <>
+                      <div className="map-list-card place-facts-card">
+                        <h4><Info size={14} /> {t('placeFacts')}</h4>
+                        <dl className="place-facts">
+                          <div className="place-fact"><dt>{t('region')}</dt><dd>{sidebarPlace.region}</dd></div>
+                          {sidebarPlace.modernName && (
+                            <div className="place-fact"><dt>{t('modernName')}</dt><dd>{sidebarPlace.modernName}</dd></div>
+                          )}
+                          {sidebarPlace.category && (
+                            <div className="place-fact"><dt>{t('category')}</dt><dd>{sidebarPlace.category}</dd></div>
+                          )}
+                          {sidebarPlace.aliases && sidebarPlace.aliases.length > 0 && (
+                            <div className="place-fact"><dt>{t('aliases')}</dt><dd>{sidebarPlace.aliases.join(', ')}</dd></div>
+                          )}
+                          <div className="place-fact"><dt>{t('coordinates')}</dt><dd>{sidebarPlace.lat.toFixed(2)}°, {sidebarPlace.lng.toFixed(2)}°</dd></div>
+                          <div className="place-fact"><dt>{t('passagesLabel')}</dt><dd>{sidebarPlace.passages.length}</dd></div>
+                          {placeEras.length > 0 && (
+                            <div className="place-fact place-fact-eras">
+                              <dt>{t('eras')}</dt>
+                              <dd>{placeEras.map((era) => <span key={era.id} className="map-passage-tag" title={era.blurb}>{era.label}</span>)}</dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
+
+                      {placeEvents.length > 0 && (
+                        <div className="map-list-card place-events-card">
+                          <h4><Users size={14} /> {t('eventsHere')}</h4>
+                          <div className="place-events-list">
+                            {placeEvents.map(({ character, event }, i) => (
+                              <button
+                                key={`${character.id}-${i}`}
+                                type="button"
+                                className="place-event-row"
+                                onClick={() => selectCharacter(character, 'search')}
+                                title={`${t('characterTimeline')} — ${character.name}`}
+                              >
+                                <span className="place-event-char">{character.name}</span>
+                                <span className="place-event-body">
+                                  <span className="place-event-label">{event.label}</span>
+                                  {event.approxDate && <small>{event.approxDate}</small>}
+                                </span>
+                                {event.passages[0] && <span className="map-passage-tag">{formatPassage(event.passages[0])}</span>}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <WikiMediaCard
+                        key={`place-wiki-${sidebarPlace.id}`}
+                        id={sidebarPlace.id}
+                        title={sidebarPlace.name}
+                        passages={sidebarPlace.passages.slice(0, 4)}
+                      />
+                    </>
                   )}
 
-                  {mapDockTab === 'people' && relevantCharacters.length > 0 && (
+                  {mapDockTab === 'people' && placeCharacters.length > 0 && (
                     <div className="map-list-card">
                       <h4><Users size={14} /> {t('characters')}</h4>
                       <div className="map-place-list">
-                        {relevantCharacters.map((c) => (
+                        {placeCharacters.map((c) => (
                           <button key={c.id} className="map-place-chip" onClick={() => selectCharacter(c, 'search')}>
                             <span>{c.name}</span>
                             <small>{c.era}</small>
