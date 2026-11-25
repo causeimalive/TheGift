@@ -13,7 +13,7 @@ export default function DictionaryCard({ entry }: { entry: DictionaryEntry | nul
         <BookOpen size={14} /> {t('dictionaryEntries')}
       </h4>
       {sources.map(({ id, label }) => (
-        <details key={id} className="place-dict-entry" open={id !== 'hastings' && id !== 'schaff'}>
+        <details key={id} className="place-dict-entry" open={id !== 'isbe' && id !== 'hastings' && id !== 'schaff'}>
           <summary className="place-dict-source">{label}</summary>
           {entry[id]!.map((text, i) => (
             <p key={i} className="place-dict-text">

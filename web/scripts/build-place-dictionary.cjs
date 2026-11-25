@@ -18,7 +18,7 @@ const PLACES_PATH = path.join(__dirname, '..', 'public', 'data', 'places.json')
 const CHARACTERS_PATH = path.join(__dirname, '..', 'public', 'data', 'characters.json')
 const OUT_PATH = path.join(__dirname, '..', 'public', 'data', 'place-dictionary.json')
 const CHAR_OUT_PATH = path.join(__dirname, '..', 'public', 'data', 'character-dictionary.json')
-const DICTS = ['easton', 'smith', 'hastings', 'schaff', 'hitchcock']
+const DICTS = ['easton', 'smith', 'isbe', 'hastings', 'schaff', 'hitchcock']
 
 const norm = (s) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '')
 
@@ -27,7 +27,10 @@ const norm = (s) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '')
 const GEO_DESCRIPTOR = /^(?:MOUNT(?:AINS)?|MT|SEA|LAKE|POOL|RIVER|RIV|VALLEY|VALE|PLAIN|WILDERNESS|DESERT|BROOK|WADI|ISLAND|ISLE|GULF|FOREST|OASIS|WELLS?|LAND|DISTRICT|PROVINCE|REGION)\s+(?:OF\s+)?/
 
 function loadDictionary(name) {
-  const dir = path.join(SRC, name)
+  // Repo-local dict-src wins when present (e.g. scraped ISBE), else the
+  // external dataset dir given by DICT_SRC.
+  const localDir = path.join(__dirname, 'dict-src', name)
+  const dir = fs.existsSync(localDir) ? localDir : path.join(SRC, name)
   const index = new Map()
   if (!fs.existsSync(dir)) {
     console.warn(`! missing source dir: ${dir}`)

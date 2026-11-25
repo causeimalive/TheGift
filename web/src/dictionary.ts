@@ -1,11 +1,12 @@
 import { fetchCachedJson } from './indexedStorage'
 
-export type DictSource = 'easton' | 'smith' | 'hastings' | 'schaff' | 'hitchcock'
+export type DictSource = 'easton' | 'smith' | 'isbe' | 'hastings' | 'schaff' | 'hitchcock'
 export type DictionaryEntry = Partial<Record<DictSource, string[]>>
 
 export const DICT_SOURCES: { id: DictSource; label: string }[] = [
   { id: 'easton', label: "Easton's Bible Dictionary (1897)" },
   { id: 'smith', label: "Smith's Bible Dictionary (1863)" },
+  { id: 'isbe', label: 'International Standard Bible Encyclopedia (1939)' },
   { id: 'hastings', label: "Hastings' Dictionary of the Bible" },
   { id: 'schaff', label: 'New Schaff–Herzog Encyclopedia' },
   { id: 'hitchcock', label: "Hitchcock's Bible Names" },

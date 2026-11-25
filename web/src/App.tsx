@@ -930,10 +930,11 @@ function SettingsMenu({
                     </small>
                   </div>
                   <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span>Bible dictionaries (public domain, via CCEL)</span>
+                    <span>Bible dictionaries (public domain, via CCEL &amp; internationalstandardbible.com)</span>
                     <small>
-                      Easton's Bible Dictionary (1897) · Smith's Bible Dictionary (1863) · Hastings'
-                      Dictionary of the Bible · New Schaff–Herzog Encyclopedia · Hitchcock's Bible
+                      Easton's Bible Dictionary (1897) · Smith's Bible Dictionary (1863) ·
+                      International Standard Bible Encyclopedia (1939) · Hastings' Dictionary of
+                      the Bible · New Schaff–Herzog Encyclopedia · Hitchcock's Bible
                       Names — shown in place and character overviews on the map.
                     </small>
                   </div>
