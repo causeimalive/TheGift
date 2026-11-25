@@ -382,11 +382,14 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
   )
 }
 
-/** Standalone lexicon page — owns its query + input so it doesn't depend on
-   the global header search. */
-export function LexiconPage({ onSelect }: { onSelect: (verseId: string) => void }) {
+/** Standalone lexicon page — owns its query + input by default, but accepts
+   an optional controlled query so the header search can drive the lexicon
+   when the user is on the lexicon tab (tab-scoped search). */
+export function LexiconPage({ onSelect, query, onQuery }: { onSelect: (verseId: string) => void; query?: string; onQuery?: (q: string) => void }) {
   const { t } = useI18n()
-  const [q, setQ] = useState('')
+  const [localQ, setLocalQ] = useState('')
+  const q = query ?? localQ
+  const setQ = onQuery ?? setLocalQ
   return (
     <div className="panel lexicon-page">
       <div className="search-header">

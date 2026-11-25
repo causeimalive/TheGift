@@ -1393,6 +1393,9 @@ export default function App() {
     if (q.length < 2 || tab === 'search') return []
     return searchBible(q, searchTranslation || undefined).slice(0, 7)
   }, [deferredHeaderQuery, tab, searchTranslation])
+  // Tab-scoped search: Map and Lexicon own their result UIs — suppress the
+  // global verse suggestions there so each tab's search stays in its lane.
+  const showGlobalSugs = tab !== 'map' && tab !== 'lexicon'
   const pickSuggestion = (v: Verse) => {
     if (tab === 'wayfinder') setWayfinderTarget({ verseId: v.id, ts: Date.now() })
     else openVerseInReader(v.id)
@@ -1409,6 +1412,22 @@ export default function App() {
         setSugsOpen(false)
         return
       }
+    }
+    // Map tab: search is map-scoped — fly to the top matching place instead
+    // of leaving for the search tab. No place match falls back to verses.
+    if (tab === 'map') {
+      const hit = searchPlaces(q)[0]
+      if (hit) {
+        setMapFocusPlace({ id: hit.id, ts: Date.now() })
+        setSugsOpen(false)
+        return
+      }
+    }
+    // Lexicon tab: the lexicon page live-searches headerQuery itself — a
+    // submit just keeps the query there; never bounce to the search tab.
+    if (tab === 'lexicon') {
+      setSugsOpen(false)
+      return
     }
     // In the reader, a search should jump to the verse in the reader rather
     // than bounce back to the search tab — same pattern as Wayfinder.
@@ -1670,7 +1689,7 @@ export default function App() {
                 <input
                   type="text"
                   enterKeyHint="search"
-                  placeholder="Search"
+                  placeholder={tab === 'map' ? 'Search places' : tab === 'lexicon' ? 'Search lexicon' : 'Search'}
                   value={headerQuery}
                   onChange={(e) => {
                     setHeaderQuery(e.target.value)
@@ -1696,7 +1715,7 @@ export default function App() {
                   </button>
                 )}
               </form>
-              {sugsOpen && headerQuery.trim().length >= 2 && searchSugs.length > 0 && (
+              {sugsOpen && showGlobalSugs && headerQuery.trim().length >= 2 && searchSugs.length > 0 && (
                 <div className="header-search-sugs" role="listbox">
                   {searchSugs.map(({ verse }) => (
                     <button
@@ -1848,7 +1867,7 @@ export default function App() {
             />
           )}
           {tab === 'lexicon' && (
-            <LexiconPage onSelect={(id) => { setSelectedId(id); setTab('search') }} />
+            <LexiconPage query={headerQuery} onQuery={setHeaderQuery} onSelect={(id) => { setSelectedId(id); setTab('search') }} />
           )}
           {tab === 'arcing' && (
             <ArcingTab
