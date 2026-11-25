@@ -5543,6 +5543,28 @@ function MapTab({
     }
   }
 
+  // Explicit place selection should always zoom in — ensurePlaceVisible
+  // only pans when the place is off-screen (and only zooms below 5), so a
+  // visible place at a wide zoom used to leave the camera untouched.
+  const zoomToPlace = (id: string, targetZoom = 11) => {
+    const map = mapRef.current
+    const place = getPlace(id)
+    if (!map || !place) return
+    map.panTo({ lat: place.lat, lng: place.lng })
+    const glideTo = (target: number) => {
+      const z = map.getZoom() ?? target
+      if (Math.abs(z - target) < 0.5) {
+        map.setZoom(target)
+        return
+      }
+      window.setTimeout(() => {
+        map.setZoom(z + Math.sign(target - z))
+        glideTo(target)
+      }, 180)
+    }
+    glideTo(targetZoom)
+  }
+
   const selectPlaceFromSearch = (id: string) => {
     setMapActivePlaceId(id)
     setSidebarPlaceId(id)
@@ -5550,7 +5572,7 @@ function MapTab({
     onQuery('')
     setSelectionSource('search')
     setShowPlacePopup(false)
-    ensurePlaceVisible(id)
+    zoomToPlace(id)
     const place = getPlace(id)
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
@@ -5563,7 +5585,7 @@ function MapTab({
     setSelectionSource('search')
     setShowPlacePopup(false)
     if (!moveCamera) return
-    ensurePlaceVisible(id)
+    zoomToPlace(id)
     const place = getPlace(id)
     if (place) setMapPulse({ lat: place.lat, lng: place.lng, ts: Date.now() })
   }
