@@ -3083,7 +3083,7 @@ const StarLabel = memo(function StarLabel({
             transform: 'translate(-50%, -100%)',
             opacity: focusDim ? 0.25 : 0.92,
             ...(uniform && {
-              width: '6rem',
+              width: '4.25rem',
               height: '2.15rem',
               display: 'flex',
               flexDirection: 'column',
@@ -3098,7 +3098,7 @@ const StarLabel = memo(function StarLabel({
           {node.labelSub && (
             <div
               style={{
-                fontSize: '0.48rem',
+                fontSize: '0.42rem',
                 fontWeight: 500,
                 letterSpacing: '0.01em',
                 textAlign: 'center',
