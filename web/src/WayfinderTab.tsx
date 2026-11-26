@@ -1844,7 +1844,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         ? (() => {
             const s = 18
             const n = ordered.length
-            const nH = Math.max(4, Math.round(n * 0.3)) // arm-only points
+            // Arm points must be EVEN — they alternate left/right from the
+            // stem, so an odd count leaves one arm a star short (30 stars
+            // gave 5 left / 4 right, with WMBBE stranded at the left tip).
+            const nH = 2 * Math.max(2, Math.round(n * 0.15))
             const nV = n - nH
             const vSpan = (nV - 1) * s
             const yTop = 50 + vSpan / 2
