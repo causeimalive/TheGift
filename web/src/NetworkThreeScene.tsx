@@ -2005,6 +2005,11 @@ function CameraRig({
       flight.dur = 1400
       flight.baseFov = camera instanceof PerspectiveCamera ? camera.fov : 60
     }
+    // A rebuild that doesn't move the goal (a verse tap spawning its ember
+    // ring, callback churn) used to restart the flight mid-air — reading as
+    // the camera jerking back. Same goal = let the flight finish.
+    const prev = anim.current
+    if (prev && prev.toT.distanceToSquared(toT) < 0.0025 && prev.toP.distanceToSquared(toP) < 0.0025) return
     anim.current = flight
   }, [focus, selectedNode, camera, fitPositionFor, fitIds, transition, targetOffsetVec])
 
@@ -2602,6 +2607,7 @@ function NodeInstancer({
 
   useEffect(() => {
     if (!meshRef.current) return
+    meshRef.current.count = Math.min(nodes.length, PICK_PROXY_CAP)
     nodeIds.current = nodes.map((node) => node.id)
 
     for (let i = 0; i < nodes.length; i++) {
@@ -2649,14 +2655,22 @@ function NodeInstancer({
   }
 
   return (
+    // Fixed capacity — a live count via mesh.count. Putting nodes.length in
+    // args made R3F destroy and rebuild the mesh every time ember satellites
+    // spawned/despawned on selection: a one-frame blank where every pick
+    // proxy vanished and a tap landed on nothing.
     <instancedMesh
       ref={meshRef}
-      args={[geometry, material, nodes.length]}
+      args={[geometry, material, PICK_PROXY_CAP]}
       onClick={handleClick}
       frustumCulled
     />
   )
 }
+
+// Pick-mesh capacity — sized well past the largest field (~1.5k stars) so
+// node-count changes never force the args-change rebuild described above.
+const PICK_PROXY_CAP = 8192
 
 type ZoomTier = 'far' | 'mid' | 'close'
 

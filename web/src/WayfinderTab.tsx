@@ -85,6 +85,38 @@ const VERSION_PIN_DEFAULTS = [-1, -2, 111, 1849]
 // without relationship edges, so keep one stable array for the memoized scene.
 const EMPTY_EDGES: NetworkEdge[] = []
 
+// Field-by-field node equality for the identity cache — verse compares on
+// id+text (a translation swap must produce a new object), tint compares
+// element-wise. Everything else is a primitive.
+const sameTintTuple = (a?: [number, number, number], b?: [number, number, number]) =>
+  a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2])
+const sameNetworkNode = (a: NetworkNode, b: NetworkNode) =>
+  a.kind === b.kind &&
+  a.label === b.label &&
+  a.labelSub === b.labelSub &&
+  a.detail === b.detail &&
+  a.x === b.x &&
+  a.y === b.y &&
+  a.z === b.z &&
+  a.size === b.size &&
+  (a.verse?.id ?? null) === (b.verse?.id ?? null) &&
+  (a.verse?.text ?? null) === (b.verse?.text ?? null) &&
+  a.kindLabel === b.kindLabel &&
+  !!a.muted === !!b.muted &&
+  !!a.hidden === !!b.hidden &&
+  !!a.noFit === !!b.noFit &&
+  a.wikiId === b.wikiId &&
+  !!a.uniformLabel === !!b.uniformLabel &&
+  a.glowScale === b.glowScale &&
+  a.score === b.score &&
+  a.tier === b.tier &&
+  a.jumpVerseId === b.jumpVerseId &&
+  a.parentId === b.parentId &&
+  a.bookId === b.bookId &&
+  a.bookName === b.bookName &&
+  a.chapterNumber === b.chapterNumber &&
+  sameTintTuple(a.tint, b.tint)
+
 // Per-level default views, captured with the 📸 chip and baked in here.
 // dir = captured (camera − target) normalized — the angle the view is
 // approached from. targetOffset = captured target − field focus — the pan.
@@ -1773,6 +1805,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   // embers). Everywhere else a tap must not rebuild the whole field.
   const emberSelectionDep = browseChapter !== null ? browseSelectedId : null
 
+  // Node object identity cache — a selection rebuild makes a new ARRAY
+  // (satellites spawn/despawn), but identical objects keep labels mounted,
+  // keep the camera's selectedNode dep stable, and keep the instanced pick
+  // mesh from re-uploading 150 matrices on every tap.
+  const browseNodeCacheRef = useRef(new Map<string, NetworkNode>())
+
 
 
   // Constellation browse layout — four zoom levels of scattered stars:
@@ -2110,7 +2148,21 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }
     }
 
-    return { nodes, rings, beams, sunId }
+    // Substitute identical previous objects — the array itself must change
+    // (ember ring spawns), but node objects that didn't change keep their
+    // identity so labels, the pick mesh, and the camera flight don't churn.
+    const cache = browseNodeCacheRef.current
+    const stableNodes = nodes.map((n) => {
+      const prev = cache.get(n.id)
+      const keep = prev && sameNetworkNode(prev, n) ? prev : n
+      cache.set(n.id, keep)
+      return keep
+    })
+    if (cache.size > stableNodes.length + 64) {
+      const live = new Set(stableNodes.map((n) => n.id))
+      for (const key of cache.keys()) if (!live.has(key)) cache.delete(key)
+    }
+    return { nodes: stableNodes, rings, beams, sunId }
     // Selection only affects the verse-level satellite embers — gating the
     // dep keeps taps at other levels from rebuilding a 1.5k-node layout.
   }, [browseVersionLevel, browseBook, browseChapter, browseBooks, browseVerses, displayBrowseVersions, showAllVersions, emberSelectionDep, verseById, theme, markedVerseIds, visitedSet, activeJourney, guidedStarted, versionQuery, readVersionIds, emberDrill, readerVersion?.id, pins, showPins])
