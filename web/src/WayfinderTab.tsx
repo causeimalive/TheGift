@@ -2698,6 +2698,52 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const browseUpRef = useRef(browseUp)
   browseUpRef.current = browseUp
 
+  // Double-click (or double-tap) on bare sky resets the field to the
+  // top-level version cross — selection cleared, one gesture home instead
+  // of climbing levels one scroll-escape at a time. Suspended while a
+  // journey owns the field.
+  const resetBrowseView = () => {
+    if (activeJourney) return
+    const exit = browseNodes.find((n) => n.id === 'ember-back' || n.id.startsWith('browse-sun-') || n.id.startsWith('browse-cc-'))
+    diveOriginRef.current = exit ? { x: exit.x, y: exit.y, z: exit.z } : null
+    setEmberDrill(null)
+    setBrowseChapter(null)
+    setBrowseBook(null)
+    setBrowseVersionLevel(true)
+    setBrowseSelectedId(null)
+    setIndexOpen(null)
+  }
+  // Only bare-sky double gestures reset — a double-click on a card, label,
+  // button, or the rail is that element's own gesture.
+  const isSkyTarget = (t: EventTarget | null) => {
+    const el = t as HTMLElement | null
+    return !!el && (el.tagName === 'CANVAS' || el.tagName === 'svg' || el === sceneDivRef.current)
+  }
+  const handleSkyDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isSkyTarget(e.target)) resetBrowseView()
+  }
+  // dblclick never fires for touch — run a manual double-tap detector so
+  // phones get the same reset. Movement >12px counts as a pan, not a tap.
+  const tapDownRef = useRef<{ x: number; y: number } | null>(null)
+  const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null)
+  const handleSkyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && isSkyTarget(e.target)) tapDownRef.current = { x: e.clientX, y: e.clientY }
+  }
+  const handleSkyPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch') return
+    const down = tapDownRef.current
+    tapDownRef.current = null
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return
+    const now = Date.now()
+    const last = lastTapRef.current
+    if (last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 32) {
+      lastTapRef.current = null
+      resetBrowseView()
+    } else {
+      lastTapRef.current = { t: now, x: e.clientX, y: e.clientY }
+    }
+  }
+
   const handleSceneCamera = useCallback(
     (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number }; fov?: number }) => {
       lastCamRef.current = cam
@@ -4519,7 +4565,13 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         </div>
       </div>
 
-      <div className="wayfinder-scene" ref={sceneDivRef}>
+      <div
+        className="wayfinder-scene"
+        ref={sceneDivRef}
+        onDoubleClick={handleSkyDoubleClick}
+        onPointerDown={handleSkyPointerDown}
+        onPointerUp={handleSkyPointerUp}
+      >
               <Suspense
                 fallback={
                   <div style={{ width: '100%', height: '100%', minHeight: 420, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text)' }}>
