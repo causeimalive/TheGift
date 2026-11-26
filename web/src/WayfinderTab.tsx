@@ -2904,13 +2904,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }
       return
     }
+    // The chapter sun is an exit, not a destination — one tap bounces
+    // straight back to the chapters ring, no focus step.
     if (id.startsWith('browse-cc-')) {
-      if (browseSelectedId === id) {
-        setBrowseChapter(null)
-        setBrowseSelectedId(null)
-      } else {
-        setBrowseSelectedId(id)
-      }
+      setBrowseChapter(null)
+      setBrowseSelectedId(null)
       return
     }
     if (id.startsWith('browse-v-')) {
