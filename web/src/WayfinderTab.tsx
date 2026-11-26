@@ -2892,16 +2892,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       setBrowseSelectedId(browseSelectedId === id ? null : id)
       return
     }
-    // The center "sun" nodes: first tap focuses, second tap bounces back out
-    // one level — the reverse of drilling in.
+    // The center "sun" nodes are exits, not destinations — one tap bounces
+    // straight back out one level, the reverse of drilling in.
     if (id.startsWith('browse-sun-')) {
-      if (browseSelectedId === id) {
-        setBrowseBook(null)
-        setBrowseChapter(null)
-        setBrowseSelectedId(null)
-      } else {
-        setBrowseSelectedId(id)
-      }
+      setBrowseBook(null)
+      setBrowseChapter(null)
+      setBrowseSelectedId(null)
       return
     }
     // The chapter sun is an exit, not a destination — one tap bounces
