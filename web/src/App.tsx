@@ -5425,6 +5425,27 @@ function MapTab({
     [allPlaces],
   )
 
+  // The place panel covers the canvas's lower edge on phones — "centering"
+  // a selection must target the strip ABOVE the card, not the canvas's raw
+  // center, or the marker lands behind the panel. Measures the actual
+  // overlap so a desktop side-dock (beside the canvas) yields zero.
+  const mapCardOverlapPx = () => {
+    const mapEl = mapRef.current?.getDiv?.()
+    const aside = sidebarRef.current
+    if (!mapEl || !aside) return 0
+    const m = mapEl.getBoundingClientRect()
+    const s = aside.getBoundingClientRect()
+    const coverX = Math.min(m.right, s.right) - Math.max(m.left, s.left)
+    if (coverX <= 0) return 0
+    return Math.max(0, m.bottom - Math.max(s.top, m.top))
+  }
+  // Shift the view down by half the covered strip so the selected marker
+  // settles at the center of the visible area above the card.
+  const nudgeAboveCard = () => {
+    const cover = mapCardOverlapPx()
+    if (cover > 0) mapRef.current?.panBy(0, Math.round(cover / 2))
+  }
+
   const ensurePlaceVisible = (id: string) => {
     const map = mapRef.current
     const place = getPlace(id)
@@ -5438,13 +5459,18 @@ function MapTab({
     if (tooFarOut) {
       const glide = () => {
         const z = map.getZoom() ?? 1
-        if (z >= 7) return
+        if (z >= 7) {
+          nudgeAboveCard()
+          return
+        }
         window.setTimeout(() => {
           map.setZoom(z + 1)
           glide()
         }, 240)
       }
       glide()
+    } else {
+      google.maps.event.addListenerOnce(map, 'idle', nudgeAboveCard)
     }
   }
 
@@ -5460,6 +5486,7 @@ function MapTab({
       const z = map.getZoom() ?? target
       if (Math.abs(z - target) < 0.5) {
         map.setZoom(target)
+        nudgeAboveCard()
         return
       }
       window.setTimeout(() => {
@@ -5557,6 +5584,7 @@ function MapTab({
           const z = map.getZoom() ?? target
           if (Math.abs(z - target) < 0.5) {
             map.setZoom(target)
+            nudgeAboveCard()
             return
           }
           window.setTimeout(() => {
@@ -5597,6 +5625,7 @@ function MapTab({
       google.maps.event.trigger(map, 'resize')
       if (mapPulse && Date.now() - mapPulse.ts < 5000) {
         map.panTo({ lat: mapPulse.lat, lng: mapPulse.lng })
+        google.maps.event.addListenerOnce(map, 'idle', nudgeAboveCard)
       }
     }, 340)
     return () => window.clearTimeout(id)

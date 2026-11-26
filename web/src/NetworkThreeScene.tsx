@@ -134,6 +134,9 @@ type NetworkThreeSceneProps = {
   /** When set, the camera's fit frames only these node ids (e.g. a journey's
    *  anchor stars) instead of the whole field. */
   fitIds?: string[]
+  /** Increment to fly the camera back to the level's fit framing — resets
+   *  the view on the CURRENT layer without any navigation change. */
+  resetSignal?: number
   rings?: { x: number; y: number; z: number; r: number }[]
   /** Thick guide beams drawn under the field (e.g. the version cross's
    *  stem and arms) so the layout reads as one intentional object. */
@@ -1823,6 +1826,7 @@ function CameraRig({
   selectedId,
   nodes,
   fitIds,
+  resetSignal,
   onCameraChange,
   transition,
   viewTune,
@@ -1831,6 +1835,7 @@ function CameraRig({
   selectedId: string | null
   nodes: NetworkNode[]
   fitIds?: string[]
+  resetSignal?: number
   transition?: NetworkThreeSceneProps['transition']
   onCameraChange?: NetworkThreeSceneProps['onCameraChange']
   viewTune?: NetworkThreeSceneProps['viewTune']
@@ -2002,6 +2007,38 @@ function CameraRig({
     }
     anim.current = flight
   }, [focus, selectedNode, camera, fitPositionFor, fitIds, transition, targetOffsetVec])
+
+  // External reset signal (double-click on bare sky) — flies back to this
+  // level's fit framing. Same field-fit flight as above, just re-armed on
+  // demand; navigation state is untouched so the level never changes.
+  const lastResetRef = useRef(resetSignal)
+  useEffect(() => {
+    if (resetSignal === lastResetRef.current) return
+    lastResetRef.current = resetSignal
+    const controls = controlsRef.current
+    if (!controls || !fittedRef.current) return
+    const goal = new Vector3(focus.x, focus.y, focus.z)
+    const toT = targetOffsetVec ? goal.clone().add(targetOffsetVec) : goal
+    const toP = fitPositionFor(goal)
+    const reduced =
+      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      controls.target.copy(toT)
+      camera.position.copy(toP)
+      controls.update()
+      anim.current = null
+      return
+    }
+    anim.current = {
+      start: -1,
+      dur: 1100,
+      fromT: controls.target.clone(),
+      toT,
+      fromP: camera.position.clone(),
+      toP,
+      cancelableAfter: fitIds ? Number.MAX_SAFE_INTEGER : Date.now() + 600,
+    }
+  }, [resetSignal, camera, focus, fitPositionFor, targetOffsetVec, fitIds])
 
   useEffect(() => {
     const onResize = () => {
@@ -4501,7 +4538,7 @@ function SceneContent(
       <DustField theme={props.theme} />
       <NearDust theme={props.theme} />
       {props.place === 'verses' && <EmberRise theme={props.theme} quality={props.quality} />}
-      <CameraRig focus={props.focus} selectedId={props.selectedId} nodes={props.nodes} fitIds={props.fitIds} onCameraChange={props.onCamera} transition={props.transition} viewTune={props.viewTune} />
+      <CameraRig focus={props.focus} selectedId={props.selectedId} nodes={props.nodes} fitIds={props.fitIds} resetSignal={props.resetSignal} onCameraChange={props.onCamera} transition={props.transition} viewTune={props.viewTune} />
       <EdgeSegments nodes={props.nodes} edges={props.edges} theme={props.theme} />
       <PairLinks nodes={props.nodes} edges={props.edges} theme={props.theme} />
       <GuideRings rings={props.rings} theme={props.theme} />

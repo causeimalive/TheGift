@@ -2698,20 +2698,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const browseUpRef = useRef(browseUp)
   browseUpRef.current = browseUp
 
-  // Double-click (or double-tap) on bare sky resets the field to the
-  // top-level version cross — selection cleared, one gesture home instead
-  // of climbing levels one scroll-escape at a time. Suspended while a
-  // journey owns the field.
+  // Double-click (or double-tap) on bare sky resets the CAMERA on the
+  // current layer — flies back to the level's fit framing. It never
+  // navigates: books/chapters/verses stay put. Suspended while a journey
+  // owns the field.
+  const [viewResetSeq, setViewResetSeq] = useState(0)
   const resetBrowseView = () => {
     if (activeJourney) return
-    const exit = browseNodes.find((n) => n.id === 'ember-back' || n.id.startsWith('browse-sun-') || n.id.startsWith('browse-cc-'))
-    diveOriginRef.current = exit ? { x: exit.x, y: exit.y, z: exit.z } : null
-    setEmberDrill(null)
-    setBrowseChapter(null)
-    setBrowseBook(null)
-    setBrowseVersionLevel(true)
-    setBrowseSelectedId(null)
-    setIndexOpen(null)
+    setViewResetSeq((n) => n + 1)
   }
   // Only bare-sky double gestures reset — a double-click on a card, label,
   // button, or the rail is that element's own gesture.
@@ -4585,6 +4579,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     edges={displayEdges}
                     focus={graphFocus}
                     fitIds={previewFitIds}
+                    resetSignal={viewResetSeq}
                     selectedId={selectedNetworkId}
                     onSelect={handleSceneSelect}
                     onHoverNode={handleSceneHover}
