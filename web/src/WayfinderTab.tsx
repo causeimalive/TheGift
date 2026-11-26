@@ -2919,12 +2919,13 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     // Drillable stars: first tap focuses (camera bounces in, card offers
     // Enter ▸); a second tap on the same star drills into it. With the
     // 1-tap toggle on, the first tap dives straight through. Pure navigation
-    // stars — books, chapters, chapter hops — always drill on first tap:
-    // focusing them read as a dead click, with only the zoom-drill finishing
-    // what the tap started. Version stars keep two taps since their card
-    // carries real content (sample text, translation info).
+    // stars — books, chapters, chapter hops — and person embers (a figure's
+    // story IS its destination) always drill on first tap: focusing them
+    // read as a dead click, with only the zoom-drill finishing what the tap
+    // started. Version stars keep two taps since their card carries real
+    // content (sample text, translation info).
     if (DRILLABLE_BROWSE.test(id)) {
-      if (browseSelectedId === id || tapDrills || id.startsWith('browse-bo') || id.startsWith('browse-ch')) drillIntoBrowse(id)
+      if (browseSelectedId === id || tapDrills || id.startsWith('browse-bo') || id.startsWith('browse-ch') || id.startsWith('browse-sat-per-')) drillIntoBrowse(id)
       else {
         setBrowseSelectedId(id)
         // Ember-level verse stops carry a verse — selecting one updates the
@@ -3123,15 +3124,15 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   // Ember positions persist beyond the field — satellites unmount when you
   // select a different star, but their trail marks should still draw. This
   // snapshot keeps the last seen spot + label for every ember rendered.
-  const emberTrailRef = useRef(new Map<string, { x: number; y: number; z: number; label: string; kindLabel?: string }>())
+  const emberTrailRef = useRef(new Map<string, { x: number; y: number; z: number; label: string; kindLabel?: string; book?: string | null; chapter?: number | null }>())
   useEffect(() => {
     for (const n of browseNodes) {
       if (n.id.startsWith('browse-sat-')) {
-        emberTrailRef.current.set(n.id, { x: n.x, y: n.y, z: n.z, label: n.label, kindLabel: n.kindLabel })
+        emberTrailRef.current.set(n.id, { x: n.x, y: n.y, z: n.z, label: n.label, kindLabel: n.kindLabel, book: browseBook, chapter: browseChapter })
       }
       posCacheRef.current.set(n.id, { x: n.x, y: n.y, z: n.z })
     }
-  }, [browseNodes])
+  }, [browseNodes, browseBook, browseChapter])
   const browseTrailPath = useMemo(() => {
     const byId = new Map(browseNodes.map((n) => [n.id, n]))
     const color = (theme === 'light' ? [85, 100, 165] : [185, 205, 245]) as [number, number, number]
@@ -3202,16 +3203,24 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       pts = collapse(pts)
     } else {
       // Inside a chapter — verse stars plus ember satellites (embers keep
-      // their last-known position via the trail ref).
+      // their last-known position via the trail ref). Every step must
+      // belong to THIS field: foreign-chapter verses and remembered
+      // embers from other fields can't leak a stray wire in.
       pts = pathOrder
         .map((e): { x: number; y: number; z: number } | undefined => {
           if (e.startsWith('v:')) {
+            const [b, ch] = e.slice(2).split('.')
+            if (b !== browseBook || Number(ch) !== browseChapter) return undefined
             const n = byId.get(`browse-v-${e.slice(2)}`)
             return n ? pos(n) : undefined
           }
           if (e.startsWith('ember:')) {
-            const n = byId.get(e.slice(6)) ?? emberTrailRef.current.get(e.slice(6))
-            return n ? pos(n) : undefined
+            const nid = e.slice(6)
+            const live = byId.get(nid)
+            if (live) return pos(live)
+            const stored = emberTrailRef.current.get(nid)
+            if (stored && stored.book === browseBook && stored.chapter === browseChapter) return pos(stored)
+            return undefined
           }
           return undefined
         })
@@ -3220,7 +3229,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     if (pts.length < 2) return undefined
     // Only the current level's stretch — echoing other levels' spans behind
     // the plane read as stray wiring, not depth.
-    return [{ id: 'browse-trail', points: pts, color, opacity: 0.9, style: 'dust' as const, comet: true }]
+    // Animation amplitude scoped to the layer — a comet sized for the
+    // canon field swallows the tiny verse constellation whole.
+    const fx = browseVersionLevel ? 1 : !browseBook ? 1 : browseChapter === null ? 0.8 : 0.55
+    return [{ id: 'browse-trail', points: pts, color, opacity: 0.9, style: 'dust' as const, comet: true, fx }]
   }, [browseNodes, pathOrder, theme, browseVersionLevel, browseBook, browseChapter])
 
   // Ghost dust of the other levels — every star ever laid out, faintly
@@ -3451,7 +3463,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     }
     if (!pts.length) return undefined
     const color = SCENE_PALETTE[theme].nodeColors.userWaypoint as [number, number, number]
-    return [{ id: 'personal-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, heat, stops }]
+    const fx = browseVersionLevel ? 1 : !browseBook ? 1 : browseChapter === null ? 0.8 : 0.55
+    return [{ id: 'personal-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, heat, stops, fx }]
   }, [browseNodes, journeyStops, theme, browseVersionLevel, browseBook, browseChapter, browseBooks])
 
   // Guided-journey trail — the prefab'd route of the active tour (Life of
@@ -3505,7 +3518,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     // Narrative hue drift — the route warms from violet toward gold as the
     // story progresses to its last stop.
     const colorEnd = (theme === 'light' ? [170, 130, 40] : [235, 195, 110]) as [number, number, number]
-    return [{ id: 'guided-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, colorEnd, stops }]
+    const fx = browseVersionLevel ? 1 : !browseBook ? 1 : browseChapter === null ? 0.8 : 0.55
+    return [{ id: 'guided-trail', points: pts, color, opacity: 0.95, style: 'dust' as const, comet: true, colorEnd, stops, fx }]
   }, [browseNodes, activeJourney, theme, browseVersionLevel, browseBook, browseChapter, guidedIndex])
 
   // While a guided journey is live its violet dust owns the field — session
