@@ -3083,8 +3083,8 @@ const StarLabel = memo(function StarLabel({
             transform: 'translate(-50%, -100%)',
             opacity: focusDim ? 0.25 : 0.92,
             ...(uniform && {
-              width: '9.5rem',
-              height: '2.3rem',
+              width: '6rem',
+              height: '2.15rem',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
