@@ -117,6 +117,9 @@ type NetworkThreeSceneProps = {
     target: { x: number; y: number; z: number }
     position?: { x: number; y: number; z: number }
     fov?: number
+    /** True while a scripted flight owns the camera — callers should treat
+     *  motion during it as programmatic, not user zoom intent. */
+    animating?: boolean
   }) => void
   /** Per-level default view captured with the 📸 tool — scales the fit
    *  distance, pans the frame, and approaches along the captured angle. */
@@ -2108,6 +2111,7 @@ function CameraRig({
         target: { x: controls.target.x, y: controls.target.y, z: controls.target.z },
         position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
         fov: camera instanceof PerspectiveCamera ? camera.fov : undefined,
+        animating: !!anim.current,
       })
     }
   })
@@ -4608,6 +4612,7 @@ type CameraReport = {
   distance: number
   fitDistance: number
   target: { x: number; y: number; z: number }
+  animating?: boolean
 }
 
 function Network3DScene(props: NetworkThreeSceneProps) {

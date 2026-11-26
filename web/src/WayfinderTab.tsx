@@ -2805,12 +2805,17 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   }
 
   const handleSceneCamera = useCallback(
-    (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number }; fov?: number }) => {
+    (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number }; fov?: number; animating?: boolean }) => {
       lastCamRef.current = cam
       const prev = prevCamDistRef.current
       prevCamDistRef.current = cam.distance
       const live = browseLiveRef.current
       const fit = cam.fitDistance || Infinity
+      // Scripted flights move the camera on their own — none of their motion
+      // is user intent. Approaching an ember crosses the <52 dive gate
+      // mid-flight, and a surface flight crosses the >fit*1.6 escape gate;
+      // both used to fire navigation off a camera the user never moved.
+      if (cam.animating) return
       // Re-arm the scroll-dive relative to THIS level's frame — either the
       // camera pulled back out past the field, or it has landed inside it
       // above the dive gate. A fixed 140 left chapter and verse fields
