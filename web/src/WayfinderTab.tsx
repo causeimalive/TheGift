@@ -2713,8 +2713,15 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     const el = t as HTMLElement | null
     return !!el && (el.tagName === 'CANVAS' || el.tagName === 'svg' || el === sceneDivRef.current)
   }
+  // A tap on a star and a tap on empty space both surface as CANVAS
+  // targets, so DOM detection alone misreads two-tap dives as sky resets.
+  // The scene's own raycast reports hits through onSelect/onEnter — the
+  // timestamp here separates "double-tapped a star" from "double-tapped
+  // the void".
+  const lastSceneHitRef = useRef(0)
+  const recentSceneHit = () => Date.now() - lastSceneHitRef.current < 300
   const handleSkyDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isSkyTarget(e.target)) resetBrowseView()
+    if (isSkyTarget(e.target) && !recentSceneHit()) resetBrowseView()
   }
   // dblclick never fires for touch — run a manual double-tap detector so
   // phones get the same reset. Movement >12px counts as a pan, not a tap.
@@ -2729,13 +2736,20 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     tapDownRef.current = null
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return
     const now = Date.now()
-    const last = lastTapRef.current
-    if (last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 32) {
-      lastTapRef.current = null
-      resetBrowseView()
-    } else {
-      lastTapRef.current = { t: now, x: e.clientX, y: e.clientY }
-    }
+    const x = e.clientX
+    const y = e.clientY
+    // Pair the tap on a delay — the scene's click (and its hit timestamp)
+    // fires after pointerup, so the raycast result isn't known here yet.
+    window.setTimeout(() => {
+      if (recentSceneHit()) return
+      const last = lastTapRef.current
+      if (last && now - last.t < 350 && Math.hypot(x - last.x, y - last.y) < 32) {
+        lastTapRef.current = null
+        resetBrowseView()
+      } else {
+        lastTapRef.current = { t: now, x, y }
+      }
+    }, 70)
   }
 
   const handleSceneCamera = useCallback(
@@ -2829,6 +2843,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   }, [storyInCard, selectedId, emberDrill])
 
   const handleEnterNode = useCallback((id: string) => {
+    lastSceneHitRef.current = Date.now()
     drillRef.current(id)
   }, [])
 
@@ -2933,7 +2948,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return
     }
   }
-  const handleSceneSelect = useCallback((id: string | null) => sceneSelectRef.current(id), [])
+  const handleSceneSelect = useCallback((id: string | null) => {
+    // Star hits and void taps both reach the DOM as CANVAS targets — only
+    // a truthy id means the raycast actually landed on a star.
+    if (id) lastSceneHitRef.current = Date.now()
+    sceneSelectRef.current(id)
+  }, [])
 
   // The camera's fly-to target: the active journey stop while a journey runs,
   // otherwise the focused star inside the constellation.
