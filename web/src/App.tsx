@@ -163,6 +163,8 @@ import {
   markVersionRead,
   TRAIL_PULSE_KEY,
   TRAIL_PULSE_CHANGED_EVENT,
+  TRAIL_SPEED_KEY,
+  TRAIL_SPEED_CHANGED_EVENT,
   AMBIENCE_KEY,
   AMBIENCE_CHANGED_EVENT,
   AMBIENCE_PREVIEW_EVENT,
@@ -182,6 +184,13 @@ const TRAIL_PULSE_OPTIONS: { id: CometMode; label: string; icon: string }[] = [
   { id: 'ripple', label: 'Ripple', icon: '🌀' },
   { id: 'burst', label: 'Burst', icon: '💥' },
   { id: 'braid', label: 'Braid', icon: '🧬' },
+]
+// Trail animation speed — ids map to tempo multipliers inside
+// NetworkThreeScene (TRAIL_SPEEDS); 'steady' is the default.
+const TRAIL_SPEED_OPTIONS: { id: string; label: string; icon: string }[] = [
+  { id: 'calm', label: 'Calm', icon: '🐢' },
+  { id: 'steady', label: 'Steady', icon: '🚶' },
+  { id: 'swift', label: 'Swift', icon: '🚀' },
 ]
 type AmbienceMode = 'off' | 'subtle' | 'full'
 const AMBIENCE_OPTIONS: { id: AmbienceMode; label: string; icon: string }[] = [
@@ -405,6 +414,20 @@ function SettingsMenu({
       setTrailPulse(mode)
       setUserPreference(userId, TRAIL_PULSE_KEY, mode)
       window.dispatchEvent(new CustomEvent(TRAIL_PULSE_CHANGED_EVENT))
+      peekBrief()
+    },
+    [userId, peekBrief],
+  )
+  // Trail speed — how fast the pulse travels those trails.
+  const [trailSpeed, setTrailSpeed] = useState<string>(() => {
+    const saved = getUserPreference(userId, TRAIL_SPEED_KEY)
+    return TRAIL_SPEED_OPTIONS.some((o) => o.id === saved) ? saved! : 'steady'
+  })
+  const handleTrailSpeed = useCallback(
+    (id: string) => {
+      setTrailSpeed(id)
+      setUserPreference(userId, TRAIL_SPEED_KEY, id)
+      window.dispatchEvent(new CustomEvent(TRAIL_SPEED_CHANGED_EVENT))
       peekBrief()
     },
     [userId, peekBrief],
@@ -776,6 +799,29 @@ function SettingsMenu({
                           title={label}
                           aria-label={`Trail pulse: ${label}`}
                           aria-pressed={trailPulse === id}
+                        >
+                          {icon}
+                        </button>
+                      ))}
+                    </div>
+                    <small style={{ color: 'var(--text-muted)', marginTop: '0.55rem' }}>Trail speed</small>
+                    <div
+                      className="header-settings-language-buttons trail-pulse-row"
+                      role="group"
+                      aria-label="Trail speed"
+                      style={{ marginTop: '0.3rem' }}
+                      onPointerEnter={() => { setPeekCard('pulse'); peek(true) }}
+                      onPointerLeave={() => peek(false)}
+                    >
+                      {TRAIL_SPEED_OPTIONS.map(({ id, label, icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`secondary trail-pulse-icon ${trailSpeed === id ? 'active' : ''}`}
+                          onClick={() => handleTrailSpeed(id)}
+                          title={label}
+                          aria-label={`Trail speed: ${label}`}
+                          aria-pressed={trailSpeed === id}
                         >
                           {icon}
                         </button>

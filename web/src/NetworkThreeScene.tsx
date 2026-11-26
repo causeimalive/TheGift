@@ -33,7 +33,7 @@ import {
 import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { useWikiSummary } from './wikipedia'
 import { getPlace } from './places'
-import { getUserPreference, TRAIL_PULSE_KEY, TRAIL_PULSE_CHANGED_EVENT, AMBIENCE_KEY, AMBIENCE_CHANGED_EVENT, AMBIENCE_PREVIEW_EVENT } from './userProfile'
+import { getUserPreference, TRAIL_PULSE_KEY, TRAIL_PULSE_CHANGED_EVENT, TRAIL_SPEED_KEY, TRAIL_SPEED_CHANGED_EVENT, AMBIENCE_KEY, AMBIENCE_CHANGED_EVENT, AMBIENCE_PREVIEW_EVENT } from './userProfile'
 
 export type NetworkKind =
   | 'center'
@@ -3459,7 +3459,11 @@ export const COMET_MODES: CometMode[] = [
   'ripple',
 ]
 
-function JourneyPaths({ paths, theme, cometMode = 'sprites' }: { paths?: NetworkThreeSceneProps['paths']; theme: 'dark' | 'light'; cometMode?: CometMode }) {
+/** Trail-speed setting → tempo multiplier. 'steady' is the new default
+ *  — the old 1.0 pace read as frantic on dense fields. */
+const TRAIL_SPEEDS: Record<string, number> = { calm: 0.45, steady: 0.7, swift: 1 }
+
+function JourneyPaths({ paths, theme, cometMode = 'sprites', speed = 1 }: { paths?: NetworkThreeSceneProps['paths']; theme: 'dark' | 'light'; cometMode?: CometMode; speed?: number }) {
   if (!paths?.length) return null
   return (
     <>
@@ -3469,7 +3473,7 @@ function JourneyPaths({ paths, theme, cometMode = 'sprites' }: { paths?: Network
         const css = `rgb(${r}, ${g}, ${b})`
         if (path.style === 'dust') {
           const d = theme === 'dark'
-          const tempo = path.tempo ?? 1
+          const tempo = (path.tempo ?? 1) * speed
           const fx = path.fx ?? 1
           return (
             <group key={path.id}>
@@ -4514,6 +4518,7 @@ function SceneContent(
     onHover: (id: string | null) => void
     onCamera: (cam: CameraReport) => void
     cometMode?: CometMode
+    trailSpeed?: number
     dockRef?: { current: HTMLDivElement | null }
     hoverRef?: { current: string | null }
   },
@@ -4561,7 +4566,7 @@ function SceneContent(
       <PairLinks nodes={props.nodes} edges={props.edges} theme={props.theme} />
       <GuideRings rings={props.rings} theme={props.theme} />
       <BeamGuides beams={props.beams} theme={props.theme} />
-      <JourneyPaths paths={props.paths} theme={props.theme} cometMode={props.cometMode} />
+      <JourneyPaths paths={props.paths} theme={props.theme} cometMode={props.cometMode} speed={props.trailSpeed} />
       <SelectionHalo node={selectedNode} theme={props.theme} />
       {props.transition ? (
         <>
@@ -4798,6 +4803,23 @@ function Network3DScene(props: NetworkThreeSceneProps) {
     }
   }, [props.userId, readCometMode])
 
+  // Trail speed — same per-user pattern as the pulse style.
+  const readTrailSpeed = useCallback((uid?: string | null): number => {
+    const v = getUserPreference(uid, TRAIL_SPEED_KEY)
+    return TRAIL_SPEEDS[v ?? 'steady'] ?? 0.7
+  }, [])
+  const [trailSpeed, setTrailSpeed] = useState<number>(() => readTrailSpeed(props.userId))
+  useEffect(() => {
+    setTrailSpeed(readTrailSpeed(props.userId))
+    const onChange = () => setTrailSpeed(readTrailSpeed(props.userId))
+    window.addEventListener(TRAIL_SPEED_CHANGED_EVENT, onChange)
+    window.addEventListener('storage', onChange)
+    return () => {
+      window.removeEventListener(TRAIL_SPEED_CHANGED_EVENT, onChange)
+      window.removeEventListener('storage', onChange)
+    }
+  }, [props.userId, readTrailSpeed])
+
   // Diving to another level flashes a quick zoom-through pulse — the
   // "passing through the star into the place behind it" moment.
   const [diveAt, setDiveAt] = useState(0)
@@ -4831,6 +4853,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
           dockRef={dockRef}
           hoverRef={hoverRef}
           cometMode={cometMode}
+          trailSpeed={trailSpeed}
         />
         <LODController onQuality={setQuality} initial={coarseDevice ? 'low' : 'high'} />
         {ambient && ambient.type !== 'whisper' && (

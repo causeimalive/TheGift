@@ -18,6 +18,11 @@ export const VERSION_READ_CHANGED_EVENT = 'bible-study-yv-version-read-ids-chang
 export const TRAIL_PULSE_KEY = 'wayfinder-trail-pulse'
 export const TRAIL_PULSE_CHANGED_EVENT = 'wayfinder-trail-pulse-changed'
 
+// Wayfinder trail animation speed — 'calm' | 'steady' | 'swift', mapped
+// to tempo multipliers in NetworkThreeScene.
+export const TRAIL_SPEED_KEY = 'wayfinder-trail-speed'
+export const TRAIL_SPEED_CHANGED_EVENT = 'wayfinder-trail-speed-changed'
+
 // Wayfinder ambient events — the rare atmospheric moments (comets,
 // kindled stars, tides, whispers). 'off' | 'subtle' | 'full'.
 export const AMBIENCE_KEY = 'wayfinder-ambience'
