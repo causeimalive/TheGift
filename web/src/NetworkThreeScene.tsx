@@ -3222,6 +3222,9 @@ function LabelRenderer({
     if (hoveredId && hoveredId !== selectedId) ids.push(hoveredId)
 
     const visible = (node: NetworkNode) => {
+      // Label-less spacer nodes (the cross layout's fit pads) must never
+      // mount a pill — an empty label renders as a floating empty box.
+      if (!node.label) return false
       // Browse constellations name every star at every zoom — a label is
       // the click target that travels you to its star, so it can't vanish
       // with the tier.
