@@ -4844,13 +4844,21 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                             )
                           }}
                         >
-                          <span className="browse-loc-ver">{readerVersion?.abbreviation || readerVersion?.name || 'Version'}</span>
-                          <span className="browse-sep">·</span>
-                          {browseVersionLevel || !browseBook
-                            ? 'Versions'
-                            : browseChapter !== null
-                              ? `${browseBooks.find((b) => b.id === browseBook)?.name} ${browseChapter}`
-                              : browseBooks.find((b) => b.id === browseBook)?.name}
+                          {(() => {
+                            const ctx = browseVersionLevel || !browseBook
+                              ? 'Versions'
+                              : browseChapter !== null
+                                ? `${browseBooks.find((b) => b.id === browseBook)?.name} ${browseChapter}`
+                                : browseBooks.find((b) => b.id === browseBook)?.name
+                            const ver = readerVersion?.abbreviation || readerVersion?.name
+                            return ver && ver !== ctx ? (
+                              <>
+                                <span className="browse-loc-ver">{ver}</span>
+                                <span className="browse-sep">·</span>
+                                {ctx}
+                              </>
+                            ) : ctx
+                          })()}
                           {' ▾'}
                         </button>
                       </div>
