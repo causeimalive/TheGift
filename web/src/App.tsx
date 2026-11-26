@@ -5439,11 +5439,63 @@ function MapTab({
     if (coverX <= 0) return 0
     return Math.max(0, m.bottom - Math.max(s.top, m.top))
   }
-  // Shift the view down by half the covered strip so the selected marker
-  // settles at the center of the visible area above the card.
-  const nudgeAboveCard = () => {
+  // Center a lat/lng in the visible strip above the card. Projection-based:
+  // measures where the pin actually renders and pans by the exact delta, so
+  // a second pass (after the card's reveal animation settles) corrects any
+  // undershoot instead of drifting. Falls back to a cover/2 shift when the
+  // projection isn't ready yet.
+  const nudgeAboveCard = (ll?: { lat: number; lng: number }) => {
+    const map = mapRef.current
+    const mapEl = map?.getDiv?.()
+    if (!map || !mapEl) return
     const cover = mapCardOverlapPx()
-    if (cover > 0) mapRef.current?.panBy(0, Math.round(cover / 2))
+    if (cover <= 0) return
+    const proj = map.getProjection?.()
+    const center = map.getCenter?.()
+    if (ll && proj && center) {
+      // World-point math (0–256 at z0) scaled by zoom = container pixels.
+      // Pin's current offset from canvas center vs the desired -cover/2.
+      const scale = Math.pow(2, map.getZoom() ?? 0)
+      const pt = proj.fromLatLngToPoint(new google.maps.LatLng(ll.lat, ll.lng))
+      const cpt = proj.fromLatLngToPoint(center)
+      if (pt && cpt) {
+        const dy = (pt.y - cpt.y) * scale + cover / 2
+        if (Math.abs(dy) > 6) map.panBy(0, Math.round(dy))
+        return
+      }
+    }
+    map.panBy(0, Math.round(cover / 2))
+  }
+  // Run once when the camera settles and again after the card's reveal
+  // transition — the first pass can measure the sidebar mid-animation and
+  // undershoot.
+  const nudgeTimerRef = useRef<number | null>(null)
+  const scheduleStripCenter = (ll: { lat: number; lng: number }) => {
+    const map = mapRef.current
+    if (!map) return
+    let cancelled = false
+    google.maps.event.addListenerOnce(map, 'dragstart', () => { cancelled = true })
+    google.maps.event.addListenerOnce(map, 'idle', () => { if (!cancelled) nudgeAboveCard(ll) })
+    if (nudgeTimerRef.current) window.clearTimeout(nudgeTimerRef.current)
+    nudgeTimerRef.current = window.setTimeout(() => { if (!cancelled) nudgeAboveCard(ll) }, 650)
+  }
+  // Whether the pin currently sits inside the visible strip above the card
+  // (i.e., on screen AND not hidden behind the panel).
+  const pinInVisibleStrip = (ll: { lat: number; lng: number }) => {
+    const map = mapRef.current
+    const mapEl = map?.getDiv?.()
+    const proj = map?.getProjection?.()
+    const center = map?.getCenter?.()
+    if (!map || !mapEl || !proj || !center) return false
+    const scale = Math.pow(2, map.getZoom() ?? 0)
+    const pt = proj.fromLatLngToPoint(new google.maps.LatLng(ll.lat, ll.lng))
+    const cpt = proj.fromLatLngToPoint(center)
+    if (!pt || !cpt) return false
+    const m = mapEl.getBoundingClientRect()
+    const px = m.width / 2 + (pt.x - cpt.x) * scale
+    const py = m.height / 2 + (pt.y - cpt.y) * scale
+    const visibleBottom = m.height - mapCardOverlapPx()
+    return px >= 0 && px <= m.width && py >= 0 && py <= visibleBottom
   }
 
   const ensurePlaceVisible = (id: string) => {
@@ -5452,7 +5504,9 @@ function MapTab({
     if (!map || !place) return
     const ll = { lat: place.lat, lng: place.lng }
     const tooFarOut = (map.getZoom() ?? 1) < 5
-    if (!tooFarOut && map.getBounds()?.contains(ll)) return
+    // Bounds include the area hidden behind the card — a pin covered by the
+    // panel still counts as "off-screen" here.
+    if (!tooFarOut && pinInVisibleStrip(ll)) return
     map.panTo(ll)
     // Glide the zoom in single steps — an instant multi-level jump reads as a
     // hard cut under the pan.
@@ -5460,7 +5514,7 @@ function MapTab({
       const glide = () => {
         const z = map.getZoom() ?? 1
         if (z >= 7) {
-          nudgeAboveCard()
+          scheduleStripCenter(ll)
           return
         }
         window.setTimeout(() => {
@@ -5470,7 +5524,7 @@ function MapTab({
       }
       glide()
     } else {
-      google.maps.event.addListenerOnce(map, 'idle', nudgeAboveCard)
+      scheduleStripCenter(ll)
     }
   }
 
@@ -5481,12 +5535,13 @@ function MapTab({
     const map = mapRef.current
     const place = getPlace(id)
     if (!map || !place) return
-    map.panTo({ lat: place.lat, lng: place.lng })
+    const ll = { lat: place.lat, lng: place.lng }
+    map.panTo(ll)
     const glideTo = (target: number) => {
       const z = map.getZoom() ?? target
       if (Math.abs(z - target) < 0.5) {
         map.setZoom(target)
-        nudgeAboveCard()
+        scheduleStripCenter(ll)
         return
       }
       window.setTimeout(() => {
@@ -5584,7 +5639,7 @@ function MapTab({
           const z = map.getZoom() ?? target
           if (Math.abs(z - target) < 0.5) {
             map.setZoom(target)
-            nudgeAboveCard()
+            scheduleStripCenter({ lat: place.lat, lng: place.lng })
             return
           }
           window.setTimeout(() => {
@@ -5625,7 +5680,7 @@ function MapTab({
       google.maps.event.trigger(map, 'resize')
       if (mapPulse && Date.now() - mapPulse.ts < 5000) {
         map.panTo({ lat: mapPulse.lat, lng: mapPulse.lng })
-        google.maps.event.addListenerOnce(map, 'idle', nudgeAboveCard)
+        scheduleStripCenter({ lat: mapPulse.lat, lng: mapPulse.lng })
       }
     }, 340)
     return () => window.clearTimeout(id)
