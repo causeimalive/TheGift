@@ -3461,7 +3461,7 @@ export const COMET_MODES: CometMode[] = [
 
 /** Trail-speed setting → tempo multiplier. 'steady' is the new default
  *  — the old 1.0 pace read as frantic on dense fields. */
-const TRAIL_SPEEDS: Record<string, number> = { calm: 0.45, steady: 0.7, swift: 1 }
+const TRAIL_SPEEDS: Record<string, number> = { calm: 0.28, steady: 0.5, swift: 0.8 }
 
 function JourneyPaths({ paths, theme, cometMode = 'sprites', speed = 1 }: { paths?: NetworkThreeSceneProps['paths']; theme: 'dark' | 'light'; cometMode?: CometMode; speed?: number }) {
   if (!paths?.length) return null
@@ -4806,7 +4806,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
   // Trail speed — same per-user pattern as the pulse style.
   const readTrailSpeed = useCallback((uid?: string | null): number => {
     const v = getUserPreference(uid, TRAIL_SPEED_KEY)
-    return TRAIL_SPEEDS[v ?? 'steady'] ?? 0.7
+    return TRAIL_SPEEDS[v ?? 'steady'] ?? 0.5
   }, [])
   const [trailSpeed, setTrailSpeed] = useState<number>(() => readTrailSpeed(props.userId))
   useEffect(() => {
