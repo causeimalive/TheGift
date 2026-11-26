@@ -1863,11 +1863,6 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
             // bounding box, so extending it downward lifts the cross's base
             // clear of the version rail at the bottom of the screen.
             nodes.push({ id: 'browse-pad', kind: 'related', label: '', detail: '', x: 50, y: 50 - vSpan / 2 - 26, z: 30, size: 1, muted: true, tier: 'soft' })
-            // Mirrored spacer above the crown — without it the top of the
-            // stem (pin defaults KJV/NLT) sits flush at the frame edge,
-            // hidden behind the header chrome. The offset must clear both
-            // the header and the label pill, which hangs above its star.
-            nodes.push({ id: 'browse-pad-top', kind: 'related', label: '', detail: '', x: 50, y: yTop + 90, z: 30, size: 1, muted: true, tier: 'soft' })
             // Structural silhouette — faint beams tracing the stem and arms
             // so the field reads as one cross, drawn a touch past the end
             // stars. Geometry here stays identical; this only underlays it.
@@ -2137,8 +2132,13 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     const seen = new Set<number>()
     // Same translation appearing under two ids (a YouVersion duplicate or a
     // synthetic extra) mustn't paint two stars — collapse on canonical
-    // abbreviation (NIV11 = NIV, enggnv = GNV, …), first-in wins.
+    // abbreviation (NIV11 = NIV, enggnv = GNV, …), first-in wins. Scoped to
+    // language: the wildcard catalog carries a Thai "KJV" (175) and a Luo
+    // "NLT" (2652) — those are different bibles, not the English KJV/NLT,
+    // and must not crowd the real ones out of the sky.
     const seenAbbr = new Set<string>()
+    const dedupeKey = (abbr: string, tag?: string | null) =>
+      `${(tag ?? '').toLowerCase().split('-')[0]}:${canonVersionAbbr(abbr)}`
     const list = items
       .map((v) => ({
         id: Number(v.id),
@@ -2153,7 +2153,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       }))
       .filter((v) => Number.isFinite(v.id) && v.id !== 0 && v.abbreviation && !EXCLUDED_VERSION_IDS.includes(v.id))
       .filter((v) => !seen.has(v.id) && seen.add(v.id))
-      .filter((v) => !seenAbbr.has(canonVersionAbbr(v.abbreviation)) && seenAbbr.add(canonVersionAbbr(v.abbreviation)))
+      .filter((v) => !seenAbbr.has(dedupeKey(v.abbreviation, v.language_tag)) && seenAbbr.add(dedupeKey(v.abbreviation, v.language_tag)))
     // Synthetic entries aren't in the YouVersion catalog but belong in the
     // sky too: bundled KJV, streamed NLT, and the API.Bible / bible-api.com
     // extras (NIV, CSB, NKJV, …). YouVersion entries populated seenAbbr
@@ -2163,8 +2163,9 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     for (const extra of [LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, ...EXTRA_VERSIONS]) {
       if (seen.has(extra.id)) continue
       const abbr = String(extra.abbreviation ?? '').toUpperCase()
-      if (!abbr || seenAbbr.has(canonVersionAbbr(abbr))) continue
-      seenAbbr.add(canonVersionAbbr(abbr))
+      const key = dedupeKey(abbr, extra.language_tag)
+      if (!abbr || seenAbbr.has(key)) continue
+      seenAbbr.add(key)
       list.push({
         id: extra.id,
         name: String(extra.localized_title ?? extra.title),

@@ -1184,11 +1184,14 @@ export default function YouVersionReaderTab({
     // Collapse the same translation arriving under two ids (synthetic extra
     // vs catalog entry — NIV vs NIV11, GNV vs enggnv, …) on canonical
     // abbreviation; the catalog entry wins ties since it supports
-    // highlights/sync. Extras with no catalog twin stay.
+    // highlights/sync. Extras with no catalog twin stay. Scoped to language:
+    // the wildcard catalog's Thai "KJV" (175) and Luo "NLT" (2652) are
+    // different bibles and must not evict the English KJV/NLT.
     const byAbbr = new Map<string, VersionMenuEntry>()
     for (const entry of all) {
-      const key = canonVersionAbbr(entry.localized_abbreviation ?? entry.abbreviation ?? '')
-      const bucket = key || `id:${entry.id}`
+      const canon = canonVersionAbbr(entry.localized_abbreviation ?? entry.abbreviation ?? '')
+      const lang = (entry.language_tag ?? '').toLowerCase().split('-')[0]
+      const bucket = canon ? `${lang}:${canon}` : `id:${entry.id}`
       const prev = byAbbr.get(bucket)
       if (!prev || (prev.id < 0 && entry.id > 0)) byAbbr.set(bucket, entry)
     }
