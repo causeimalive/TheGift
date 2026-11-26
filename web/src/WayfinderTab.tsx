@@ -2861,11 +2861,13 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     }
     // Drillable stars: first tap focuses (camera bounces in, card offers
     // Enter ▸); a second tap on the same star drills into it. With the
-    // 1-tap toggle on, the first tap dives straight through. Chapter stars
-    // always drill on first tap — focusing them read as a dead click, with
-    // only the zoom-drill finishing what the tap started.
+    // 1-tap toggle on, the first tap dives straight through. Pure navigation
+    // stars — books, chapters, chapter hops — always drill on first tap:
+    // focusing them read as a dead click, with only the zoom-drill finishing
+    // what the tap started. Version stars keep two taps since their card
+    // carries real content (sample text, translation info).
     if (DRILLABLE_BROWSE.test(id)) {
-      if (browseSelectedId === id || tapDrills || id.startsWith('browse-ch-')) drillIntoBrowse(id)
+      if (browseSelectedId === id || tapDrills || id.startsWith('browse-bo') || id.startsWith('browse-ch')) drillIntoBrowse(id)
       else {
         setBrowseSelectedId(id)
         // Ember-level verse stops carry a verse — selecting one updates the
@@ -2907,8 +2909,15 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       setBrowseSelectedId(null)
       return
     }
+    // Verses are terminal — their "dive" is the reader. First tap selects
+    // (camera focus + card); a second tap on the same verse opens it,
+    // matching the card's Read ▸ button.
     if (id.startsWith('browse-v-')) {
       const node = browseNodes.find((n) => n.id === id)
+      if (browseSelectedId === id && node?.verse) {
+        onOpenInReader(node.verse.id)
+        return
+      }
       setBrowseSelectedId(id)
       if (node?.verse) onSelect(node.verse.id)
       return
