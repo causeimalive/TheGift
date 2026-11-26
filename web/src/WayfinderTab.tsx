@@ -1863,6 +1863,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
             // bounding box, so extending it downward lifts the cross's base
             // clear of the version rail at the bottom of the screen.
             nodes.push({ id: 'browse-pad', kind: 'related', label: '', detail: '', x: 50, y: 50 - vSpan / 2 - 26, z: 30, size: 1, muted: true, tier: 'soft' })
+            // Mirrored spacer above the crown — without it the top of the
+            // stem (pin defaults KJV/NLT) sits flush at the frame edge,
+            // hidden behind the header chrome.
+            nodes.push({ id: 'browse-pad-top', kind: 'related', label: '', detail: '', x: 50, y: yTop + 40, z: 30, size: 1, muted: true, tier: 'soft' })
             // Structural silhouette — faint beams tracing the stem and arms
             // so the field reads as one cross, drawn a touch past the end
             // stars. Geometry here stays identical; this only underlays it.
