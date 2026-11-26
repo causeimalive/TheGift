@@ -81,8 +81,8 @@ const COMPARE_FOCUS_LINE = 140
 // pickers) can refresh without re-fetching.
 // Local fallback versions (KJV + NLT) that always exist regardless of what
 // YouVersion's catalog returns for this app key -- see LOCAL_KJV_VERSION and
-// LOCAL_NLT_VERSION below.
-export const LOCAL_FALLBACK_VERSION_COUNT = 2
+// LOCAL_NLT_VERSION below. (LOCAL_FALLBACK_VERSION_COUNT lives in
+// versionMeta.ts so App.tsx can lazy-load this tab.)
 const VERSION_PAGE_DELAY_MS = 300
 // YouVersion's rate limit for the Bibles endpoint is shared across every
 // user of this app's key, not per-browser. It responded with a 300s

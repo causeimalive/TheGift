@@ -1,9 +1,10 @@
 // Client for Tyndale's official NLT.TO API (https://api.nlt.to), used to
 // render the New Living Translation in the reader. NLT is copyrighted by
 // Tyndale House Foundation and cannot be bundled locally the way the
-// public-domain KJV is -- every chapter is fetched live from Tyndale's API
-// under the terms of the NLT.TO API key below.
-const NLT_API_BASE = 'https://api.nlt.to/api'
+// public-domain KJV is -- every chapter is fetched live from Tyndale's API.
+// NLT calls route through the Firebase function proxy — the Tyndale key
+// lives server-side (Secret Manager) instead of the shipped bundle.
+const NLT_API_BASE = 'https://rootedinchrist.faith/api/bible/nlt'
 
 // Tyndale's required attribution notice. This must be shown wherever NLT
 // text is displayed -- see https://www.biblegateway.com/versions/New-Living-Translation-NLT-Bible/
@@ -16,15 +17,6 @@ export interface NltPassage {
   reference: string
 }
 
-function getNltApiKey(): string {
-  const fromVite = typeof import.meta.env !== 'undefined' ? (import.meta.env.VITE_NLT_API_KEY?.trim() as string | undefined) : undefined
-  const fromProcess = typeof process !== 'undefined' ? process.env?.VITE_NLT_API_KEY?.trim() : undefined
-  const key = fromVite ?? fromProcess
-  if (!key) {
-    throw new Error('Missing VITE_NLT_API_KEY. Add your Tyndale NLT.TO API key to the web app environment.')
-  }
-  return key
-}
 
 // The app's internal book ids match the OSIS-style codes used throughout
 // bible.ts (e.g. "Gen", "1Sam", "John"). The NLT.TO API doesn't reliably
@@ -143,12 +135,10 @@ function fetchWithTimeout(url: string, init: RequestInit & { timeoutMs?: number 
 
 export async function probeNltPassage(bookId: string, chapter: number): Promise<boolean> {
   try {
-    const key = getNltApiKey()
     const ref = `${resolveNltBookName(bookId)}.${chapter}`
     const url = new URL(`${NLT_API_BASE}/passages`)
     url.searchParams.set('ref', ref)
     url.searchParams.set('version', 'NLT')
-    url.searchParams.set('key', key)
 
     const response = await fetchWithTimeout(url.toString())
     if (!response.ok) return false
@@ -163,12 +153,10 @@ export async function probeNltPassage(bookId: string, chapter: number): Promise<
 }
 
 export async function fetchNltPassage(bookId: string, chapter: number): Promise<NltPassage> {
-  const key = getNltApiKey()
   const ref = `${resolveNltBookName(bookId)}.${chapter}`
   const url = new URL(`${NLT_API_BASE}/passages`)
   url.searchParams.set('ref', ref)
   url.searchParams.set('version', 'NLT')
-  url.searchParams.set('key', key)
 
   const response = await fetchWithTimeout(url.toString())
   if (!response.ok) {

@@ -39,25 +39,17 @@ type ApiBibleChapter = {
   }
 }
 
-const API_BASE = 'https://rest.api.bible/v1'
+// api.bible calls route through the Firebase function proxy — the API
+// key lives server-side (Secret Manager) instead of the shipped bundle.
+const API_BASE = 'https://rootedinchrist.faith/api/bible/apibible'
 
 let biblesCache: ApiBible[] | null = null
 let biblesPromise: Promise<ApiBible[]> | null = null
 
-function getApiKey(): string | null {
-  const fromVite = typeof import.meta.env !== 'undefined' ? (import.meta.env?.VITE_API_BIBLE_KEY as string | undefined) : undefined
-  const fromProcess = typeof process !== 'undefined' ? process.env?.VITE_API_BIBLE_KEY : undefined
-  return fromVite ?? fromProcess ?? null
-}
-
 async function fetchWithKey<T>(path: string, init?: RequestInit): Promise<T | null> {
-  const apiKey = getApiKey()
-  if (!apiKey) return null
-
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
-      'api-key': apiKey,
       Accept: 'application/json',
       ...(init?.headers ?? {}),
     },

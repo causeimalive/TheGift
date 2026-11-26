@@ -6,6 +6,7 @@ import { isAllowedOrigin, setCorsHeaders } from './cors'
 
 export { mintYouVersionFirebaseToken } from './youversionAuth'
 export { analyzeBibleGraph } from './graphAnalysis'
+export { proxyBibleApis } from './bibleApis'
 
 export const proxyYouVersion = onRequest(
   { region: 'us-central1' },

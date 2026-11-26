@@ -105,17 +105,18 @@ import WikiMediaCard from './WikiMediaCard'
 import { LexiconPage } from './LexiconTab'
 import { ArcingTab } from './ArcingTab'
 import type { ArcSeed } from './arcs'
-import WayfinderTab from './WayfinderTab'
-import SermonTab from './SermonTab'
 import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
-import YouVersionReaderTab, {
-  LOCAL_FALLBACK_VERSION_COUNT,
-} from './YouVersionReaderTab'
+import { LOCAL_FALLBACK_VERSION_COUNT } from './versionMeta'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import type { BibleVersion } from '@youversion/platform-core'
 import SyncVersionMenu from './SyncVersionMenu'
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
+// The three heavy tabs load on demand — reader (~2MB of code), sermons,
+// and the Wayfinder sky don't belong in the entry chunk.
+const WayfinderTab = lazy(() => import('./WayfinderTab'))
+const SermonTab = lazy(() => import('./SermonTab'))
+const YouVersionReaderTab = lazy(() => import('./YouVersionReaderTab'))
 import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { AuthSignOutButton } from './AuthGate'
 import {
@@ -1984,6 +1985,7 @@ export default function App() {
                 authRedirectUrl={getYouVersionRedirectUrl()}
               >
                 <ErrorBoundary fallbackTitle="The Bible reader ran into a problem.">
+                <Suspense fallback={<div className="panel empty">Loading reader…</div>}>
                 <YouVersionReaderTab
                   key={readerOpenSeq}
                   selectedId={readerSelectedId}
@@ -2014,6 +2016,7 @@ export default function App() {
                     window.localStorage.setItem('bible-study-yv-book-name', bookName)
                   }}
                 />
+                </Suspense>
                 </ErrorBoundary>
               </YouVersionProvider>
             ) : (
@@ -2021,6 +2024,7 @@ export default function App() {
             )
           )}
           {tab === 'wayfinder' && (
+            <Suspense fallback={<div className="panel empty">Loading sky…</div>}>
             <WayfinderTab
               memories={memories}
               bookmarks={bookmarks}
@@ -2051,6 +2055,7 @@ export default function App() {
               onAddToSermon={setSermonPickVerse}
               theme={uiTheme}
             />
+            </Suspense>
           )}
           {tab === 'lexicon' && (
             <LexiconPage query={headerQuery} onQuery={setHeaderQuery} onSelect={(id) => { setSelectedId(id); setTab('search') }} />
@@ -2063,6 +2068,7 @@ export default function App() {
             />
           )}
           {tab === 'forge' && (
+            <Suspense fallback={<div className="panel empty">Loading forge…</div>}>
             <SermonTab
               userId={yvUserId}
               theme={uiTheme}
@@ -2072,6 +2078,7 @@ export default function App() {
                 setTab('wayfinder')
               }}
             />
+            </Suspense>
           )}
           {tab === 'map' && (
             <MapTab

@@ -3,7 +3,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const rawPath = path.join(__dirname, '../public/data/kjv_raw.json')
+const rawPath = path.join(__dirname, 'data/kjv_raw.json')
 const outPath = path.join(__dirname, '../public/data/bible.json')
 
 const raw = JSON.parse(fs.readFileSync(rawPath, 'utf8'))
