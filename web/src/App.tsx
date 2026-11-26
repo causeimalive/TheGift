@@ -1559,7 +1559,14 @@ export default function App() {
     setSelectedId(id)
     setReaderSelectedId(id)
     setReaderTargetReference({ bookId: verse.book, chapter: verse.chapter, verse: verse.verse })
-    setReaderTargetVersionId(resolveReaderVersionId(versionId, versionAbbreviation))
+    const targetVersionId = resolveReaderVersionId(versionId, versionAbbreviation)
+    setReaderTargetVersionId(targetVersionId)
+    // Keep the shared selection in step with explicit-version opens — the
+    // reader initializes from it, so a fresh target must never disagree
+    // with it (and a stale target must not resurrect an old translation).
+    if (targetVersionId !== null) {
+      setReaderVersion({ id: targetVersionId, name: versionAbbreviation ?? '', abbreviation: versionAbbreviation ?? '' })
+    }
     setReaderOpenSeq((n) => n + 1)
     setTab('reader')
   }, [resolveReaderVersionId, resolveVerseId])
@@ -1937,6 +1944,7 @@ export default function App() {
                   readerOpenSeq={readerOpenSeq}
                   readerTargetReference={readerTargetReference}
                   readerTargetVersionId={readerTargetVersionId}
+                  sharedVersionId={readerVersion?.id ?? null}
                   onSelect={setReaderSelectedId}
                   bookmarks={bookmarks}
                   onToggleBookmark={handleBookmark}

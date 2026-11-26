@@ -801,6 +801,7 @@ export default function YouVersionReaderTab({
   readerOpenSeq,
   readerTargetReference,
   readerTargetVersionId,
+  sharedVersionId,
   onSelect,
   bookmarks,
   onToggleBookmark,
@@ -821,6 +822,10 @@ export default function YouVersionReaderTab({
   readerOpenSeq: number
   readerTargetReference: { bookId: string; chapter: number; verse: number } | null
   readerTargetVersionId: number | null
+  // The app-wide selected translation (Wayfinder star picks live here).
+  // Without it the reader initialized from its saved preference and
+  // back-propped that over the Wayfinder's pick on every mount.
+  sharedVersionId?: number | null
   onSelect: (id: string) => void
   bookmarks: Bookmark[]
   onToggleBookmark: (verseId: string, versionId?: string, versionAbbreviation?: string) => void
@@ -907,10 +912,20 @@ export default function YouVersionReaderTab({
   }, [])
   const [localError, setLocalError] = useState('')
   const [versionId, setVersionId] = useState<number | null>(() => {
+    // The shared app-wide pick comes first — openVerseInReader syncs it to
+    // the explicit target on versioned opens, so a fresh target and the
+    // shared id always agree; a STALE target must not outrank a newer
+    // Wayfinder pick. Saved preference is only the last resort.
+    if (sharedVersionId) return sharedVersionId
     if (readerTargetVersionId !== null && readerTargetVersionId !== 0) return readerTargetVersionId
     const saved = Number(getUserPreference(userId, READER_VERSION_KEY))
     return Number.isFinite(saved) && saved !== 0 ? saved : null
   })
+  // Adopt external shared-version changes while mounted (no-op right after
+  // our own onVersionChange back-prop, since the ids already agree).
+  useEffect(() => {
+    if (sharedVersionId) setVersionId((current) => (current === sharedVersionId ? current : sharedVersionId))
+  }, [sharedVersionId])
   const [bookId, setBookId] = useState(() => initialSelectedVerse?.book ?? restoredPosition?.bookId ?? getUserPreference(userId, READER_BOOK_KEY) ?? '')
   const [chapter, setChapter] = useState(() => {
     const saved = initialSelectedVerse?.chapter ?? restoredPosition?.chapter ?? Number(getUserPreference(userId, READER_CHAPTER_KEY))
