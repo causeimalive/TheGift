@@ -1,9 +1,10 @@
 import type { VersionMenuEntry } from './bibleSources'
 import { NLT_ATTRIBUTION } from './nlt'
 
-// Bundled/streamed locals — KJV ships in bible.json, NLT streams from
-// Tyndale's api.nlt.to. Single source for both the reader picker and the
-// Wayfinder sky so the two never drift.
+// Bundled/streamed locals — KJV ships in bible.json. NLT streams from
+// api.bible (Tyndale's api.nlt.to shuts down 2027-01-01; it remains a
+// fallback source until then). Single source for both the reader picker
+// and the Wayfinder sky so the two never drift.
 export const LOCAL_KJV_VERSION: VersionMenuEntry = {
   id: -1,
   title: 'King James Version',
@@ -14,8 +15,9 @@ export const LOCAL_KJV_VERSION: VersionMenuEntry = {
   copyright: 'Public domain',
 }
 
-export const LOCAL_NLT_VERSION: VersionMenuEntry = {
+export const LOCAL_NLT_VERSION: ApiBibleVersionEntry = {
   id: -2,
+  apiBibleId: 'd6e14a625393b4da-01',
   title: 'New Living Translation',
   localized_title: 'New Living Translation',
   abbreviation: 'NLT',
@@ -26,9 +28,11 @@ export const LOCAL_NLT_VERSION: VersionMenuEntry = {
 
 // Synthetic (non-YouVersion) catalog entries for versions our API.Bible key
 // can serve but YouVersion doesn't license to this app -- most importantly
-// NIV 2011, CSB, and NKJV, all verified serving chapter content. Negative
+// CSB and NKJV, all verified serving chapter content. Negative
 // ids follow the -1 KJV / -2 NLT convention so they ride the local book
 // navigation data and never hit the YouVersion books/chapters endpoints.
+// (API.Bible NIV was dropped when the key was recreated -- YouVersion id
+// 111 already serves NIV 2011, so the api.bible slot was redundant.)
 export type ApiBibleVersionEntry = VersionMenuEntry & {
   apiBibleId: string
   // OT-only (JPS Tanakh) and NT-only (TCENT, F35, VBL) texts need their
@@ -55,9 +59,6 @@ const apiBible = (
 })
 
 export const API_BIBLE_VERSIONS: ApiBibleVersionEntry[] = [
-  apiBible(-3, '78a9f6124f344018-01', 'New International Version (2011)', 'NIV', {
-    copyright: '© Biblica, Inc.',
-  }),
   apiBible(-4, 'a556c5305ee15c3f-01', 'Christian Standard Bible', 'CSB', {
     copyright: '© Holman Bible Publishers',
   }),

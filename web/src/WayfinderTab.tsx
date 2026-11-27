@@ -171,7 +171,11 @@ function fetchVersionSample(versionId: number): Promise<string | null> {
           return text
         }
         if (versionId === -2) {
-          // NLT passages are chapter HTML with each verse in a `v="N"` span.
+          // NLT streams from API.Bible now (api.nlt.to dies 2027-01-01);
+          // fall back to Tyndale's chapter HTML while it still lives —
+          // there each verse sits in a `v="N"` span.
+          const html = await fetchApiBibleVerse(LOCAL_NLT_VERSION.apiBibleId, 'JHN.3.16').catch(() => null)
+          if (html) return stripVerseHtml(html) || null
           const passage = await fetchNltPassage('John', 3)
           const m = passage.content.match(/v="16">([\s\S]*?)(?=<span class="yv-v |$)/)
           return m ? stripVerseHtml(m[1]) : null

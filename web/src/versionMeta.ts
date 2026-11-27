@@ -70,5 +70,5 @@ export function getVersionMeta(version: { id: number; name: string; abbreviation
 }
 
 // Bundled local translations layered on the server catalog — KJV (-1)
-// and NLT (-2 via the NLT.TO proxy). Used for version-count labels.
+// and NLT (-2 via api.bible). Used for version-count labels.
 export const LOCAL_FALLBACK_VERSION_COUNT = 2

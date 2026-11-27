@@ -530,7 +530,8 @@ function formatVersionLabel(version: { title: string; localized_title?: string; 
   }
 }
 
-// KJV (-1, bundled) and NLT (-2, streamed from Tyndale's api.nlt.to) are
+// KJV (-1, bundled) and NLT (-2, streamed from api.bible with Tyndale's
+// api.nlt.to as a fallback until it shuts down 2027-01-01) are
 // defined in ./apiBibleVersions so the reader picker and the Wayfinder sky
 // share one source of truth for these synthetic entries.
 const LOCAL_KJV_VERSION_ID = LOCAL_KJV_VERSION.id
@@ -3865,7 +3866,7 @@ export default function YouVersionReaderTab({
                   entry.id === LOCAL_KJV_VERSION_ID
                     ? 'Public-domain KJV fallback'
                     : entry.id === LOCAL_NLT_VERSION_ID
-                      ? 'Via Tyndale NLT.TO API'
+                      ? 'Via API.Bible'
                       : undefined,
                 ),
               )}
@@ -3878,7 +3879,7 @@ export default function YouVersionReaderTab({
               entry.id === LOCAL_KJV_VERSION_ID
                 ? 'Public-domain KJV fallback'
                 : entry.id === LOCAL_NLT_VERSION_ID
-                  ? 'Via Tyndale NLT.TO API'
+                  ? 'Via API.Bible'
                   : undefined,
             ),
           )}
