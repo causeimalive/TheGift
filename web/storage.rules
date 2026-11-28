@@ -1,0 +1,17 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Memory photos. Storage rules can't consult Firestore, so friend-level
+    // ACLs aren't enforceable here — reads stay gated on sign-in and paths
+    // carry unguessable memory-id segments; the memory doc's audience is the
+    // real access list. Writes are owner-scoped, image/webp only, ≤2MB
+    // (client compresses to ≤1600px WebP before upload).
+    match /memories/{uid}/{memoryId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/webp');
+    }
+  }
+}

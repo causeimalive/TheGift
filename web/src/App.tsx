@@ -144,7 +144,7 @@ import {
   toggleHighlight,
 } from './storage'
 import { linkYouVersionToFirebase } from './youversionFirebaseBridge'
-import { getPublicMemories } from './cloudStorage'
+import { getSharedMemories } from './cloudStorage'
 import { auth } from './firebase'
 import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as NoteType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
 import type { Character } from './types'
@@ -3344,8 +3344,13 @@ function OldNetworkTab({
       return
     }
     const friendIds = new Set(friends.map((f) => f.userId))
+    const uid = getCurrentUserId()
+    if (!uid) {
+      setFriendMemories([])
+      return
+    }
     let cancelled = false
-    getPublicMemories()
+    getSharedMemories(uid)
       .then((memories) => {
         if (cancelled) return
         setFriendMemories(memories.filter((m) => friendIds.has(m.ownerUserId)))

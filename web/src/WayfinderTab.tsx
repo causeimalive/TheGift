@@ -32,14 +32,12 @@ import { useI18n } from './i18n'
 import { Bookmark, Character, Comment, Friend, GraphAnalysisSummary, Highlight, Memory, MemoryType, Note, PassageMatch, Place, PublicMemory, Reaction, ReactionType, ShareLevel, Verse } from './types'
 import { SCENE_PALETTE, type RgbTuple } from './relationshipGraph/palette'
 import {
-  deleteMemoryComment,
-  deleteMemoryReaction,
   getMemoryComments,
   getMemoryReactions,
-  getPublicMemories,
-  saveMemoryComment,
-  saveMemoryReaction,
+  getSharedMemories,
 } from './cloudStorage'
+import { pullDoc, pushDoc } from './syncOutbox'
+import { uploadMemoryPhoto } from './photoStorage'
 import { getCurrentUserId, getPins, togglePin, removePin, clearPins, type WayfinderPin } from './storage'
 
 type WayfinderTabProps = {
@@ -1105,6 +1103,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const [memoryMood, setMemoryMood] = useState('')
   const [memoryColor, setMemoryColor] = useState('')
   const [memoryShareLevel, setMemoryShareLevel] = useState<Memory['shareLevel']>('private')
+  const [memoryPhoto, setMemoryPhoto] = useState<File | null>(null)
+  const [memoryPhotoBusy, setMemoryPhotoBusy] = useState(false)
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null)
   const [filterType, setFilterType] = useState<MemoryType | 'all'>('all')
   const [filterTag, setFilterTag] = useState('')
@@ -1197,7 +1197,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return
     }
     const friendIds = new Set(friends.map((f) => f.userId))
-    getPublicMemories()
+    const uid = getCurrentUserId()
+    if (!uid) {
+      setFriendMemories([])
+      return
+    }
+    getSharedMemories(uid)
       .then((memories) => setFriendMemories(memories.filter((m) => friendIds.has(m.ownerUserId))))
       .catch(() => setFriendMemories([]))
   }, [friends])
@@ -3754,7 +3759,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const selectedMemory = useMemo(() => memories.find((m) => m.id === selectedMemoryId) ?? null, [memories, selectedMemoryId])
 
   const handleSaveMemory = () => {
-    if (!selectedVerse) return
+    if (!selectedVerse || memoryPhotoBusy) return
     const memory: Memory = {
       id: crypto.randomUUID(),
       verseId: selectedVerse.id,
@@ -3766,13 +3771,32 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       shareLevel: memoryShareLevel,
       createdAt: new Date().toISOString(),
     }
-    onSaveMemory(memory)
-    setMemoryBody('')
-    setMemoryTags('')
-    setMemoryMood('')
-    setMemoryColor('')
-    setMemoryShareLevel('private')
-    setShowMemoryForm(false)
+    const finish = () => {
+      onSaveMemory(memory)
+      setMemoryBody('')
+      setMemoryTags('')
+      setMemoryMood('')
+      setMemoryColor('')
+      setMemoryShareLevel('private')
+      setMemoryPhoto(null)
+      setShowMemoryForm(false)
+    }
+    // A picked photo rides the same memory doc once its URLs land — the
+    // upload needs a signed-in uid, otherwise the memory saves text-only.
+    const uid = getCurrentUserId()
+    if (memoryType === 'photo' && memoryPhoto && uid) {
+      setMemoryPhotoBusy(true)
+      uploadMemoryPhoto(uid, memory.id, memoryPhoto)
+        .then(({ photoUrl, photoThumbUrl }) => {
+          memory.photoUrl = photoUrl
+          memory.photoThumbUrl = photoThumbUrl
+          finish()
+        })
+        .catch(() => finish())
+        .finally(() => setMemoryPhotoBusy(false))
+      return
+    }
+    finish()
   }
 
   // Selected person — a sibling star-card docked in the right-side stack,
@@ -3989,6 +4013,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     <option key={type} value={type}>{MEMORY_TYPE_LABELS[type]}</option>
                   ))}
                 </select>
+                {memoryType === 'photo' && (
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setMemoryPhoto(e.target.files?.[0] ?? null)}
+                    style={{ padding: '0.35rem' }}
+                  />
+                )}
                 <textarea
                   placeholder="Write a thought, prayer, or note…"
                   value={memoryBody}
@@ -4022,8 +4054,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     <option key={level} value={level}>{SHARE_LEVEL_LABELS[level]}</option>
                   ))}
                 </select>
-                <button type="button" className="primary" onClick={handleSaveMemory}>
-                  Save memory
+                <button type="button" className="primary" onClick={handleSaveMemory} disabled={memoryPhotoBusy}>
+                  {memoryPhotoBusy ? 'Uploading photo…' : 'Save memory'}
                 </button>
               </div>
             )}
@@ -4090,6 +4122,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                 <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', opacity: 0.8 }}>
                   Share level: {SHARE_LEVEL_LABELS[selectedMemory.shareLevel ?? 'private']}
                 </p>
+                {selectedMemory.photoUrl && (
+                  <img
+                    src={selectedMemory.photoUrl}
+                    alt=""
+                    loading="lazy"
+                    style={{ display: 'block', maxWidth: '100%', borderRadius: '0.5rem', marginTop: '0.5rem' }}
+                  />
+                )}
                 {selectedMemory.body && <p style={{ margin: '0.5rem 0 0', fontSize: '0.9rem' }}>{selectedMemory.body}</p>}
                 {selectedMemory.mood && <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', opacity: 0.8 }}>Mood: {selectedMemory.mood}</p>}
                 {selectedMemory.color && (
@@ -4294,6 +4334,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                   return v ? `${v.bookName} ${v.chapter}:${v.verse}` : selectedPublicMemory.verseId
                 })()}
               </p>
+              {selectedPublicMemory.photoUrl && (
+                <img
+                  src={selectedPublicMemory.photoUrl}
+                  alt=""
+                  loading="lazy"
+                  style={{ display: 'block', maxWidth: '100%', borderRadius: '0.5rem', marginTop: '0.5rem' }}
+                />
+              )}
               {selectedPublicMemory.body && <p style={{ margin: '0.5rem 0 0', fontSize: '0.9rem' }}>{selectedPublicMemory.body}</p>}
               {selectedPublicMemory.tags && (selectedPublicMemory.tags ?? []).length > 0 && (
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: '0.5rem' }}>
@@ -4318,9 +4366,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                         if (!currentUserId) return
                         const existing = reactions.find((r) => r.userId === currentUserId)
                         if (existing && existing.type === type) {
-                          deleteMemoryReaction(selectedPublicMemory.id, currentUserId)
-                            .then(() => setReactions((prev) => prev.filter((r) => r.userId !== currentUserId)))
-                            .catch(() => {})
+                          pullDoc(['publicMemories', selectedPublicMemory.id, 'reactions', existing.id])
+                          setReactions((prev) => prev.filter((r) => r.userId !== currentUserId))
                         } else {
                           const reaction: Reaction = {
                             id: `${selectedPublicMemory.id}_${currentUserId}`,
@@ -4329,9 +4376,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                             type,
                             createdAt: new Date().toISOString(),
                           }
-                          saveMemoryReaction(selectedPublicMemory.id, reaction)
-                            .then(() => setReactions((prev) => [...prev.filter((r) => r.userId !== currentUserId), reaction]))
-                            .catch(() => {})
+                          pushDoc(['publicMemories', selectedPublicMemory.id, 'reactions', reaction.id], reaction)
+                          setReactions((prev) => [...prev.filter((r) => r.userId !== currentUserId), reaction])
                         }
                       }}
                       style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
@@ -4376,12 +4422,9 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                           body: commentBody.trim(),
                           createdAt: new Date().toISOString(),
                         }
-                        saveMemoryComment(selectedPublicMemory.id, comment)
-                          .then(() => {
-                            setComments((prev) => [comment, ...prev])
-                            setCommentBody('')
-                          })
-                          .catch(() => {})
+                        pushDoc(['publicMemories', selectedPublicMemory.id, 'comments', comment.id], comment)
+                        setComments((prev) => [comment, ...prev])
+                        setCommentBody('')
                       }}
                       style={{ padding: '0.35rem 0.75rem' }}
                     >

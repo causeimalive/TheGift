@@ -1,10 +1,5 @@
 import { auth } from './firebase'
-import {
-  deleteUserSermon,
-  deleteUserSermonSeries,
-  saveUserSermon,
-  saveUserSermonSeries,
-} from './cloudStorage'
+import { pullUserDoc, pushUserDoc } from './syncOutbox'
 
 // Sermons — messages forged in the Forge. Each sermon carries an ordered
 // scripture trail (the same verse-id sequence the Wayfinder draws as dust),
@@ -207,10 +202,10 @@ function pushSermonDiff(prev: Sermon[], next: Sermon[]) {
   const nextIds = new Set(next.map((s) => s.id))
   for (const s of next) {
     const p = prevById.get(s.id)
-    if (!p || p.updatedAt !== s.updatedAt) void saveUserSermon(uid, s).catch(() => {})
+    if (!p || p.updatedAt !== s.updatedAt) pushUserDoc(uid, 'sermons', s)
   }
   for (const s of prev) {
-    if (!nextIds.has(s.id)) void deleteUserSermon(uid, s.id).catch(() => {})
+    if (!nextIds.has(s.id)) pullUserDoc(uid, 'sermons', s.id)
   }
 }
 
@@ -221,10 +216,10 @@ function pushSeriesDiff(prev: SermonSeries[], next: SermonSeries[]) {
   const nextIds = new Set(next.map((s) => s.id))
   for (const s of next) {
     const p = prevById.get(s.id)
-    if (!p || p.updatedAt !== s.updatedAt) void saveUserSermonSeries(uid, s).catch(() => {})
+    if (!p || p.updatedAt !== s.updatedAt) pushUserDoc(uid, 'sermonSeries', s)
   }
   for (const s of prev) {
-    if (!nextIds.has(s.id)) void deleteUserSermonSeries(uid, s.id).catch(() => {})
+    if (!nextIds.has(s.id)) pullUserDoc(uid, 'sermonSeries', s.id)
   }
 }
 

@@ -1,5 +1,5 @@
 import { auth } from './firebase'
-import { deleteUserSavedPath, saveUserSavedPath } from './cloudStorage'
+import { pullUserDoc, pushUserDoc } from './syncOutbox'
 
 // Saved dust paths — user-authored trails through scripture, persisted
 // locally per user. Each becomes a playable journey in the Wayfinder and a
@@ -44,10 +44,10 @@ export function persistSavedPaths(userId: string | null | undefined, paths: Save
   for (const p of paths) {
     const old = prevById.get(p.id)
     if (!old || old.name !== p.name || old.verseIds.join(',') !== p.verseIds.join(',')) {
-      void saveUserSavedPath(uid, p).catch(() => {})
+      pushUserDoc(uid, 'savedPaths', p)
     }
   }
   for (const p of prev) {
-    if (!nextIds.has(p.id)) void deleteUserSavedPath(uid, p.id).catch(() => {})
+    if (!nextIds.has(p.id)) pullUserDoc(uid, 'savedPaths', p.id)
   }
 }

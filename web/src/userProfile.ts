@@ -1,4 +1,5 @@
-import { saveUserPinnedVersionIds as saveCloudPinnedVersionIds } from './cloudStorage'
+import { auth } from './firebase'
+import { pushUserDoc } from './syncOutbox'
 
 const ANONYMOUS_USER_ID = 'anonymous'
 
@@ -73,8 +74,12 @@ export function getPinnedVersionIds(userId: string | null | undefined): number[]
 export function setPinnedVersionIds(userId: string | null | undefined, value: number[]): void {
   const ids = Array.from(new Set(value.map((item) => Number(item)).filter((item) => Number.isFinite(item))))
   setUserPreference(userId, VERSION_PINNED_KEY, JSON.stringify(ids))
-  if (userId) {
-    void saveCloudPinnedVersionIds(userId, ids).catch(() => {})
+  // Cloud backup writes under the Firebase-auth uid (rules key on it) — the
+  // bare YouVersion id callers pass here is denied by rules. No session →
+  // no-op; the next sign-in merge carries the local list up.
+  const uid = auth.currentUser?.uid
+  if (uid) {
+    pushUserDoc(uid, 'profile', { id: 'settings', pinnedVersionIds: ids })
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(VERSION_PINNED_CHANGED_EVENT, { detail: ids }))

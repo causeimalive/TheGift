@@ -60,6 +60,9 @@ export type ShareLevel = 'private' | 'friends' | 'public'
 
 export interface PublicMemory extends Memory {
   ownerUserId: string
+  // Uids allowed to read this doc — owner + their friends at share time.
+  // The Firestore rule and the friends-feed query both key on this array.
+  audience?: string[]
 }
 
 export interface Memory {
@@ -71,6 +74,7 @@ export interface Memory {
   tags?: string[]
   mood?: string
   photoUrl?: string
+  photoThumbUrl?: string
   shareLevel: ShareLevel
   createdAt: string
   updatedAt?: string

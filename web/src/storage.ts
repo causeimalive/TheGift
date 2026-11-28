@@ -21,15 +21,6 @@ import {
   saveRecentSearchDB,
 } from './indexedStorage'
 import {
-  clearUserRecentSearches,
-  deleteUserBookmark,
-  deleteUserFriend,
-  deleteUserHighlight,
-  deleteUserMemory,
-  deleteUserNote,
-  deleteUserRecentSearch,
-  deletePublicMemory,
-  getPublicMemories,
   getUserBookmarks,
   getUserFriends,
   getUserHighlights,
@@ -40,14 +31,17 @@ import {
   getUserSavedPaths,
   getUserSermonSeries,
   getUserSermons,
-  savePublicMemory,
-  saveUserBookmark,
-  saveUserFriend,
-  saveUserHighlight,
-  saveUserMemory,
-  saveUserNote,
-  saveUserRecentSearch,
 } from './cloudStorage'
+import {
+  clearUserColl,
+  flushOutbox,
+  pullDoc,
+  pullStoragePaths,
+  pullUserDoc,
+  pushDoc,
+  pushUserDoc,
+} from './syncOutbox'
+import { memoryPhotoPaths } from './photoStorage'
 import { auth } from './firebase'
 import {
   loadSermons,
@@ -273,18 +267,17 @@ export async function syncUserData(userId: string) {
     setPinnedVersionIds(userId, mergedPinnedVersionIds)
   }
 
-  try {
-    await Promise.all([
-      Promise.all(mergedBookmarks.map((b) => saveUserBookmark(uid, b))),
-      Promise.all(mergedFriends.map((f) => saveUserFriend(uid, f))),
-      Promise.all(mergedHighlights.map((h) => saveUserHighlight(uid, h))),
-      Promise.all(mergedNotes.map((n) => saveUserNote(uid, n))),
-      Promise.all(mergedRecent.map((r) => saveUserRecentSearch(uid, r))),
-      Promise.all(mergedMemories.map((m) => saveUserMemory(uid, m))),
-    ])
-  } catch {
-    // Cloud write may fail for users without the right permissions; local data is already in sync.
-  }
+  // Merge push-back goes through the outbox so a mid-sync failure retries
+  // instead of vanishing — and shared memories re-publish their read
+  // audience (backfills the field on older docs, picks up friend changes).
+  for (const b of mergedBookmarks) pushUserDoc(uid, 'bookmarks', b)
+  for (const f of mergedFriends) pushUserDoc(uid, 'friends', f)
+  for (const h of mergedHighlights) pushUserDoc(uid, 'highlights', h)
+  for (const n of mergedNotes) pushUserDoc(uid, 'notes', n)
+  for (const r of mergedRecent) pushUserDoc(uid, 'recentSearches', r)
+  for (const m of mergedMemories) pushUserDoc(uid, 'memories', m)
+  reshareMemories(uid, mergedMemories)
+  void flushOutbox()
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('bible-study-storage-hydrated'))
@@ -318,7 +311,7 @@ export function importYouVersionHighlights(
   set(HIGHLIGHTS_KEY, next)
   for (const highlight of additions) {
     void saveHighlightDB(highlight).catch(() => {})
-    if (currentUserId) void saveUserHighlight(currentUserId, highlight).catch(() => {})
+    if (currentUserId) pushUserDoc(currentUserId, 'highlights', highlight)
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('bible-study-storage-hydrated'))
@@ -551,7 +544,7 @@ function migrateLegacyBookmarks() {
   setHighlights(normalizeHighlights([...additions, ...getHighlights()]))
   for (const highlight of additions) {
     void saveHighlightDB(highlight).catch(() => {})
-    if (currentUserId) void saveUserHighlight(currentUserId, highlight).catch(() => {})
+    if (currentUserId) pushUserDoc(currentUserId, 'highlights', highlight)
   }
   set(BOOKMARKS_KEY, [])
 }
@@ -617,7 +610,7 @@ export function saveHighlight(highlight: Highlight): Highlight {
   const next = [highlight, ...highlights.filter((h) => h.id !== highlight.id)]
   setHighlights(next)
   void saveHighlightDB(highlight).catch(() => {})
-  if (currentUserId) void saveUserHighlight(currentUserId, highlight).catch(() => {})
+  if (currentUserId) pushUserDoc(currentUserId, 'highlights', highlight)
   pushHighlightToYouVersion(highlight)
   return highlight
 }
@@ -626,7 +619,7 @@ export function deleteHighlight(id: string) {
   const removed = getHighlights().find((h) => h.id === id)
   setHighlights(getHighlights().filter((h) => h.id !== id))
   void deleteHighlightDB(id).catch(() => {})
-  if (currentUserId) void deleteUserHighlight(currentUserId, id).catch(() => {})
+  if (currentUserId) pullUserDoc(currentUserId, 'highlights', id)
   if (removed) removeHighlightFromYouVersion(removed)
 }
 
@@ -712,14 +705,14 @@ export function saveNote(verseId: string, body: string): Note {
   const next = [note, ...notes.filter((n) => n.verseId !== verseId)]
   set(NOTES_KEY, next)
   void saveNoteDB(note).catch(() => {})
-  if (currentUserId) void saveUserNote(currentUserId, note).catch(() => {})
+  if (currentUserId) pushUserDoc(currentUserId, 'notes', note)
   return note
 }
 
 export function deleteNote(id: string) {
   set(NOTES_KEY, getNotes().filter((n) => n.id !== id))
   void deleteNoteDB(id).catch(() => {})
-  if (currentUserId) void deleteUserNote(currentUserId, id).catch(() => {})
+  if (currentUserId) pullUserDoc(currentUserId, 'notes', id)
 }
 
 export function toggleBookmark(verseId: string, versionId?: string, versionAbbreviation?: string): boolean {
@@ -758,17 +751,32 @@ export function addRecentSearch(entry: { query: string; verseId: string; referen
   const next = [recent, ...existing.filter((item) => recentSearchKey(item) !== key)].slice(0, MAX_RECENT_SEARCHES)
   set(RECENT_SEARCHES_KEY, next)
   void saveRecentSearchDB(recent).catch(() => {})
-  if (currentUserId) void saveUserRecentSearch(currentUserId, recent).catch(() => {})
+  if (currentUserId) pushUserDoc(currentUserId, 'recentSearches', recent)
 }
 
 export function clearRecentSearches() {
   localStorage.removeItem(RECENT_SEARCHES_KEY)
   void clearRecentSearchesDB().catch(() => {})
-  if (currentUserId) void clearUserRecentSearches(currentUserId).catch(() => {})
+  if (currentUserId) clearUserColl(currentUserId, 'recentSearches')
 }
 
 export function getMemories(): Memory[] {
   return get<Memory>(MEMORIES_KEY)
+}
+
+// Shared memories carry their read audience (owner + current friends) on the
+// doc — the rules grant reads by `uid in audience`. Re-published on every
+// write, on friends-list changes, and on sync, so the audience catches adds,
+// removals, and backfills onto docs written before the field existed.
+function reshareMemories(uid: string, memories: Memory[]) {
+  const audience = [
+    uid,
+    ...getFriends().map((f) => f.userId).filter((id) => id !== uid),
+  ]
+  for (const m of memories) {
+    if (m.shareLevel === 'private') continue
+    pushDoc(['publicMemories', m.id], { ...m, ownerUserId: uid, audience })
+  }
 }
 
 export function saveMemory(memory: Memory): Memory[] {
@@ -780,23 +788,25 @@ export function saveMemory(memory: Memory): Memory[] {
   set(MEMORIES_KEY, next)
   if (currentUserId) {
     // Private memories back up to the account too — shareLevel only decides
-    // whether a copy also lands in the public feed.
-    void saveUserMemory(currentUserId, memory).catch(() => {})
-    if (memory.shareLevel === 'public') {
-      void savePublicMemory(currentUserId, { ...memory, ownerUserId: currentUserId }).catch(() => {})
+    // whether a copy also lands in the shared feed.
+    pushUserDoc(currentUserId, 'memories', memory)
+    if (memory.shareLevel === 'private') {
+      pullDoc(['publicMemories', memory.id])
     } else {
-      void deletePublicMemory(memory.id).catch(() => {})
+      reshareMemories(currentUserId, [memory])
     }
   }
   return next
 }
 
 export function deleteMemory(id: string): Memory[] {
+  const removed = getMemories().find((m) => m.id === id)
   const next = getMemories().filter((m) => m.id !== id)
   set(MEMORIES_KEY, next)
   if (currentUserId) {
-    void deleteUserMemory(currentUserId, id).catch(() => {})
-    void deletePublicMemory(id).catch(() => {})
+    pullUserDoc(currentUserId, 'memories', id)
+    pullDoc(['publicMemories', id])
+    if (removed?.photoUrl) pullStoragePaths(memoryPhotoPaths(currentUserId, id))
   }
   return next
 }
@@ -812,13 +822,21 @@ export function saveFriend(friend: Friend): Friend[] {
     ? friends.map((f) => (f.id === friend.id ? friend : f))
     : [friend, ...friends]
   set(FRIENDS_KEY, next)
-  if (currentUserId) void saveUserFriend(currentUserId, friend).catch(() => {})
+  if (currentUserId) {
+    pushUserDoc(currentUserId, 'friends', friend)
+    // The new friend gains read access to already-shared memories.
+    reshareMemories(currentUserId, getMemories())
+  }
   return next
 }
 
 export function deleteFriend(id: string): Friend[] {
   const next = getFriends().filter((f) => f.id !== id)
   set(FRIENDS_KEY, next)
-  if (currentUserId) void deleteUserFriend(currentUserId, id).catch(() => {})
+  if (currentUserId) {
+    pullUserDoc(currentUserId, 'friends', id)
+    // Dropping a friend revokes them — re-publish shared memories minus them.
+    reshareMemories(currentUserId, getMemories())
+  }
   return next
 }
