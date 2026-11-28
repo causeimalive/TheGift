@@ -1,19 +1,31 @@
-import { useMemo, type CSSProperties } from 'react'
-import { findVerse } from './bible'
+import { useMemo, useState, type CSSProperties } from 'react'
+import { findVerse, getAllVerses } from './bible'
 import { getAllCharacters } from './characters'
 import { GUIDED_JOURNEYS } from './guidedJourneys'
 import {
+  bookStopCounts,
   computeJourneyStops,
+  dayOfWeekCounts,
+  geoDistanceKm,
+  hourOfDayCounts,
   journeyDayStreak,
+  journeyMilestones,
   journeyWeeklyCounts,
+  kindCounts,
+  narrateJourney,
   onThisDayItems,
+  tagFrequencies,
   type JourneyStop,
 } from './journeyStops'
 import {
   ActivityBars,
+  BarChart,
+  CalendarHeatmap,
+  CanonAtlas,
   CoverageRing,
   GeoTrail,
   JourneySparkline,
+  KindDonut,
   MoodRibbon,
   TrailConstellation,
   KIND_COLORS,
@@ -121,6 +133,25 @@ export default function JourneyTab({
   const lastStop = stops.length > 0 ? stops[stops.length - 1] : null
   const hasGeo = useMemo(() => stops.some((s) => getPlacesForVerse(s.verse, 1).length > 0), [stops])
   const hasMood = useMemo(() => stops.some((s) => s.mood), [stops])
+  const [replayKey, setReplayKey] = useState(0)
+
+  const narration = useMemo(() => narrateJourney(stops), [stops])
+  const distanceKm = useMemo(() => (hasGeo ? geoDistanceKm(stops) : 0), [stops, hasGeo])
+  const milestones = useMemo(() => journeyMilestones(stops, memories, friends), [stops, memories, friends])
+  const earnedCount = milestones.filter((m) => m.earned).length
+  const dow = useMemo(() => dayOfWeekCounts(stops), [stops])
+  const hod = useMemo(() => hourOfDayCounts(stops), [stops])
+  const kinds = useMemo(() => kindCounts(bookmarks, highlights, notes, memories), [bookmarks, highlights, notes, memories])
+  const topTags = useMemo(() => tagFrequencies(memories).slice(0, 18), [memories])
+  const deepestBook = useMemo(() => [...bookStopCounts(stops).entries()].sort((a, b) => b[1] - a[1])[0], [stops])
+
+  // Suggested next stop: the verse after your last one in canonical order.
+  const nextStop = useMemo(() => {
+    if (!lastStop) return null
+    const all = getAllVerses()
+    const idx = all.findIndex((v) => v.id === lastStop.verse.id)
+    return idx >= 0 && idx < all.length - 1 ? all[idx + 1] : null
+  }, [lastStop])
 
   const onThisDay = useMemo(
     () => onThisDayItems(bookmarks, highlights, notes, memories),
@@ -232,6 +263,11 @@ export default function JourneyTab({
             </p>
           </div>
         )}
+        {lastStop && narration && (
+          <p style={{ margin: '0.75rem 0 0', fontSize: '0.85rem', opacity: 0.75, fontStyle: 'italic', borderTop: '1px solid var(--surface)', paddingTop: '0.6rem' }}>
+            {narration}
+          </p>
+        )}
       </section>
 
       {/* ── Stats strip ─────────────────────────────────────────────────── */}
@@ -265,9 +301,16 @@ export default function JourneyTab({
       {/* ── Trail constellation ─────────────────────────────────────────── */}
       {stops.length > 0 && (
         <section className="bubble-card" style={SEC}>
-          <h3 style={H3}>Your trail</h3>
-          <small style={{ opacity: 0.7 }}>Every star is a stop — click one to open it in the Reader.</small>
-          <TrailConstellation stops={stops} onOpenVerse={onOpenVerse} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <div>
+              <h3 style={H3}>Your trail</h3>
+              <small style={{ opacity: 0.7 }}>Every star is a stop — click one to open it in the Reader.</small>
+            </div>
+            <button type="button" className="secondary" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => setReplayKey((k) => k + 1)}>
+              Replay
+            </button>
+          </div>
+          <TrailConstellation key={replayKey} stops={stops} onOpenVerse={onOpenVerse} animate={replayKey > 0} />
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
             {Object.entries(KIND_COLORS).map(([k, c]) => (
               <span key={k} style={{ fontSize: '0.7rem', opacity: 0.75, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -276,6 +319,26 @@ export default function JourneyTab({
               </span>
             ))}
           </div>
+        </section>
+      )}
+
+      {/* ── Canon atlas ─────────────────────────────────────────────────── */}
+      {stops.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>The canon</h3>
+          <small style={{ opacity: 0.7 }}>
+            {stats.books} of 66 books walked{deepestBook ? ` — deepest in ${stops.find((s) => s.verse.book === deepestBook[0])?.verse.bookName ?? deepestBook[0]} (${deepestBook[1]} ${deepestBook[1] === 1 ? 'stop' : 'stops'})` : ''}. Click a lit book to revisit it.
+          </small>
+          <CanonAtlas stops={stops} onOpenVerse={onOpenVerse} />
+        </section>
+      )}
+
+      {/* ── Activity heatmap ─────────────────────────────────────────────── */}
+      {stops.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>Faithfulness</h3>
+          <small style={{ opacity: 0.7 }}>Your last six months of marks, day by day.</small>
+          <CalendarHeatmap stops={stops} />
         </section>
       )}
 
@@ -301,6 +364,69 @@ export default function JourneyTab({
         </section>
       )}
 
+      {/* ── Rhythm + marks by kind + distance ────────────────────────────── */}
+      {stops.length > 0 && (
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+          <div className="bubble-card" style={SEC}>
+            <h3 style={H3}>Rhythm</h3>
+            <small style={{ opacity: 0.7 }}>Days of the week</small>
+            <BarChart counts={dow} labels={['S', 'M', 'T', 'W', 'T', 'F', 'S']} />
+            <small style={{ opacity: 0.7 }}>Hours of the day</small>
+            <BarChart
+              counts={[
+                hod.slice(0, 6).reduce((a, b) => a + b, 0),
+                hod.slice(6, 12).reduce((a, b) => a + b, 0),
+                hod.slice(12, 18).reduce((a, b) => a + b, 0),
+                hod.slice(18, 24).reduce((a, b) => a + b, 0),
+              ]}
+              labels={['Night', 'Morning', 'Afternoon', 'Evening']}
+              color={KIND_COLORS.note}
+            />
+          </div>
+          <div className="bubble-card" style={SEC}>
+            <h3 style={H3}>Marks by kind</h3>
+            <div style={{ marginTop: '0.5rem' }}>
+              <KindDonut counts={kinds} />
+            </div>
+          </div>
+          {distanceKm > 0 && (
+            <div className="bubble-card" style={SEC}>
+              <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{distanceKm.toLocaleString()} km</div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>walked through scripture</div>
+              <small style={{ opacity: 0.7 }}>real distance between your stops' places</small>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── Milestones ───────────────────────────────────────────────────── */}
+      {stops.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <h3 style={H3}>Milestones</h3>
+            <small style={{ opacity: 0.7 }}>{earnedCount} of {milestones.length}</small>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem' }}>
+            {milestones.map((m) => (
+              <span
+                key={m.id}
+                title={m.earned ? `${m.label} — earned` : `${m.label} — ${m.detail}`}
+                style={{
+                  fontSize: '0.78rem',
+                  padding: '0.35rem 0.7rem',
+                  borderRadius: '0.6rem',
+                  background: m.earned ? 'var(--accent)' : 'var(--surface)',
+                  color: m.earned ? 'var(--bg)' : 'var(--text)',
+                  opacity: m.earned ? 1 : 0.5,
+                }}
+              >
+                {m.label}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* ── On this day ─────────────────────────────────────────────────── */}
       {onThisDay.length > 0 && (
         <section className="bubble-card" style={SEC}>
@@ -321,6 +447,47 @@ export default function JourneyTab({
               </button>
             ))}
           </div>
+        </section>
+      )}
+
+      {/* ── Themes: tag cloud ────────────────────────────────────────────── */}
+      {topTags.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>Themes</h3>
+          <small style={{ opacity: 0.7 }}>Tags from your memories, sized by how often they come up</small>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.6rem', alignItems: 'baseline' }}>
+            {topTags.map(({ tag, count }) => {
+              const max = topTags[0].count
+              return (
+                <span
+                  key={tag}
+                  style={{
+                    fontSize: `${0.75 + (count / max) * 0.65}rem`,
+                    color: 'var(--accent)',
+                    opacity: 0.55 + 0.45 * (count / max),
+                  }}
+                >
+                  {tag}
+                </span>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ── Next step ────────────────────────────────────────────────────── */}
+      {nextStop && (
+        <section className="bubble-card" style={{ ...SEC, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={SUB}>Next step</div>
+            <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+              {nextStop.bookName} {nextStop.chapter}:{nextStop.verse}
+            </span>
+            <small style={{ display: 'block', opacity: 0.7 }}>continues right where {lastStop?.verse.bookName} left off</small>
+          </div>
+          <button type="button" className="primary" onClick={() => onOpenVerse(nextStop.id)}>
+            Read it now
+          </button>
         </section>
       )}
 
