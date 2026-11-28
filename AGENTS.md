@@ -13,6 +13,15 @@ When a request involves Flutter, always ask whether it is for phone, web, window
 - The app loads the WILDCARD catalog (`language_ranges[]=*`, ~1,484 bibles), not the 20-entry English one — and it contains cross-language abbreviation collisions: **Thai "KJV" (175)** and **Luo "NLT" (2652, "New Luo Translation")**. Any abbreviation-based dedupe MUST be language-scoped (`lang:canonAbbr`) or those foreign entries evict the synthetic English KJV (-1)/NLT (-2) — this was the root cause of KJV/NLT missing from the Wayfinder sky and reader picker (2026-11-25).
 - API.Bible entitlements for AMP, TPT, NASB, and EASY are no longer the current bottleneck for the English probe; AMP, NASB 1995/2020, and EASY are already working.
 
+## Sync / sharing architecture (as of 2026-11-27)
+
+- **All cloud writes go through `src/syncOutbox.ts`** — a localStorage-persisted FIFO queue with retry. Never call `setDoc`/`deleteDoc` directly for user data; `cloudStorage.ts` is read-only now. Op kinds: `set`/`delete`/`clear` (Firestore) + `deleteStorage`. Ops dedupe by doc path (last write wins) and drop after 12 failed attempts.
+- **Sharing model:** `publicMemories` docs carry `audience: string[]` = owner uid + friend uids. Rules grant reads by `uid in audience` or `shareLevel == 'public'`; the friends feed is `where('audience','array-contains', uid)` — provable to the rules engine, no exists() calls. `reshareMemories()` in storage.ts republishes the audience on every memory save, friends-list change, and syncUserData (backfills old docs).
+- **`shareLevel: 'friends'` is real now** — friends-level docs live in `publicMemories` with audience = friends only. `'private'` docs are deleted from `publicMemories` (account backup still lands under `users/{uid}/memories`).
+- **Firebase Storage needs one-time provisioning**: console → Storage → Get Started on project `rootedinchrist-faith-2026`, then `npx firebase deploy --only storage:rules` from `web/` (storage.rules exists, not yet deployed). Photo uploads (`photoStorage.ts`, ≤1600px WebP + 400px thumb) will fail until then.
+- Storage rules can't read Firestore → memory photos are gated on sign-in only, keyed under `memories/{uid}/{memoryId}/` paths; the Firestore doc's audience is the real access list.
+- `ship_portal_to_production.ps1` deploys hosting only — rules deploy separately: `npx firebase deploy --only firestore:rules,storage:rules`.
+
 ## Paused work — ranked feature list (stashed 2026-11-25)
 
 After repeated regressions on the Study dock, all session work was reverted to
