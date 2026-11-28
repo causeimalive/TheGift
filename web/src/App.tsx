@@ -36,6 +36,7 @@ import {
   Library,
   Scale,
   GitBranch,
+  Footprints,
 } from 'lucide-react'
 import { GoogleMap, Marker, Polyline, useJsApiLoader } from '@react-google-maps/api'
 import MapMarkers from './MapMarkers'
@@ -115,6 +116,7 @@ const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
 // The three heavy tabs load on demand — reader (~2MB of code), sermons,
 // and the Wayfinder sky don't belong in the entry chunk.
 const WayfinderTab = lazy(() => import('./WayfinderTab'))
+const JourneyTab = lazy(() => import('./JourneyTab'))
 const SermonTab = lazy(() => import('./SermonTab'))
 const YouVersionReaderTab = lazy(() => import('./YouVersionReaderTab'))
 import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
@@ -213,7 +215,7 @@ import {
   hashString,
 } from './graphFactories'
 
-type Tab = 'search' | 'reader' | 'wayfinder' | 'map' | 'lexicon' | 'arcing' | 'forge'
+type Tab = 'search' | 'reader' | 'wayfinder' | 'journey' | 'map' | 'lexicon' | 'arcing' | 'forge'
 
 const USFM_BOOK_NORMALIZE: Record<string, string> = {
   genesis: 'Gen', exodus: 'Exod', leviticus: 'Lev', numbers: 'Num', deuteronomy: 'Deut',
@@ -327,6 +329,7 @@ const TAB_ZOOM_TABS: { id: Tab; label: string }[] = [
   { id: 'search', label: 'Search' },
   { id: 'reader', label: 'Reader' },
   { id: 'wayfinder', label: 'Wayfinder' },
+  { id: 'journey', label: 'Journey' },
   { id: 'forge', label: 'Forge' },
 ]
 const clampTabZoom = (n: number) => Math.min(Math.max(n, 0.8), 1.5)
@@ -1120,7 +1123,7 @@ export default function App() {
   )
   const [tab, setTabState] = useState<Tab>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('bible-study-tab') : null
-    return saved === 'reader' || saved === 'wayfinder' || saved === 'map' || saved === 'forge' || saved === 'lexicon' || saved === 'arcing' || saved === 'search' ? saved : 'search'
+    return saved === 'reader' || saved === 'wayfinder' || saved === 'journey' || saved === 'map' || saved === 'forge' || saved === 'lexicon' || saved === 'arcing' || saved === 'search' ? saved : 'search'
   })
   const setTab = (next: Tab) => {
     setTabState(next)
@@ -1398,6 +1401,30 @@ export default function App() {
       void syncUserData(yvUserId).catch(() => {})
     }
   }, [yvUserId])
+
+  const [friendMemories, setFriendMemories] = useState<PublicMemory[]>([])
+  useEffect(() => {
+    if (friends.length === 0) {
+      setFriendMemories([])
+      return
+    }
+    const friendIds = new Set(friends.map((f) => f.userId))
+    const uid = getCurrentUserId()
+    if (!uid) {
+      setFriendMemories([])
+      return
+    }
+    let cancelled = false
+    getSharedMemories(uid)
+      .then((mems) => {
+        if (cancelled) return
+        setFriendMemories(mems.filter((m) => friendIds.has(m.ownerUserId)))
+      })
+      .catch(() => setFriendMemories([]))
+    return () => {
+      cancelled = true
+    }
+  }, [friends])
 
   // Signing in with YouVersion alone never creates a Firebase Auth session,
   // so bookmarks/notes/recent searches for those users would otherwise only
@@ -1791,6 +1818,9 @@ export default function App() {
           <button className={`tab ${tab === 'wayfinder' ? 'active' : ''}`} onClick={() => setTab('wayfinder')}>
             <Share2 size={16} /> {t('wayfinder')}
           </button>
+          <button className={`tab ${tab === 'journey' ? 'active' : ''}`} onClick={() => setTab('journey')}>
+            <Footprints size={16} /> {t('journey')}
+          </button>
           <button className={`tab ${tab === 'map' ? 'active' : ''}`} onClick={() => setTab('map')}>
             <MapIcon size={16} /> {t('map')}
           </button>
@@ -2053,7 +2083,38 @@ export default function App() {
               onDeleteFriend={handleDeleteFriend}
               externalJourney={externalJourney}
               onAddToSermon={setSermonPickVerse}
+              onOpenJourney={() => setTab('journey')}
               theme={uiTheme}
+            />
+            </Suspense>
+          )}
+          {tab === 'journey' && (
+            <Suspense fallback={<div className="panel empty">Loading journey…</div>}>
+            <JourneyTab
+              memories={memories}
+              bookmarks={bookmarks}
+              highlights={highlights}
+              notes={notes}
+              friends={friends}
+              friendMemories={friendMemories}
+              userId={yvUserId}
+              onPlayJourney={(j) => {
+                setExternalJourney({ id: j.id, name: j.name, verseIds: j.verseIds })
+                setTab('wayfinder')
+              }}
+              onOpenVerse={(verseId) => openVerseInReader(verseId)}
+              onOpenPlaceOnMap={(placeId, placeName) => {
+                setQuery('')
+                setResults([])
+                setHeaderQuery(placeName ?? '')
+                setMapFocusPlace({ id: placeId, ts: Date.now() })
+                setTab('map')
+              }}
+              onOpenCharacter={(characterId) => {
+                setWayfinderTarget({ personId: characterId, ts: Date.now() })
+                setTab('wayfinder')
+              }}
+              onDeleteMemory={handleDeleteMemory}
             />
             </Suspense>
           )}

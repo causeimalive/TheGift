@@ -29,7 +29,7 @@ import type { BibleVersion } from '@youversion/platform-core'
 import { canonicalBookIndex } from './graphFactories'
 import type { NetworkEdge, NetworkNode } from './NetworkThreeScene'
 import { useI18n } from './i18n'
-import { Bookmark, Character, Comment, Friend, GraphAnalysisSummary, Highlight, Memory, MemoryType, Note, PassageMatch, Place, PublicMemory, Reaction, ReactionType, ShareLevel, Verse } from './types'
+import { Bookmark, Character, Comment, Friend, GraphAnalysisSummary, Highlight, Memory, MemoryType, Note, PassageMatch, Place, PublicMemory, Reaction, ReactionType, Verse } from './types'
 import { SCENE_PALETTE, type RgbTuple } from './relationshipGraph/palette'
 import {
   getMemoryComments,
@@ -37,6 +37,7 @@ import {
   getSharedMemories,
 } from './cloudStorage'
 import { pullDoc, pushDoc } from './syncOutbox'
+import { computeJourneyStops } from './journeyStops'
 import { uploadMemoryPhoto } from './photoStorage'
 import { getCurrentUserId, getPins, togglePin, removePin, clearPins, type WayfinderPin } from './storage'
 
@@ -57,6 +58,7 @@ type WayfinderTabProps = {
   onDeleteMemory: (id: string) => void
   onSaveFriend: (friend: Friend) => void
   onDeleteFriend: (id: string) => void
+  onOpenJourney?: () => void
   // A trail handed in from the Forge — merged into the journey list and
   // previewed on arrival, so a sermon's scripture can be walked live.
   externalJourney?: { id: string; name: string; verseIds: string[] } | null
@@ -1089,7 +1091,7 @@ function parseWayfinderDeepLink(): { book: string; chapter: number | null; verse
   }
 }
 
-export default function WayfinderTab({ memories, bookmarks, highlights, notes, friends, selectedVerse, onSelect, onOpenInReader, readerVersion, onVersionChange, userId, onOpenPlaceOnMap, onSaveMemory, onDeleteMemory, onSaveFriend, onDeleteFriend, externalJourney, onAddToSermon, navTarget, onToggleBookmark, onRemoveMarks, theme }: WayfinderTabProps) {
+export default function WayfinderTab({ memories, bookmarks, highlights, notes, friends, selectedVerse, onSelect, onOpenInReader, readerVersion, onVersionChange, userId, onOpenPlaceOnMap, onSaveMemory, onDeleteMemory, onSaveFriend, onDeleteFriend, onOpenJourney, externalJourney, onAddToSermon, navTarget, onToggleBookmark, onRemoveMarks, theme }: WayfinderTabProps) {
   const { t, language } = useI18n()
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1105,14 +1107,6 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const [memoryShareLevel, setMemoryShareLevel] = useState<Memory['shareLevel']>('private')
   const [memoryPhoto, setMemoryPhoto] = useState<File | null>(null)
   const [memoryPhotoBusy, setMemoryPhotoBusy] = useState(false)
-  const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null)
-  const [filterType, setFilterType] = useState<MemoryType | 'all'>('all')
-  const [filterTag, setFilterTag] = useState('')
-  const [filterMood, setFilterMood] = useState('')
-  const [filterBook, setFilterBook] = useState('')
-  const [filterFrom, setFilterFrom] = useState('')
-  const [filterTo, setFilterTo] = useState('')
-  const [filterShareLevel, setFilterShareLevel] = useState<ShareLevel | 'all'>('all')
   const [friendUserId, setFriendUserId] = useState('')
   const [friendDisplayName, setFriendDisplayName] = useState('')
   const [friendMemories, setFriendMemories] = useState<PublicMemory[]>([])
@@ -1276,32 +1270,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   // user has saved becomes a stop on their journey. One stop per verse
   // (deduped), sorted by earliest activity — this same list feeds the 3D
   // waypoint ring, the journey path, and the timeline scrubber.
-  const journeyStops = useMemo(() => {
-    type WaypointInfo = { at: number; kinds: Set<string>; mood?: string }
-    const byVerse = new Map<string, WaypointInfo>()
-    const add = (verseId: string | undefined, kind: string, at?: string) => {
-      if (!verseId) return
-      const t = at ? new Date(at).getTime() : Number.NaN
-      const stamp = Number.isFinite(t) ? t : Date.now()
-      const entry = byVerse.get(verseId) ?? { at: stamp, kinds: new Set<string>() }
-      entry.kinds.add(kind)
-      if (stamp < entry.at) entry.at = stamp
-      byVerse.set(verseId, entry)
-    }
-    for (const b of bookmarks) add(b.verseId, 'mark', b.createdAt)
-    for (const h of highlights) add(h.verseId, 'highlight', h.createdAt ?? h.updatedAt)
-    for (const n of notes) add(n.verseId, 'note', n.updatedAt)
-    for (const m of memories) {
-      add(m.verseId, m.type, m.createdAt)
-      const entry = m.verseId ? byVerse.get(m.verseId) : undefined
-      if (entry && m.mood) entry.mood = m.mood
-    }
-    return [...byVerse.entries()]
-      .map(([verseId, info]) => ({ verse: findVerse(verseId), info }))
-      .filter((e): e is { verse: Verse; info: WaypointInfo } => Boolean(e.verse))
-      .sort((a, b) => a.info.at - b.info.at)
-      .map((e) => ({ verse: e.verse, at: e.info.at, kinds: e.info.kinds, mood: e.info.mood }))
-  }, [bookmarks, highlights, notes, memories])
+  const journeyStops = useMemo(
+    () => computeJourneyStops(bookmarks, highlights, notes, memories),
+    [bookmarks, highlights, notes, memories],
+  )
 
 
   // ── Browse mode: version → book → chapter → verse drill-down ────────────
@@ -3724,39 +3696,10 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     [displayBrowseVersions, compareBaseId, pinnedIds, storyInCard, selectedId, selectedCharacter, stops, activeStopIndex, isPlaying, onSelect, onOpenPlaceOnMap, verseById, theme, emberStoryStops],
   )
 
-  const sortedMemories = useMemo(
-    () =>
-      [...memories]
-        .filter((m) => m.verseId)
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [memories],
+  const journeyBookCount = useMemo(
+    () => new Set(journeyStops.map((s) => s.verse.book)).size,
+    [journeyStops],
   )
-
-  const filteredMemories = useMemo(() => {
-    return sortedMemories.filter((m) => {
-      if (filterType !== 'all' && m.type !== filterType) return false
-      if (filterTag && !(m.tags ?? []).some((t) => t.toLowerCase().includes(filterTag.toLowerCase()))) return false
-      if (filterMood && !m.mood?.toLowerCase().includes(filterMood.toLowerCase())) return false
-      if (filterBook) {
-        const v = findVerse(m.verseId)
-        if (!v || !v.bookName.toLowerCase().includes(filterBook.toLowerCase())) return false
-      }
-      if (filterFrom) {
-        const d = new Date(m.createdAt)
-        if (d < new Date(filterFrom)) return false
-      }
-      if (filterTo) {
-        const d = new Date(m.createdAt)
-        const to = new Date(filterTo)
-        to.setHours(23, 59, 59, 999)
-        if (d > to) return false
-      }
-      if (filterShareLevel !== 'all' && m.shareLevel !== filterShareLevel) return false
-      return true
-    })
-  }, [sortedMemories, filterType, filterTag, filterMood, filterBook, filterFrom, filterTo, filterShareLevel])
-
-  const selectedMemory = useMemo(() => memories.find((m) => m.id === selectedMemoryId) ?? null, [memories, selectedMemoryId])
 
   const handleSaveMemory = () => {
     if (!selectedVerse || memoryPhotoBusy) return
@@ -3994,6 +3937,56 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
             </button>
             {openSection === 'journey' && (
             <>
+            {journeyStops.length === 0 ? (
+              <p style={{ fontSize: '0.88rem', opacity: 0.8 }}>
+                Your journey starts with your first mark — save a verse in the Reader and it becomes a stop on your trail.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0.65rem 0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+                    {journeyStops.length} {journeyStops.length === 1 ? 'stop' : 'stops'} · {journeyBookCount} {journeyBookCount === 1 ? 'book' : 'books'}
+                  </span>
+                  <small style={{ opacity: 0.7 }}>
+                    {new Date(journeyStops[0].at).toLocaleDateString()} → {new Date(journeyStops[journeyStops.length - 1].at).toLocaleDateString()}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    if (activeJourneyId === MARKS_JOURNEY_ID) {
+                      endJourney()
+                    } else {
+                      previewJourney(MARKS_JOURNEY_ID)
+                      goJourneyStop(0)
+                      setGuidedPlaying(true)
+                    }
+                  }}
+                >
+                  {activeJourneyId === MARKS_JOURNEY_ID ? 'Exit journey' : 'Walk my journey'}
+                </button>
+                <div className="bubble-list" style={{ maxHeight: 160, overflowY: 'auto' }}>
+                  {journeyStops.slice(-4).reverse().map((stop) => (
+                    <button
+                      key={`${stop.verse.id}-${stop.at}`}
+                      type="button"
+                      className="bubble-list-item"
+                      style={{ textAlign: 'left' }}
+                      onClick={() => warpToVerse(stop.verse)}
+                    >
+                      <span>{stop.verse.bookName} {stop.verse.chapter}:{stop.verse.verse}</span>
+                      <small>{new Date(stop.at).toLocaleDateString()} · {[...stop.kinds].slice(0, 3).join(' · ')}</small>
+                    </button>
+                  ))}
+                </div>
+                {onOpenJourney && (
+                  <button type="button" className="secondary" onClick={onOpenJourney}>
+                    Journey hub — friends' trails, figures &amp; memories
+                  </button>
+                )}
+              </div>
+            )}
             {!selectedVerse ? (
               <p style={{ fontSize: '0.88rem', opacity: 0.8 }}>Select a verse in the Reader to add a memory here.</p>
             ) : (
@@ -4059,148 +4052,6 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                 </button>
               </div>
             )}
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', margin: '0.5rem 0' }}>
-              <select value={filterType} onChange={(e) => setFilterType(e.target.value as MemoryType | 'all')} style={{ padding: '0.35rem' }}>
-                <option value="all">All types</option>
-                {(['note', 'prayer', 'highlight', 'photo', 'bookmark'] as MemoryType[]).map((type) => (
-                  <option key={type} value={type}>{MEMORY_TYPE_LABELS[type]}</option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder="Book…"
-                value={filterBook}
-                onChange={(e) => setFilterBook(e.target.value)}
-                style={{ padding: '0.35rem' }}
-              />
-              <input
-                type="text"
-                placeholder="Tag…"
-                value={filterTag}
-                onChange={(e) => setFilterTag(e.target.value)}
-                style={{ padding: '0.35rem' }}
-              />
-              <input
-                type="text"
-                placeholder="Mood…"
-                value={filterMood}
-                onChange={(e) => setFilterMood(e.target.value)}
-                style={{ padding: '0.35rem' }}
-              />
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input
-                  type="date"
-                  value={filterFrom}
-                  onChange={(e) => setFilterFrom(e.target.value)}
-                  style={{ padding: '0.35rem', flex: 1 }}
-                />
-                <input
-                  type="date"
-                  value={filterTo}
-                  onChange={(e) => setFilterTo(e.target.value)}
-                  style={{ padding: '0.35rem', flex: 1 }}
-                />
-              </div>
-              <select value={filterShareLevel} onChange={(e) => setFilterShareLevel(e.target.value as ShareLevel | 'all')} style={{ padding: '0.35rem' }}>
-                <option value="all">All share levels</option>
-                {(['private', 'friends', 'public'] as ShareLevel[]).map((level) => (
-                  <option key={level} value={level}>{SHARE_LEVEL_LABELS[level]}</option>
-                ))}
-              </select>
-            </div>
-
-            {selectedMemory && (
-              <div className="bubble-card" style={{ margin: '0.5rem 0', padding: '0.75rem', background: 'var(--surface)', borderRadius: '0.5rem' }}>
-                <h4 style={{ margin: 0 }}>{MEMORY_TYPE_LABELS[selectedMemory.type]} · {new Date(selectedMemory.createdAt).toLocaleString()}</h4>
-                <p style={{ margin: '0.25rem 0', fontSize: '0.85rem' }}>
-                  {(() => {
-                    const v = findVerse(selectedMemory.verseId)
-                    return v ? `${v.bookName} ${v.chapter}:${v.verse}` : selectedMemory.verseId
-                  })()}
-                </p>
-                <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', opacity: 0.8 }}>
-                  Share level: {SHARE_LEVEL_LABELS[selectedMemory.shareLevel ?? 'private']}
-                </p>
-                {selectedMemory.photoUrl && (
-                  <img
-                    src={selectedMemory.photoUrl}
-                    alt=""
-                    loading="lazy"
-                    style={{ display: 'block', maxWidth: '100%', borderRadius: '0.5rem', marginTop: '0.5rem' }}
-                  />
-                )}
-                {selectedMemory.body && <p style={{ margin: '0.5rem 0 0', fontSize: '0.9rem' }}>{selectedMemory.body}</p>}
-                {selectedMemory.mood && <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', opacity: 0.8 }}>Mood: {selectedMemory.mood}</p>}
-                {selectedMemory.color && (
-                  <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem' }}>
-                    Color: <span style={{ color: selectedMemory.color }}>{selectedMemory.color}</span>
-                  </p>
-                )}
-                {(selectedMemory.tags ?? []).length > 0 && (
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: '0.5rem' }}>
-                    {(selectedMemory.tags ?? []).map((tag) => (
-                      <span key={tag} style={{ fontSize: '0.75rem', padding: '0.1rem 0.35rem', borderRadius: '0.5rem', background: 'var(--bg)', color: 'var(--accent)' }}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-                  <button className="secondary" onClick={() => onSelect(selectedMemory.verseId)}>Open in Reader</button>
-                  <button className="secondary" onClick={() => onDeleteMemory(selectedMemory.id)}>Delete</button>
-                  <button className="secondary" onClick={() => setSelectedMemoryId(null)}>Close</button>
-                </div>
-              </div>
-            )}
-
-            <div className="bubble-list" style={{ maxHeight: 240, overflowY: 'auto' }}>
-              {filteredMemories.length === 0 && <div className="empty">No memories match.</div>}
-              {filteredMemories.map((memory) => {
-                const verse = findVerse(memory.verseId)
-                return (
-                  <div
-                    key={memory.id}
-                    className="bubble-list-item"
-                    onClick={() => setSelectedMemoryId(memory.id)}
-                    style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 4, cursor: 'pointer' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <button
-                        className="unstyled"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onSelect(memory.verseId)
-                        }}
-                        style={{ textAlign: 'left', color: 'var(--text)', fontSize: '0.9rem' }}
-                      >
-                        <span>{verse ? `${verse.bookName} ${verse.chapter}:${verse.verse}` : memory.verseId}</span>
-                        <small style={{ display: 'block', opacity: 0.7 }}>{new Date(memory.createdAt).toLocaleDateString()} · {MEMORY_TYPE_LABELS[memory.type]}</small>
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onDeleteMemory(memory.id)
-                        }}
-                        style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                    {memory.body && <p style={{ margin: 0, fontSize: '0.85rem', opacity: 0.9 }}>{memory.body}</p>}
-                    {memory.tags && memory.tags.length > 0 && (
-                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                        {memory.tags.map((tag) => (
-                          <span key={tag} style={{ fontSize: '0.75rem', padding: '0.1rem 0.35rem', borderRadius: '0.5rem', background: 'var(--surface)', color: 'var(--accent)' }}>{tag}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
             </>
             )}
           </div>
