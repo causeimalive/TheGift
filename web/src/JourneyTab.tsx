@@ -1,8 +1,23 @@
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import { findVerse } from './bible'
 import { getAllCharacters } from './characters'
 import { GUIDED_JOURNEYS } from './guidedJourneys'
-import { computeJourneyStops, type JourneyStop } from './journeyStops'
+import {
+  computeJourneyStops,
+  journeyDayStreak,
+  journeyWeeklyCounts,
+  onThisDayItems,
+  type JourneyStop,
+} from './journeyStops'
+import {
+  ActivityBars,
+  CoverageRing,
+  GeoTrail,
+  JourneySparkline,
+  MoodRibbon,
+  TrailConstellation,
+  KIND_COLORS,
+} from './journeyVisuals'
 import { loadSavedPaths } from './paths'
 import { getPlacesForVerse } from './places'
 import { Bookmark, Friend, Highlight, Memory, Note, PublicMemory, ShareLevel } from './types'
@@ -60,6 +75,17 @@ function monthLabel(key: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 }
 
+function relDays(at: number): string {
+  const days = Math.floor((Date.now() - at) / 86400000)
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  return `${days} days ago`
+}
+
+const SEC: CSSProperties = { padding: '1rem' }
+const H3: CSSProperties = { margin: 0 }
+const SUB: CSSProperties = { fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6 }
+
 export default function JourneyTab({
   memories,
   bookmarks,
@@ -87,8 +113,19 @@ export default function JourneyTab({
       memories: memories.length,
       first: stops[0]?.at,
       last: stops[stops.length - 1]?.at,
+      streak: journeyDayStreak(stops),
+      weekly: journeyWeeklyCounts(stops),
     }
   }, [stops, memories])
+
+  const lastStop = stops.length > 0 ? stops[stops.length - 1] : null
+  const hasGeo = useMemo(() => stops.some((s) => getPlacesForVerse(s.verse, 1).length > 0), [stops])
+  const hasMood = useMemo(() => stops.some((s) => s.mood), [stops])
+
+  const onThisDay = useMemo(
+    () => onThisDayItems(bookmarks, highlights, notes, memories),
+    [bookmarks, highlights, notes, memories],
+  )
 
   // Stop timeline, newest month first; stops within a month chronological.
   const timeline = useMemo(() => {
@@ -137,6 +174,7 @@ export default function JourneyTab({
 
   const characters = useMemo(() => getAllCharacters(), [])
 
+  const photoMemories = useMemo(() => memories.filter((m) => m.photoThumbUrl || m.photoUrl), [memories])
   const memoriesByNewest = useMemo(
     () =>
       memories
@@ -150,103 +188,204 @@ export default function JourneyTab({
     return v ? `${v.bookName} ${v.chapter}:${v.verse}` : verseId
   }
 
+  const walkMine = () =>
+    onPlayJourney({ id: 'my-journey', name: 'My Journey', verseIds: stops.map((s) => s.verse.id) })
+
   return (
     <div
       className="journey-hub"
       style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem', maxWidth: 860, margin: '0 auto', width: '100%', overflowY: 'auto' }}
     >
-      {/* ── Your journey ─────────────────────────────────────────────── */}
-      <section className="bubble-card" style={{ padding: '1rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h3 style={{ margin: 0 }}>Your journey</h3>
-          <small style={{ opacity: 0.7 }}>
-            {stats.stops} {stats.stops === 1 ? 'stop' : 'stops'} · {stats.books} {stats.books === 1 ? 'book' : 'books'} · {stats.memories} {stats.memories === 1 ? 'memory' : 'memories'}
-            {stats.first && stats.last
-              ? ` · ${new Date(stats.first).toLocaleDateString()} → ${new Date(stats.last).toLocaleDateString()}`
-              : ''}
-          </small>
-        </div>
-        {stops.length === 0 ? (
-          <p style={{ opacity: 0.8, fontSize: '0.9rem' }}>
-            Your journey starts with your first mark — save a verse in the Reader and it becomes a
-            stop on your trail.
-          </p>
-        ) : (
-          <button
-            type="button"
-            className="primary"
-            style={{ marginTop: '0.75rem' }}
-            onClick={() =>
-              onPlayJourney({
-                id: 'my-journey',
-                name: 'My Journey',
-                verseIds: stops.map((s) => s.verse.id),
-              })
-            }
-          >
-            Walk my journey in the Wayfinder
-          </button>
-        )}
-
-        {timeline.map(([key, group]) => (
-          <div key={key} style={{ marginTop: '1rem' }}>
-            <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6 }}>
-              {monthLabel(key)}
+      {/* ── Hero: continue your walk ────────────────────────────────────── */}
+      <section className="bubble-card" style={{ ...SEC, background: 'linear-gradient(135deg, var(--surface), transparent)' }}>
+        {lastStop ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={SUB}>Where you left off · {relDays(lastStop.at)}</div>
+              <button
+                type="button"
+                className="unstyled"
+                style={{ color: 'var(--text)', fontSize: '1.15rem', fontWeight: 700, textAlign: 'left', marginTop: '0.25rem' }}
+                onClick={() => onOpenVerse(lastStop.verse.id)}
+              >
+                {lastStop.verse.bookName} {lastStop.verse.chapter}:{lastStop.verse.verse}
+              </button>
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.88rem', opacity: 0.8, fontStyle: 'italic' }}>
+                “{lastStop.verse.text.length > 140 ? `${lastStop.verse.text.slice(0, 140)}…` : lastStop.verse.text}”
+              </p>
             </div>
-            {group.map((stop) => {
-              const places = getPlacesForVerse(stop.verse, 1)
-              return (
-                <div
-                  key={`${stop.verse.id}-${stop.at}`}
-                  className="bubble-list-item"
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem', cursor: 'default' }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <button
-                      type="button"
-                      className="unstyled"
-                      style={{ color: 'var(--text)', fontSize: '0.9rem', textAlign: 'left' }}
-                      title="Open in the Reader"
-                      onClick={() => onOpenVerse(stop.verse.id)}
-                    >
-                      {stop.verse.bookName} {stop.verse.chapter}:{stop.verse.verse}
-                    </button>
-                    <small style={{ display: 'block', opacity: 0.7 }}>
-                      {new Date(stop.at).toLocaleDateString()}
-                      {stop.mood ? ` · ${stop.mood}` : ''}
-                    </small>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
-                    {sortedKinds(stop.kinds).map((k) => (
-                      <span
-                        key={k}
-                        style={{ fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '0.5rem', background: 'var(--surface)', color: 'var(--accent)' }}
-                      >
-                        {KIND_LABELS[k] ?? k}
-                      </span>
-                    ))}
-                    {places[0] && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
-                        title={`See ${places[0].name} on the map`}
-                        onClick={() => onOpenPlaceOnMap(places[0].id, places[0].name)}
-                      >
-                        Map
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', alignItems: 'stretch' }}>
+              <button type="button" className="primary" onClick={walkMine}>
+                Walk my journey
+              </button>
+              <small style={{ opacity: 0.7, textAlign: 'center' }}>
+                {stats.stops} {stats.stops === 1 ? 'stop' : 'stops'} · {stats.books} {stats.books === 1 ? 'book' : 'books'}
+              </small>
+            </div>
           </div>
-        ))}
+        ) : (
+          <div>
+            <h3 style={H3}>Your journey starts here</h3>
+            <p style={{ opacity: 0.8, fontSize: '0.9rem', margin: '0.5rem 0 0' }}>
+              Save a verse in the Reader — a bookmark, highlight, note, or memory — and it becomes
+              the first star on your trail.
+            </p>
+          </div>
+        )}
       </section>
 
-      {/* ── Friends' journeys ────────────────────────────────────────── */}
-      <section className="bubble-card" style={{ padding: '1rem' }}>
-        <h3 style={{ margin: 0 }}>Friends' journeys</h3>
+      {/* ── Stats strip ─────────────────────────────────────────────────── */}
+      {stops.length > 0 && (
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem' }}>
+          <div className="bubble-card" style={{ ...SEC, display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <CoverageRing touched={stats.books} />
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Books walked</div>
+              <small style={{ opacity: 0.7 }}>of the 66-book canon</small>
+            </div>
+          </div>
+          <div className="bubble-card" style={SEC}>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{stats.streak}</div>
+            <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>day streak</div>
+            <small style={{ opacity: 0.7 }}>days with a mark</small>
+          </div>
+          <div className="bubble-card" style={SEC}>
+            <ActivityBars counts={stats.weekly} />
+          </div>
+          <div className="bubble-card" style={SEC}>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{stats.memories}</div>
+            <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>memories kept</div>
+            <small style={{ opacity: 0.7 }}>
+              {stats.first && stats.last ? `${new Date(stats.first).toLocaleDateString()} → ${new Date(stats.last).toLocaleDateString()}` : ''}
+            </small>
+          </div>
+        </section>
+      )}
+
+      {/* ── Trail constellation ─────────────────────────────────────────── */}
+      {stops.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>Your trail</h3>
+          <small style={{ opacity: 0.7 }}>Every star is a stop — click one to open it in the Reader.</small>
+          <TrailConstellation stops={stops} onOpenVerse={onOpenVerse} />
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
+            {Object.entries(KIND_COLORS).map(([k, c]) => (
+              <span key={k} style={{ fontSize: '0.7rem', opacity: 0.75, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: c, display: 'inline-block' }} />
+                {KIND_LABELS[k] ?? k}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Geography + mood weather ────────────────────────────────────── */}
+      {(hasGeo || hasMood) && (
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.75rem' }}>
+          {hasGeo && (
+            <div className="bubble-card" style={SEC}>
+              <h3 style={H3}>Across the map</h3>
+              <small style={{ opacity: 0.7 }}>Where your stops happened</small>
+              <div style={{ marginTop: '0.5rem' }}>
+                <GeoTrail stops={stops} onOpenPlace={(id, name) => onOpenPlaceOnMap(id, name)} />
+              </div>
+            </div>
+          )}
+          {hasMood && (
+            <div className="bubble-card" style={SEC}>
+              <h3 style={H3}>Mood weather</h3>
+              <small style={{ opacity: 0.7 }}>How the journey has felt, in order</small>
+              <MoodRibbon stops={stops} />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── On this day ─────────────────────────────────────────────────── */}
+      {onThisDay.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>On this day</h3>
+          <div className="bubble-list" style={{ marginTop: '0.5rem' }}>
+            {onThisDay.map((item, i) => (
+              <button
+                key={`${item.verseId}-${i}`}
+                type="button"
+                className="bubble-list-item"
+                style={{ textAlign: 'left' }}
+                onClick={() => onOpenVerse(item.verseId)}
+              >
+                <span>{refOf(item.verseId)}</span>
+                <small>
+                  {KIND_LABELS[item.kind] ?? item.kind} · {item.yearsAgo} {item.yearsAgo === 1 ? 'year' : 'years'} ago today
+                </small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Timeline ────────────────────────────────────────────────────── */}
+      {timeline.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>Timeline</h3>
+          {timeline.map(([key, group]) => (
+            <div key={key} style={{ marginTop: '1rem' }}>
+              <div style={SUB}>{monthLabel(key)}</div>
+              {group.map((stop) => {
+                const places = getPlacesForVerse(stop.verse, 1)
+                return (
+                  <div
+                    key={`${stop.verse.id}-${stop.at}`}
+                    className="bubble-list-item"
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem', cursor: 'default' }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <button
+                        type="button"
+                        className="unstyled"
+                        style={{ color: 'var(--text)', fontSize: '0.9rem', textAlign: 'left' }}
+                        title="Open in the Reader"
+                        onClick={() => onOpenVerse(stop.verse.id)}
+                      >
+                        {stop.verse.bookName} {stop.verse.chapter}:{stop.verse.verse}
+                      </button>
+                      <small style={{ display: 'block', opacity: 0.7 }}>
+                        {new Date(stop.at).toLocaleDateString()}
+                        {stop.mood ? ` · ${stop.mood}` : ''}
+                      </small>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
+                      {sortedKinds(stop.kinds).map((k) => (
+                        <span
+                          key={k}
+                          style={{ fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '0.5rem', background: 'var(--surface)', color: 'var(--accent)' }}
+                        >
+                          {KIND_LABELS[k] ?? k}
+                        </span>
+                      ))}
+                      {places[0] && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
+                          title={`See ${places[0].name} on the map`}
+                          onClick={() => onOpenPlaceOnMap(places[0].id, places[0].name)}
+                        >
+                          Map
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* ── Friends' journeys ────────────────────────────────────────────── */}
+      <section className="bubble-card" style={SEC}>
+        <h3 style={H3}>Friends' journeys</h3>
         {friendJourneys.length === 0 ? (
           <p style={{ opacity: 0.8, fontSize: '0.9rem' }}>
             {friends.length === 0
@@ -256,36 +395,35 @@ export default function JourneyTab({
         ) : (
           <div className="bubble-list" style={{ marginTop: '0.5rem' }}>
             {friendJourneys.map((j) => (
-              <div key={j.ownerUserId} className="bubble-list-item" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'default' }}>
-                <div>
+              <button
+                key={j.ownerUserId}
+                type="button"
+                className="bubble-list-item"
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', textAlign: 'left' }}
+                onClick={() =>
+                  onPlayJourney({ id: `friend-${j.ownerUserId}`, name: `${j.name}'s journey`, verseIds: j.verseIds })
+                }
+              >
+                <div style={{ minWidth: 0 }}>
                   <span style={{ fontSize: '0.9rem' }}>{j.name}</span>
-                  <small style={{ display: 'block', opacity: 0.7 }}>{j.count} shared {j.count === 1 ? 'stop' : 'stops'}</small>
+                  <small style={{ display: 'block', opacity: 0.7 }}>
+                    {j.count} shared {j.count === 1 ? 'stop' : 'stops'} — walk their trail
+                  </small>
                 </div>
-                <button
-                  type="button"
-                  className="secondary"
-                  style={{ padding: '0.3rem 0.7rem', fontSize: '0.8rem' }}
-                  onClick={() =>
-                    onPlayJourney({ id: `friend-${j.ownerUserId}`, name: `${j.name}'s journey`, verseIds: j.verseIds })
-                  }
-                >
-                  Walk their trail
-                </button>
-              </div>
+                <JourneySparkline verseIds={j.verseIds} />
+              </button>
             ))}
           </div>
         )}
       </section>
 
-      {/* ── Biblical journeys ────────────────────────────────────────── */}
-      <section className="bubble-card" style={{ padding: '1rem' }}>
-        <h3 style={{ margin: 0 }}>Biblical journeys</h3>
+      {/* ── Biblical journeys ────────────────────────────────────────────── */}
+      <section className="bubble-card" style={SEC}>
+        <h3 style={H3}>Biblical journeys</h3>
 
         {characters.length > 0 && (
           <>
-            <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6, marginTop: '0.75rem' }}>
-              People — follow their path
-            </div>
+            <div style={{ ...SUB, marginTop: '0.75rem' }}>People — follow their path</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.4rem' }}>
               {characters.map((c) => (
                 <button
@@ -304,57 +442,60 @@ export default function JourneyTab({
           </>
         )}
 
-        <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6, marginTop: '0.75rem' }}>
-          Story arcs — threads across the canon
-        </div>
+        <div style={{ ...SUB, marginTop: '0.75rem' }}>Story arcs — threads across the canon</div>
         <div className="bubble-list" style={{ marginTop: '0.4rem' }}>
           {guided.arcs.map((j) => (
             <button
               key={j.id}
               type="button"
               className="bubble-list-item"
-              style={{ textAlign: 'left' }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', textAlign: 'left' }}
               onClick={() => onPlayJourney({ id: j.id, name: j.name, verseIds: j.stops.map((s) => s.verseId) })}
             >
-              <span>{j.name}</span>
-              <small>{j.stops.length} stops · {bookCount(j.stops.map((s) => s.verseId))} books — {j.description}</small>
+              <div style={{ minWidth: 0 }}>
+                <span>{j.name}</span>
+                <small style={{ display: 'block', opacity: 0.7 }}>{j.stops.length} stops · {bookCount(j.stops.map((s) => s.verseId))} books — {j.description}</small>
+              </div>
+              <JourneySparkline verseIds={j.stops.map((s) => s.verseId)} />
             </button>
           ))}
         </div>
-        <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6, marginTop: '0.75rem' }}>
-          Book tours — inside one book
-        </div>
+        <div style={{ ...SUB, marginTop: '0.75rem' }}>Book tours — inside one book</div>
         <div className="bubble-list" style={{ marginTop: '0.4rem' }}>
           {guided.tours.map((j) => (
             <button
               key={j.id}
               type="button"
               className="bubble-list-item"
-              style={{ textAlign: 'left' }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', textAlign: 'left' }}
               onClick={() => onPlayJourney({ id: j.id, name: j.name, verseIds: j.stops.map((s) => s.verseId) })}
             >
-              <span>{j.name}</span>
-              <small>{j.stops.length} stops — {j.description}</small>
+              <div style={{ minWidth: 0 }}>
+                <span>{j.name}</span>
+                <small style={{ display: 'block', opacity: 0.7 }}>{j.stops.length} stops — {j.description}</small>
+              </div>
+              <JourneySparkline verseIds={j.stops.map((s) => s.verseId)} />
             </button>
           ))}
         </div>
 
         {savedJourneys.length > 0 && (
           <>
-            <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.6, marginTop: '0.75rem' }}>
-              My saved paths
-            </div>
+            <div style={{ ...SUB, marginTop: '0.75rem' }}>My saved paths</div>
             <div className="bubble-list" style={{ marginTop: '0.4rem' }}>
               {savedJourneys.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className="bubble-list-item"
-                  style={{ textAlign: 'left' }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', textAlign: 'left' }}
                   onClick={() => onPlayJourney({ id: `path-${p.id}`, name: p.name, verseIds: p.verseIds })}
                 >
-                  <span>{p.name}</span>
-                  <small>{p.verseIds.length} stops — your path</small>
+                  <div style={{ minWidth: 0 }}>
+                    <span>{p.name}</span>
+                    <small style={{ display: 'block', opacity: 0.7 }}>{p.verseIds.length} stops — your path</small>
+                  </div>
+                  <JourneySparkline verseIds={p.verseIds} />
                 </button>
               ))}
             </div>
@@ -362,9 +503,44 @@ export default function JourneyTab({
         )}
       </section>
 
-      {/* ── Memories ─────────────────────────────────────────────────── */}
-      <section className="bubble-card" style={{ padding: '1rem' }}>
-        <h3 style={{ margin: 0 }}>Memories</h3>
+      {/* ── Photo gallery ────────────────────────────────────────────────── */}
+      {photoMemories.length > 0 && (
+        <section className="bubble-card" style={SEC}>
+          <h3 style={H3}>Captured moments</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '0.5rem', marginTop: '0.5rem' }}>
+            {photoMemories.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className="unstyled"
+                style={{ position: 'relative', padding: 0, borderRadius: '0.5rem', overflow: 'hidden', aspectRatio: '1', cursor: 'pointer' }}
+                title={refOf(m.verseId)}
+                onClick={() => onOpenVerse(m.verseId)}
+              >
+                <img
+                  src={m.photoThumbUrl ?? m.photoUrl}
+                  alt={m.body ?? ''}
+                  loading="lazy"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+                <span
+                  style={{
+                    position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0.2rem 0.4rem',
+                    fontSize: '0.65rem', color: '#fff', textAlign: 'left',
+                    background: 'linear-gradient(transparent, rgba(0,0,0,0.65))',
+                  }}
+                >
+                  {refOf(m.verseId)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Memories ─────────────────────────────────────────────────────── */}
+      <section className="bubble-card" style={SEC}>
+        <h3 style={H3}>Memories</h3>
         {memoriesByNewest.length === 0 ? (
           <p style={{ opacity: 0.8, fontSize: '0.9rem' }}>
             No memories yet — create one from a verse in the Wayfinder (My Journey → Add memory).
