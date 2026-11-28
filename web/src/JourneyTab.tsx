@@ -234,7 +234,7 @@ export default function JourneyTab({
   return (
     <div
       className="journey-hub"
-      style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem', maxWidth: 1240, margin: '0 auto', width: '100%', overflowY: 'auto' }}
+      style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem 1.25rem', width: '100%', overflowY: 'auto' }}
     >
       {/* ── Section nav ─────────────────────────────────────────────────── */}
       {stops.length > 0 && (

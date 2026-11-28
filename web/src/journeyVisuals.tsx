@@ -217,7 +217,7 @@ export function GeoTrail({ stops, onOpenPlace }: { stops: JourneyStop[]; onOpenP
 
   if (points.dots.length === 0) return null
   return (
-    <svg width="100%" viewBox="0 0 320 180" role="img" aria-label="Your stops across the biblical world" style={{ maxWidth: 560, display: 'block' }}>
+    <svg width="100%" viewBox="0 0 320 180" role="img" aria-label="Your stops across the biblical world" style={{ display: 'block' }}>
       {[0.25, 0.5, 0.75].map((f) => (
         <g key={f} stroke="var(--text)" opacity="0.08">
           <line x1={10 + 300 * f} y1="10" x2={10 + 300 * f} y2="170" />
