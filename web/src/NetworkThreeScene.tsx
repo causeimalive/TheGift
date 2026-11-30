@@ -291,6 +291,82 @@ function getGeometryDetail(quality: Quality): number {
   return quality === 'low' ? 0 : quality === 'medium' ? 1 : 2
 }
 
+// One-shot WebGL probe: availability plus whether the GPU is a software
+// rasterizer (SwiftShader/llvmpipe/ANGLE "basic"). Software-GL machines
+// can run the scene but only at the low tier — starting them at 'high'
+// means seconds of jank before the governor catches up, and on some
+// drivers produces artifact renders instead of a clean scene.
+type WebGLProbe = { ok: boolean; software: boolean }
+let webglProbeCache: WebGLProbe | null = null
+function probeWebGL(): WebGLProbe {
+  if (webglProbeCache) return webglProbeCache
+  try {
+    const c = document.createElement('canvas')
+    const gl = c.getContext('webgl2') || c.getContext('webgl')
+    if (!gl) return (webglProbeCache = { ok: false, software: false })
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''
+    webglProbeCache = { ok: true, software: /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(renderer) }
+    return webglProbeCache
+  } catch {
+    return (webglProbeCache = { ok: false, software: false })
+  }
+}
+
+// No-WebGL / context-failure path: the same node field rendered as plain
+// DOM dots under an orthographic fit — stars stay tappable so a GPU-less
+// device keeps the whole Wayfinder browse loop instead of a blank sky.
+function DomSkyFallback({
+  nodes,
+  theme,
+  onSelect,
+}: {
+  nodes: NetworkNode[]
+  theme: 'dark' | 'light'
+  onSelect: (id: string | null) => void
+}) {
+  const visible = useMemo(() => nodes.filter((n) => !n.hidden && !n.muted), [nodes])
+  const bounds = useMemo(() => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const n of visible) {
+      minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
+      minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
+    }
+    return { minX, maxX, minY, maxY }
+  }, [visible])
+  const dark = theme !== 'light'
+  return (
+    <div style={{ position: 'absolute', inset: 0 }}>
+      {visible.map((n) => {
+        const left = bounds.maxX > bounds.minX ? ((n.x - bounds.minX) / (bounds.maxX - bounds.minX)) * 92 + 4 : 50
+        const top = bounds.maxY > bounds.minY ? (1 - (n.y - bounds.minY) / (bounds.maxY - bounds.minY)) * 92 + 4 : 50
+        return (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => onSelect(n.id)}
+            title={n.detail || n.label}
+            aria-label={n.detail || n.label || 'star'}
+            style={{
+              position: 'absolute',
+              left: `${left}%`,
+              top: `${top}%`,
+              width: 10,
+              height: 10,
+              borderRadius: '50%',
+              border: 'none',
+              padding: 0,
+              transform: 'translate(-50%, -50%)',
+              background: n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b',
+              cursor: 'pointer',
+            }}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function getMaxLabelsForQuality(quality: Quality): number {
   return quality === 'low' ? 6 : quality === 'medium' ? 12 : 18
 }
@@ -4636,7 +4712,19 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 820),
     [],
   )
-  const [quality, setQuality] = useState<Quality>(coarseDevice ? 'low' : 'high')
+  // Low-spec desktops never hit the coarse heuristic — probe the actual GPU.
+  // Software rasterizers (SwiftShader/llvmpipe/ANGLE basic) go straight to
+  // 'low'; thin CPU/RAM hints start at 'medium'. No WebGL at all drops to
+  // the DOM fallback below.
+  const glProbe = useMemo(() => probeWebGL(), [])
+  const initialQuality = useMemo<Quality>(() => {
+    if (!glProbe.ok || glProbe.software || coarseDevice) return 'low'
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? 8 : 8
+    const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
+    if (cores <= 4 || memory <= 4) return 'medium'
+    return 'high'
+  }, [coarseDevice, glProbe])
+  const [quality, setQuality] = useState<Quality>(initialQuality)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [zoomTier, setZoomTier] = useState<ZoomTier>('far')
   const [revealed, setRevealed] = useState(false)
@@ -4836,11 +4924,15 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       className={`network-three-scene-shell ${theme}`}
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, background: `rgb(${cr * 255}, ${cg * 255}, ${cb * 255})` }}
     >
+      {!glProbe.ok ? (
+        <DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} />
+      ) : (
       <Canvas
         camera={{ fov: 60, near: 1, far: 4000, position: [props.focus.x, props.focus.y, props.focus.z + 180] }}
         style={{ width: '100%', height: '100%' }}
-        gl={{ antialias: !coarseDevice, alpha: false }}
+        gl={{ antialias: quality !== 'low', alpha: false, powerPreference: quality === 'low' ? 'low-power' : 'default' }}
         dpr={quality === 'low' ? 1 : [1, 1.5]}
+        fallback={<DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} />}
       >
         <SceneContent
           {...props}
@@ -4855,11 +4947,12 @@ function Network3DScene(props: NetworkThreeSceneProps) {
           cometMode={cometMode}
           trailSpeed={trailSpeed}
         />
-        <LODController onQuality={setQuality} initial={coarseDevice ? 'low' : 'high'} />
+        <LODController onQuality={setQuality} initial={initialQuality} />
         {ambient && ambient.type !== 'whisper' && (
           <AmbientScene event={ambient} theme={theme} onDone={ambientDone} />
         )}
       </Canvas>
+      )}
       {diveAt > 0 && <div key={diveAt} className={`wayfinder-dive ${theme}`} aria-hidden />}
       {ambient?.type === 'whisper' && ambient.node.verse && (
         <button
