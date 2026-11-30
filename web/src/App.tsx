@@ -2369,6 +2369,15 @@ export default function App() {
                                   <small>{code} · {total}×{morph && <> · <em className="lemma-morph-tag">{morph.code}</em></>}</small>
                                 </span>
                               </button>
+                              <button
+                                type="button"
+                                className="secondary"
+                                style={{ padding: '0.15rem 0.5rem', fontSize: '0.7rem', marginLeft: '0.4rem' }}
+                                title="Open in the dictionary"
+                                onClick={() => { setHeaderQuery(code); setTab('lexicon') }}
+                              >
+                                Dict →
+                              </button>
                               {open && (
                                 <div className="lemma-body">
                                   {morph && (

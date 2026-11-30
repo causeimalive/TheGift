@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { findVerse, getVersesWithWord, lookupLexicon, searchLexicon } from './bible'
-import { getLemmaVerses, lemmaTopBooks, lemmaTotal, searchLemmas } from './lemmas'
+import { findVerse, getLexicon, getVersesWithWord, lookupLexicon, searchLexicon } from './bible'
+import { browseLemmas, getLemma, getLemmaVerses, lemmaLetterCounts, lemmaTopBooks, lemmaTotal, normalizeStrongCode, searchLemmas, type LemmaBrowseLang } from './lemmas'
+import LemmaEntryCard from './LemmaEntryCard'
 import { getTestamentForBook, type Testament } from './bookTaxonomy'
 import { LexiconEntry } from './types'
 import { useI18n } from './i18n'
@@ -12,6 +13,14 @@ import {
 } from './openbibleNames'
 
 type TestamentFilter = 'all' | Testament
+type DictLang = LemmaBrowseLang | 'en'
+
+const LANG_SCOPES: { id: DictLang; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'H', label: 'Hebrew' },
+  { id: 'G', label: 'Greek' },
+  { id: 'en', label: 'English' },
+]
 
 type LexiconTabProps = {
   query: string
@@ -105,6 +114,10 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
   const [debouncedQuery, setDebouncedQuery] = useState(query)
   const [testamentFilter, setTestamentFilter] = useState<TestamentFilter>('all')
   const [namesLoaded, setNamesLoaded] = useState(false)
+  const [langScope, setLangScope] = useState<DictLang>('all')
+  const [selectedLemma, setSelectedLemma] = useState<string | null>(null)
+  const [browseLetter, setBrowseLetter] = useState<string | null>(null)
+  const [browseOffset, setBrowseOffset] = useState(0)
 
   useEffect(() => {
     const handle = window.setTimeout(() => setDebouncedQuery(query), 120)
@@ -122,12 +135,31 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
   }, [])
 
   const trimmedQuery = debouncedQuery.trim()
+  // A new query drops any open lemma entry — unless the query IS a Strong's
+  // code (or a bare number), in which case it deep-links straight to the
+  // dictionary entry (this is how the Reader's word dock jumps here).
+  useEffect(() => {
+    setSelectedLemma(normalizeStrongCode(trimmedQuery))
+  }, [trimmedQuery])
   const entry = useMemo(() => lookupLexicon(debouncedQuery), [debouncedQuery])
   const suggestions = useMemo(() => (trimmedQuery ? searchLexicon(debouncedQuery) : []), [debouncedQuery, trimmedQuery])
   const lemmaResults = useMemo(
-    () => (trimmedQuery ? searchLemmas(debouncedQuery, 6) : []),
-    [debouncedQuery, trimmedQuery],
+    () => (trimmedQuery && langScope !== 'en' ? searchLemmas(debouncedQuery, 6).filter((r) => langScope === 'all' || r.code.startsWith(langScope)) : []),
+    [debouncedQuery, trimmedQuery, langScope],
   )
+  const selectedEntry = useMemo(() => (selectedLemma ? getLemma(selectedLemma) : null), [selectedLemma])
+  const letterCounts = useMemo(() => lemmaLetterCounts(langScope === 'en' ? 'all' : langScope), [langScope])
+  const browseResults = useMemo(
+    () => (browseLetter && langScope !== 'en' ? browseLemmas(browseLetter, langScope, browseOffset, 40) : []),
+    [browseLetter, langScope, browseOffset],
+  )
+  const englishBrowse = useMemo(() => {
+    if (langScope !== 'en' || !browseLetter) return []
+    return Object.keys(getLexicon())
+      .filter((w) => w[0]?.toUpperCase() === browseLetter)
+      .sort()
+      .slice(browseOffset, browseOffset + 40)
+  }, [langScope, browseLetter, browseOffset])
   const nameResults = useMemo(
     () => (namesLoaded && trimmedQuery ? searchOpenBibleNames(debouncedQuery, { testament: testamentFilter }) : []),
     [debouncedQuery, namesLoaded, testamentFilter, trimmedQuery],
@@ -211,6 +243,33 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
 
   return (
     <div style={panelStyle}>
+      <div className="map-style-toggle" style={{ alignSelf: 'flex-start' }}>
+        {LANG_SCOPES.map((l) => (
+          <button
+            key={l.id}
+            type="button"
+            className={langScope === l.id ? 'active' : ''}
+            onClick={() => { setLangScope(l.id); setBrowseLetter(null); setBrowseOffset(0); setSelectedLemma(null) }}
+          >
+            {l.label}
+          </button>
+        ))}
+      </div>
+
+      {selectedEntry && selectedLemma ? (
+        <section style={cardStyle}>
+          <button type="button" className="secondary" style={{ marginBottom: '0.5rem' }} onClick={() => setSelectedLemma(null)}>
+            ← Back to results
+          </button>
+          <LemmaEntryCard
+            code={selectedLemma}
+            entry={selectedEntry}
+            onOpenLemma={(c) => { setSelectedLemma(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }}
+            onSelect={onSelect}
+          />
+        </section>
+      ) : (
+      <>
       {suggestions.length > 0 && (
         <div className="lexicon-suggestions">
           {suggestions.map((s) => (
@@ -236,13 +295,13 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
               const lemmaVerseIds = getLemmaVerses(code, 8)
               return (
                 <div key={code} className="lemma-item open">
-                  <div className="lemma-head lemma-head-static">
+                  <button type="button" className="lemma-head" onClick={() => setSelectedLemma(code)} title="Open full dictionary entry">
                     <span className="lemma-script" dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{lemma.l}</span>
                     <span className="lemma-meta">
                       <strong>{lemma.t}</strong>
-                      <small>{code} · {lemmaTotal(lemma)}×</small>
+                      <small>{code} · {lemmaTotal(lemma)}× →</small>
                     </span>
-                  </div>
+                  </button>
                   <div className="lemma-body">
                     {lemma.d && <p className="lemma-def">{lemma.d}</p>}
                     {lemma.r.length > 0 && (
@@ -376,7 +435,83 @@ export default function LexiconTab({ query, onQuery, onSelect, mode = 'entry' }:
 
       {trimmedQuery && !entry && verses.length === 0 && !namesLoaded && <div className="empty">Loading study data…</div>}
 
-      {!trimmedQuery && <div className="empty">Use the search bar above to look up a word or name.</div>}
+      {/* ── Browse index — the dictionary without a query ──────────────── */}
+      {!trimmedQuery && (
+        <section style={cardStyle}>
+          <div className="lexicon-card-heading" style={{ marginBottom: '0.35rem' }}>
+            <h4 className="section-title" style={{ marginBottom: 0 }}>
+              Browse the dictionary
+            </h4>
+            <span style={badgeStyle}>{langScope === 'H' ? 'Hebrew' : langScope === 'G' ? 'Greek' : langScope === 'en' ? 'English' : 'All'}</span>
+          </div>
+          <p style={{ margin: '0.15rem 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+            {langScope === 'en'
+              ? 'Archaic and devotional English words explained for modern readers — pick a letter.'
+              : 'Strong\'s entries by transliteration — pick a letter, then a word.'}
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.6rem' }}>
+            {(langScope === 'en'
+              ? [...new Set(Object.keys(getLexicon()).map((w) => w[0]?.toUpperCase() ?? '#'))].sort()
+              : [...letterCounts.keys()].sort()
+            ).map((letter) => {
+              const count = langScope === 'en' ? undefined : letterCounts.get(letter)
+              const active = browseLetter === letter
+              return (
+                <button
+                  key={letter}
+                  type="button"
+                  className="secondary"
+                  style={{
+                    padding: '0.25rem 0.55rem',
+                    fontSize: '0.8rem',
+                    ...(active ? { background: 'var(--accent)', color: 'var(--bg)' } : {}),
+                  }}
+                  onClick={() => { setBrowseLetter(active ? null : letter); setBrowseOffset(0) }}
+                >
+                  {letter}{count != null ? <small style={{ opacity: 0.6 }}> {count}</small> : null}
+                </button>
+              )
+            })}
+          </div>
+          {browseLetter && langScope !== 'en' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.6rem' }}>
+              {browseResults.map(({ code, entry: le }) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="secondary"
+                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }}
+                  title={`${code} — ${le.d.slice(0, 80)}`}
+                  onClick={() => setSelectedLemma(code)}
+                >
+                  <span dir={code.startsWith('H') ? 'rtl' : 'ltr'}>{le.l}</span> {le.t}
+                </button>
+              ))}
+              {browseResults.length === 40 && (
+                <button type="button" className="secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }} onClick={() => setBrowseOffset((n) => n + 40)}>
+                  More →
+                </button>
+              )}
+            </div>
+          )}
+          {browseLetter && langScope === 'en' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.6rem' }}>
+              {englishBrowse.map((w) => (
+                <button key={w} type="button" className="secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }} onClick={() => onQuery(w)}>
+                  {w}
+                </button>
+              ))}
+              {englishBrowse.length === 40 && (
+                <button type="button" className="secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }} onClick={() => setBrowseOffset((n) => n + 40)}>
+                  More →
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+      </>
+      )}
     </div>
   )
 }

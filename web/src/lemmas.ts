@@ -118,17 +118,22 @@ export function searchLemmas(query: string, limit = 12): { code: string; entry: 
   if (!q) return []
   const code = normalizeStrongCode(q)
   const hits: { code: string; entry: LemmaEntry; score: number }[] = []
+  const wordRe = new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i')
   for (const [c, e] of lemmasByCode) {
     if (c === code) return [{ code: c, entry: e }]
     let score = 0
-    if (e.t.toLowerCase().includes(q)) score = e.t.toLowerCase().startsWith(q) ? 3 : 2
-    else if (e.r.some((r) => r.toLowerCase() === q)) score = 2
-    else if (e.r.some((r) => r.toLowerCase().startsWith(q))) score = 1
+    const t = e.t.toLowerCase()
+    if (t === q) score = 6
+    else if (t.startsWith(q)) score = 5
+    else if (e.r.some((r) => r.toLowerCase() === q)) score = 4
+    else if (e.l.includes(query.trim())) score = 4 // original script — match the raw (un-lowercased) query
+    else if (t.includes(q)) score = 3
+    else if (e.r.some((r) => r.toLowerCase().startsWith(q))) score = 2
+    else if (wordRe.test(e.d)) score = 1 // inside the Strong's definition text
     if (score) hits.push({ code: c, entry: e, score })
-    if (hits.length >= limit * 4) break
   }
   return hits
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || a.code.localeCompare(b.code))
     .slice(0, limit)
     .map(({ code: c, entry }) => ({ code: c, entry }))
 }
@@ -159,4 +164,86 @@ export function lemmaTopBooks(entry: LemmaEntry, limit = 6): [string, number][] 
   return Object.entries(entry.b)
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
+}
+
+/** Morph code for a specific strong's occurrence inside a verse. */
+export function morphForVerseCode(verseId: string, code: string): string | undefined {
+  return morphByVerse.get(verseId)?.get(code)
+}
+
+/** Lazily-built morph-form distribution per lemma — the "grammar fingerprint". */
+let morphFormsByLemma: Map<string, Map<string, number>> | null = null
+function buildMorphFormIndex(): Map<string, Map<string, number>> {
+  const index = new Map<string, Map<string, number>>()
+  for (const words of morphByVerse.values()) {
+    for (const [strong, morph] of words) {
+      const forms = index.get(strong) ?? new Map<string, number>()
+      forms.set(morph, (forms.get(morph) ?? 0) + 1)
+      index.set(strong, forms)
+    }
+  }
+  return index
+}
+export function lemmaMorphForms(code: string, limit = 5): { code: string; gloss?: string; count: number }[] {
+  if (!morphFormsByLemma) morphFormsByLemma = buildMorphFormIndex()
+  const forms = morphFormsByLemma.get(code)
+  if (!forms) return []
+  return [...forms.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([mc, count]) => ({ code: mc, gloss: glossMorphCode(mc), count }))
+}
+
+/** Lazily-built rendering → lemma index for "related words". */
+let lemmasByRendering: Map<string, string[]> | null = null
+export function relatedLemmas(code: string, limit = 8): { code: string; entry: LemmaEntry; shared: string[] }[] {
+  const entry = lemmasByCode.get(code)
+  if (!entry) return []
+  if (!lemmasByRendering) {
+    lemmasByRendering = new Map()
+    for (const [c, e] of lemmasByCode) {
+      for (const r of e.r) {
+        const key = r.toLowerCase()
+        const arr = lemmasByRendering.get(key)
+        if (arr) arr.push(c)
+        else lemmasByRendering.set(key, [c])
+      }
+    }
+  }
+  const scores = new Map<string, { count: number; shared: string[] }>()
+  for (const r of entry.r) {
+    for (const other of lemmasByRendering.get(r.toLowerCase()) ?? []) {
+      if (other === code || other[0] !== code[0]) continue // same language only
+      const s = scores.get(other) ?? { count: 0, shared: [] }
+      s.count++
+      s.shared.push(r)
+      scores.set(other, s)
+    }
+  }
+  return [...scores.entries()]
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, limit)
+    .map(([c, s]) => ({ code: c, entry: lemmasByCode.get(c)!, shared: s.shared }))
+}
+
+/** A–Z transliteration index for browse mode. */
+export type LemmaBrowseLang = 'H' | 'G' | 'all'
+export function lemmaLetterCounts(lang: LemmaBrowseLang): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const [c, e] of lemmasByCode) {
+    if (lang !== 'all' && !c.startsWith(lang)) continue
+    const letter = (e.t[0] ?? '#').toUpperCase()
+    counts.set(letter, (counts.get(letter) ?? 0) + 1)
+  }
+  return counts
+}
+export function browseLemmas(letter: string, lang: LemmaBrowseLang, offset = 0, limit = 40): { code: string; entry: LemmaEntry }[] {
+  const out: { code: string; entry: LemmaEntry }[] = []
+  for (const [c, e] of lemmasByCode) {
+    if (lang !== 'all' && !c.startsWith(lang)) continue
+    if ((e.t[0] ?? '').toUpperCase() !== letter.toUpperCase()) continue
+    out.push({ code: c, entry: e })
+  }
+  out.sort((a, b) => a.entry.t.localeCompare(b.entry.t))
+  return out.slice(offset, offset + limit)
 }
