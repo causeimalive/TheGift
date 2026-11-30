@@ -79,6 +79,7 @@ import { useEntityData } from './useEntityData'
 import {
   fetchYouVersionAudioChapter,
   fetchYouVersionPassage,
+  YOUVERSION_API_HOST,
   type YouVersionAudioChapter,
   type YouVersionAudioEntry,
   type YouVersionBook,
@@ -1063,6 +1064,7 @@ function SettingsMenu({
       {isVersionMenuOpen && YOUVERSION_APP_KEY && (
         <YouVersionProvider
           appKey={YOUVERSION_APP_KEY}
+          apiHost={YOUVERSION_API_HOST}
           theme="dark"
           includeAuth={false}
         >
@@ -2046,6 +2048,7 @@ export default function App() {
             YOUVERSION_APP_KEY ? (
               <YouVersionProvider
                 appKey={YOUVERSION_APP_KEY}
+                apiHost={YOUVERSION_API_HOST}
                 theme={uiTheme}
                 includeAuth={true}
                 authRedirectUrl={getYouVersionRedirectUrl()}

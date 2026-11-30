@@ -8,6 +8,10 @@ import {
 import { reportDiagnostic } from './diagnostics'
 
 export const YOUVERSION_API_BASE = 'https://rootedinchrist.faith/api/youversion/v1'
+// SDK apiHost format: bare host + path, no scheme. Must stay in sync with the
+// proxy above — providers that omit it default to api.youversion.com, which
+// some clients (e.g. Edge Tracking Prevention) block outright.
+export const YOUVERSION_API_HOST = 'rootedinchrist.faith/api/youversion'
 export const DEFAULT_YOUVERSION_LANGUAGE_RANGES = 'en'
 
 export interface YouVersionVersion {
