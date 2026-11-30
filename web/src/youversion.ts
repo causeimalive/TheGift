@@ -5,6 +5,7 @@ import {
   getCachedData,
   setCachedData,
 } from './indexedStorage'
+import { reportDiagnostic } from './diagnostics'
 
 export const YOUVERSION_API_BASE = 'https://rootedinchrist.faith/api/youversion/v1'
 export const DEFAULT_YOUVERSION_LANGUAGE_RANGES = 'en'
@@ -472,6 +473,7 @@ export async function loadVersionCatalog(
     } catch {
       // ignore — rethrow the real error below
     }
+    reportDiagnostic('version-catalog', error instanceof Error ? error.message : String(error))
     throw error
   }
 }

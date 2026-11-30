@@ -25,6 +25,16 @@ service cloud.firestore {
         && data.createdAt is string;
     }
 
+    // Diagnostics breadcrumbs: a signed-in user writes only their own doc;
+    // reads are open to any signed-in user so support can inspect failures
+    // on a device they don't have in hand. Contains userAgent + error text
+    // only — no content data.
+    match /diagnostics/{uid} {
+      allow read: if authed();
+      allow create, update: if authed() && uid == request.auth.uid;
+      allow delete: if false;
+    }
+
     // Friends' shared memories are never written to a user's private tree —
     // sharing goes through publicMemories — so this stays owner-only.
     match /users/{userId}/{collection}/{docId} {

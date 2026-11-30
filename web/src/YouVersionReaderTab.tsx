@@ -14,6 +14,7 @@ import { fetchApiBiblePassage } from './apiBible'
 import { API_BIBLE_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr, type ApiBibleVersionEntry } from './apiBibleVersions'
 
 import { resolveVersionSources } from './bibleSources'
+import { reportDiagnostic } from './diagnostics'
 import { EXCLUDED_VERSION_IDS } from './workingVersionIds'
 import { Capacitor } from '@capacitor/core'
 import { useBibleClient, useBooks, useChapters, useHighlights, useVersion, useYVAuth } from '@youversion/platform-react-hooks'
@@ -2119,11 +2120,15 @@ export default function YouVersionReaderTab({
             return await bibleClient.getPassage(versionId, chapterReference, 'html', true, true)
           }
         } catch (error) {
-          if (!isAccessDeniedError(error) && !isPassageNotFoundError(error)) throw error
+          if (!isAccessDeniedError(error) && !isPassageNotFoundError(error)) {
+            reportDiagnostic('passage-load', `v${versionId}/${source.kind}: ${error instanceof Error ? error.message : String(error)}`)
+            throw error
+          }
           lastError = error
         }
       }
 
+      reportDiagnostic('passage-load', `v${versionId}: ${lastError instanceof Error ? lastError.message : String(lastError ?? 'all sources returned empty')}`)
       throw lastError ?? new Error(
         `${version.abbreviation || version.title} did not return this passage — the version may not include this book or chapter.`,
       )

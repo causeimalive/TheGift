@@ -37,6 +37,7 @@ import {
   Scale,
   GitBranch,
   Footprints,
+  Database,
 } from 'lucide-react'
 import { GoogleMap, Marker, Polyline, useJsApiLoader } from '@react-google-maps/api'
 import MapMarkers from './MapMarkers'
@@ -109,7 +110,7 @@ import type { ArcSeed } from './arcs'
 import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
 import { LOCAL_FALLBACK_VERSION_COUNT } from './versionMeta'
-import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
+import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, clearDataCache, getCachedData } from './indexedStorage'
 import type { BibleVersion } from '@youversion/platform-core'
 import SyncVersionMenu from './SyncVersionMenu'
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
@@ -367,7 +368,7 @@ function SettingsMenu({
         }),
       ) as Record<Tab, number>,
   )
-  const [category, setCategory] = useState<'look-feel' | 'youversion' | 'sources'>('look-feel')
+  const [category, setCategory] = useState<'look-feel' | 'youversion' | 'sources' | 'data'>('look-feel')
   // Wayfinder trail pulse — the traveling light on constellation trails.
   // Per-user preference, dispatched live so the scene restyles instantly.
   const [trailPulse, setTrailPulse] = useState<CometMode>(() => {
@@ -533,10 +534,11 @@ function SettingsMenu({
   }, [])
   const totalVersionCount = catalogVersionCount !== null ? catalogVersionCount + LOCAL_FALLBACK_VERSION_COUNT : null
 
-  const CATEGORIES: { id: 'look-feel' | 'youversion' | 'sources'; label: string; icon: typeof Cog }[] = [
+  const CATEGORIES: { id: 'look-feel' | 'youversion' | 'sources' | 'data'; label: string; icon: typeof Cog }[] = [
     { id: 'look-feel', label: 'Look & feel', icon: Palette },
     { id: 'youversion', label: 'YouVersion', icon: BookOpen },
     { id: 'sources', label: 'Sources', icon: Library },
+    { id: 'data', label: 'Data', icon: Database },
   ]
 
   useEffect(() => {
@@ -1017,6 +1019,40 @@ function SettingsMenu({
                     <small>
                       Verse notes, viewpoints, character journeys, and map routes are original
                       content authored for Abide.
+                    </small>
+                  </div>
+                </>
+              )}
+              {category === 'data' && (
+                <>
+                  <h3 className="header-settings-content-title">Data</h3>
+                  <div className="header-settings-card header-settings-toggle">
+                    <div>
+                      <span>Reset cached app data</span>
+                      <small>
+                        Clears downloaded Bible data, the version catalog, and cached lookups,
+                        then reloads. Your marks, notes, and saved paths are kept — they live
+                        in a separate store.
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        void clearDataCache()
+                          .catch(() => {})
+                          .finally(() => window.location.reload())
+                      }}
+                    >
+                      Reset &amp; reload
+                    </button>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>Troubleshooting</span>
+                    <small>
+                      Missing versions, stars, or passages are almost always stale cached data —
+                      try the reset above first. If you're signed in, the app also reports load
+                      failures automatically so they can be diagnosed.
                     </small>
                   </div>
                 </>
