@@ -380,16 +380,19 @@ type CatalogPageSubscriber = (versions: (YouVersionVersion & { name: string })[]
 const catalogSubscribers = new Set<CatalogPageSubscriber>()
 let versionCatalogPromise: Promise<(YouVersionVersion & { name: string })[]> | null = null
 
-async function fetchVersionCatalogPages(): Promise<(YouVersionVersion & { name: string })[]> {
+async function fetchVersionCatalogPages(): Promise<{ items: (YouVersionVersion & { name: string })[]; complete: boolean }> {
   const results: YouVersionVersion[] = []
   let pageToken: string | undefined
   let isFirstPage = true
+  let complete = false
   const seenTokens = new Set<string>()
   let pages = 0
   do {
     if (!isFirstPage) await sleep(VERSION_CATALOG_PAGE_DELAY_MS)
     isFirstPage = false
     if (Date.now() < versionsRateLimitedUntil()) {
+      // Cooldown mid-run: serve what pages we already have rather than nothing.
+      if (results.length) return { items: results.map(normalizeCatalogEntry), complete: false }
       throw new Error('YouVersion rate-limit cooldown active')
     }
     let page: { data?: YouVersionVersion[]; next_page_token?: string | null } | YouVersionVersion[]
@@ -401,10 +404,15 @@ async function fetchVersionCatalogPages(): Promise<(YouVersionVersion & { name: 
       })
     } catch (error) {
       if ((error as { status?: number }).status === 429) markVersionsRateLimited()
+      // A dead page mid-pagination must not erase everything already
+      // fetched — a partial catalog still fills the sky/pickers, and it is
+      // deliberately NOT cached so the next session retries the full list.
+      if (results.length) return { items: results.map(normalizeCatalogEntry), complete: false }
       throw error
     }
     if (Array.isArray(page)) {
       results.push(...page)
+      complete = true
       break
     }
     results.push(...(page.data ?? []))
@@ -417,20 +425,22 @@ async function fetchVersionCatalogPages(): Promise<(YouVersionVersion & { name: 
     if (next) seenTokens.add(next)
     pages += 1
   } while (pageToken)
-  return results.map(normalizeCatalogEntry)
+  return { items: results.map(normalizeCatalogEntry), complete: complete || !pageToken }
 }
 
 function fetchVersionCatalog(): Promise<(YouVersionVersion & { name: string })[]> {
   if (!versionCatalogPromise) {
     versionCatalogPromise = fetchVersionCatalogPages()
-      .then(async (all) => {
-        try {
-          await setCachedData(ALL_VERSIONS_CACHE_KEY, all)
-          window.dispatchEvent(new CustomEvent(ALL_VERSIONS_CACHE_UPDATED_EVENT, { detail: all.length }))
-        } catch {
-          // cache write is best-effort
+      .then(async ({ items, complete }) => {
+        if (complete) {
+          try {
+            await setCachedData(ALL_VERSIONS_CACHE_KEY, items)
+            window.dispatchEvent(new CustomEvent(ALL_VERSIONS_CACHE_UPDATED_EVENT, { detail: items.length }))
+          } catch {
+            // cache write is best-effort
+          }
         }
-        return all
+        return items
       })
       .finally(() => {
         versionCatalogPromise = null

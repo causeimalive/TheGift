@@ -2215,11 +2215,25 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   useEffect(() => {
     if (browseVersions.length) return
     let cancelled = false
-    loadVersionCatalog()
-      .then((items) => { if (!cancelled) applyVersionCatalog(items) })
-      .catch(() => {})
+    let retryTimer: number | undefined
+    let attempts = 0
+    const load = () => {
+      attempts += 1
+      loadVersionCatalog()
+        .then((items) => { if (!cancelled) applyVersionCatalog(items) })
+        .catch(() => {
+          if (cancelled) return
+          // Catalog unreachable (first-visit network failure, blocked proxy,
+          // rate-limit cooldown): the bundled KJV/NLT and API.Bible extras
+          // still populate the sky — an empty catch was leaving it blank.
+          applyVersionCatalog([])
+          if (attempts < 3) retryTimer = window.setTimeout(load, 5000)
+        })
+    }
+    load()
     return () => {
       cancelled = true
+      if (retryTimer) window.clearTimeout(retryTimer)
     }
   }, [browseVersions.length, applyVersionCatalog])
   // When another surface (e.g. the reader) completes a catalog fetch it

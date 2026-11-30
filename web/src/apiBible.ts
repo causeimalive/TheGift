@@ -169,7 +169,19 @@ export async function fetchApiBiblePassage(
   reference: ApiBibleReference,
 ): Promise<BiblePassage | null> {
   const chapterId = `${getApiBibleBookCode(reference.bookId)}.${reference.chapter}`
-  const result = await fetchWithKey<ApiBibleChapter>(`/bibles/${bibleId}/chapters/${chapterId}`)
+  // Unlike fetchWithKey, non-ok responses throw with the status attached so
+  // callers can distinguish a 404 (canon miss) from a 403 (entitlement) —
+  // swallowing them into null left readers with a bare "version does not
+  // contain this passage" for every failure mode.
+  const response = await fetch(`${API_BASE}/bibles/${bibleId}/chapters/${chapterId}`, {
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) {
+    const error = new Error(`API.Bible passage request failed (${response.status})`) as Error & { status?: number }
+    error.status = response.status
+    throw error
+  }
+  const result = (await response.json()) as ApiBibleChapter
   if (!result?.data?.content) return null
 
   return {

@@ -11,7 +11,7 @@ import {
 import { fetchNltPassage, NLT_ATTRIBUTION } from './nlt'
 import { fetchBibleApiPassage } from './bibleApiFallback'
 import { fetchApiBiblePassage } from './apiBible'
-import { EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr, type ApiBibleVersionEntry } from './apiBibleVersions'
+import { API_BIBLE_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr, type ApiBibleVersionEntry } from './apiBibleVersions'
 
 import { resolveVersionSources } from './bibleSources'
 import { EXCLUDED_VERSION_IDS } from './workingVersionIds'
@@ -272,17 +272,25 @@ const ACCESS_DENIED_MESSAGE =
 const PASSAGE_NOT_FOUND_MESSAGE =
   "This passage isn't available in the selected version. Try a different version, book, or chapter."
 
+function isCanonMissError(error: unknown): boolean {
+  return (error as { canonMiss?: boolean } | null)?.canonMiss === true
+}
+
 function isAccessDeniedError(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error)
   return text.includes('403') || /access denied/i.test(text) || /forbidden/i.test(text)
 }
 
 function isPassageNotFoundError(error: unknown): boolean {
+  if (isCanonMissError(error)) return true
   const text = error instanceof Error ? error.message : String(error)
   return text.includes('404') || /not found/i.test(text) || /no such/i.test(text)
 }
 
 function formatPassageError(error: unknown): string {
+  if (isCanonMissError(error)) {
+    return error instanceof Error ? error.message : String(error)
+  }
   if (isAccessDeniedError(error)) {
     return ACCESS_DENIED_MESSAGE
   }
@@ -2068,6 +2076,21 @@ export default function YouVersionReaderTab({
       const version = catalogVersions.find((entry) => entry.id === versionId)
       if (!version) return null
 
+      // API.Bible synthetics can be canon-restricted (JPS is OT-only, TCENT/F35
+      // NT-only). Fail fast with a specific message instead of letting the
+      // fetch 404 into the generic "does not contain" fallback.
+      const apiBibleEntry = API_BIBLE_VERSIONS.find((entry) => entry.id === versionId)
+      const passageTestament = getTestamentForBook(reference.bookId)
+      if (apiBibleEntry?.canon && passageTestament && apiBibleEntry.canon.toUpperCase() !== passageTestament) {
+        const label = apiBibleEntry.abbreviation || apiBibleEntry.title
+        const testamentName = apiBibleEntry.canon === 'ot' ? 'Old Testament' : 'New Testament'
+        const error = new Error(
+          `${label} only contains the ${testamentName} — pick a different testament's book or switch versions.`,
+        ) as Error & { canonMiss?: boolean }
+        error.canonMiss = true
+        throw error
+      }
+
       const sources = await resolveVersionSources(version)
       if (sources.length === 0) {
         throw new Error('This version is not available for this passage.')
@@ -2101,7 +2124,9 @@ export default function YouVersionReaderTab({
         }
       }
 
-      throw lastError ?? new Error('This version does not contain this passage.')
+      throw lastError ?? new Error(
+        `${version.abbreviation || version.title} did not return this passage — the version may not include this book or chapter.`,
+      )
     },
     [bibleClient, catalogVersions, localFallbackBooks],
   )
