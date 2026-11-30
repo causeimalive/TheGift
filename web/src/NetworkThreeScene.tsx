@@ -316,6 +316,8 @@ function probeWebGL(): WebGLProbe {
 // No-WebGL / context-failure path: the same node field rendered as plain
 // DOM dots under an orthographic fit — stars stay tappable so a GPU-less
 // device keeps the whole Wayfinder browse loop instead of a blank sky.
+// Wheel zooms around the cursor, drag pans, and corner buttons cover
+// devices without a reliable wheel (touchpads, older mice).
 function DomSkyFallback({
   nodes,
   theme,
@@ -334,35 +336,105 @@ function DomSkyFallback({
     }
     return { minX, maxX, minY, maxY }
   }, [visible])
+  const shellRef = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState({ s: 1, x: 0, y: 0 })
+  const dragRef = useRef<{ px: number; py: number } | null>(null)
+
+  const zoomAt = useCallback((cx: number, cy: number, factor: number) => {
+    setView((v) => {
+      const s = Math.min(8, Math.max(0.5, v.s * factor))
+      const k = s / v.s
+      return { s, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k }
+    })
+  }, [])
+
+  useEffect(() => {
+    const el = shellRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      zoomAt(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.18 : 1 / 1.18)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [zoomAt])
+
   const dark = theme !== 'light'
+  const btnStyle = {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    border: `1px solid ${dark ? 'rgba(232,217,176,0.3)' : 'rgba(120,90,40,0.35)'}`,
+    background: dark ? 'rgba(20,18,14,0.75)' : 'rgba(250,246,235,0.85)',
+    color: dark ? '#e8d9b0' : '#6b5320',
+    fontSize: 16,
+    cursor: 'pointer',
+  } as const
+  const centerZoom = (factor: number) => {
+    const el = shellRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    zoomAt(rect.width / 2, rect.height / 2, factor)
+  }
   return (
-    <div style={{ position: 'absolute', inset: 0 }}>
-      {visible.map((n) => {
-        const left = bounds.maxX > bounds.minX ? ((n.x - bounds.minX) / (bounds.maxX - bounds.minX)) * 92 + 4 : 50
-        const top = bounds.maxY > bounds.minY ? (1 - (n.y - bounds.minY) / (bounds.maxY - bounds.minY)) * 92 + 4 : 50
-        return (
-          <button
-            key={n.id}
-            type="button"
-            onClick={() => onSelect(n.id)}
-            title={n.detail || n.label}
-            aria-label={n.detail || n.label || 'star'}
-            style={{
-              position: 'absolute',
-              left: `${left}%`,
-              top: `${top}%`,
-              width: 10,
-              height: 10,
-              borderRadius: '50%',
-              border: 'none',
-              padding: 0,
-              transform: 'translate(-50%, -50%)',
-              background: n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b',
-              cursor: 'pointer',
-            }}
-          />
-        )
-      })}
+    <div
+      ref={shellRef}
+      style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none', cursor: dragRef.current ? 'grabbing' : 'grab' }}
+      onPointerDown={(e) => {
+        dragRef.current = { px: e.clientX - view.x, py: e.clientY - view.y }
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current) return
+        setView((v) => ({ ...v, x: e.clientX - (dragRef.current as { px: number }).px, y: e.clientY - (dragRef.current as { py: number }).py }))
+      }}
+      onPointerUp={(e) => {
+        dragRef.current = null
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }}
+      onPointerCancel={() => { dragRef.current = null }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`,
+          transformOrigin: '0 0',
+        }}
+      >
+        {visible.map((n) => {
+          const left = bounds.maxX > bounds.minX ? ((n.x - bounds.minX) / (bounds.maxX - bounds.minX)) * 92 + 4 : 50
+          const top = bounds.maxY > bounds.minY ? (1 - (n.y - bounds.minY) / (bounds.maxY - bounds.minY)) * 92 + 4 : 50
+          return (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => onSelect(n.id)}
+              title={n.detail || n.label}
+              aria-label={n.detail || n.label || 'star'}
+              style={{
+                position: 'absolute',
+                left: `${left}%`,
+                top: `${top}%`,
+                width: 10,
+                height: 10,
+                borderRadius: '50%',
+                border: 'none',
+                padding: 0,
+                transform: 'translate(-50%, -50%)',
+                background: n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b',
+                cursor: 'pointer',
+              }}
+            />
+          )
+        })}
+      </div>
+      <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 2 }}>
+        <button type="button" style={btnStyle} aria-label="Zoom in" onClick={() => centerZoom(1.3)}>+</button>
+        <button type="button" style={btnStyle} aria-label="Zoom out" onClick={() => centerZoom(1 / 1.3)}>−</button>
+        <button type="button" style={btnStyle} aria-label="Reset view" onClick={() => setView({ s: 1, x: 0, y: 0 })}>⤾</button>
+      </div>
     </div>
   )
 }
