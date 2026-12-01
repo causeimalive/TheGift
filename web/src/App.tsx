@@ -112,6 +112,7 @@ import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
 import { LOCAL_FALLBACK_VERSION_COUNT } from './versionMeta'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, clearDataCache, getCachedData } from './indexedStorage'
+import { getSkyMode, setSkyMode, getSkyDeviceReport } from './skyMode'
 import type { BibleVersion } from '@youversion/platform-core'
 import SyncVersionMenu from './SyncVersionMenu'
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
@@ -1047,6 +1048,31 @@ function SettingsMenu({
                     >
                       Reset &amp; reload
                     </button>
+                  </div>
+                  <div className="header-settings-card header-settings-toggle">
+                    <div>
+                      <span>Sky rendering</span>
+                      <small>
+                        Simulate a low-spec machine: "Low 3D" pins the simplest 3D mode,
+                        "2D" uses the no-graphics fallback sky. Applies after reload.
+                      </small>
+                    </div>
+                    <select
+                      className="secondary"
+                      defaultValue={getSkyMode()}
+                      onChange={(e) => {
+                        setSkyMode(e.target.value as 'auto' | 'low3d' | '2d')
+                        window.location.reload()
+                      }}
+                    >
+                      <option value="auto">Auto (detect)</option>
+                      <option value="low3d">Low 3D</option>
+                      <option value="2d">2D (no WebGL)</option>
+                    </select>
+                  </div>
+                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span>This device</span>
+                    <small>{getSkyDeviceReport()}</small>
                   </div>
                   <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
                     <span>Troubleshooting</span>

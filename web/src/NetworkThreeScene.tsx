@@ -34,6 +34,7 @@ import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { useWikiSummary } from './wikipedia'
 import { getPlace } from './places'
 import { getUserPreference, TRAIL_PULSE_KEY, TRAIL_PULSE_CHANGED_EVENT, TRAIL_SPEED_KEY, TRAIL_SPEED_CHANGED_EVENT, AMBIENCE_KEY, AMBIENCE_CHANGED_EVENT, AMBIENCE_PREVIEW_EVENT } from './userProfile'
+import { getSkyMode, probeWebGL } from './skyMode'
 
 export type NetworkKind =
   | 'center'
@@ -291,27 +292,9 @@ function getGeometryDetail(quality: Quality): number {
   return quality === 'low' ? 0 : quality === 'medium' ? 1 : 2
 }
 
-// One-shot WebGL probe: availability plus whether the GPU is a software
-// rasterizer (SwiftShader/llvmpipe/ANGLE "basic"). Software-GL machines
-// can run the scene but only at the low tier — starting them at 'high'
-// means seconds of jank before the governor catches up, and on some
-// drivers produces artifact renders instead of a clean scene.
-type WebGLProbe = { ok: boolean; software: boolean }
-let webglProbeCache: WebGLProbe | null = null
-function probeWebGL(): WebGLProbe {
-  if (webglProbeCache) return webglProbeCache
-  try {
-    const c = document.createElement('canvas')
-    const gl = c.getContext('webgl2') || c.getContext('webgl')
-    if (!gl) return (webglProbeCache = { ok: false, software: false })
-    const info = gl.getExtension('WEBGL_debug_renderer_info')
-    const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''
-    webglProbeCache = { ok: true, software: /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(renderer) }
-    return webglProbeCache
-  } catch {
-    return (webglProbeCache = { ok: false, software: false })
-  }
-}
+// The WebGL probe (availability + software-rasterizer detection) lives in
+// skyMode.ts alongside the render-mode override so Settings can read it
+// without pulling in this lazy chunk.
 
 // No-WebGL / context-failure path: the same node field rendered as plain
 // DOM dots under an orthographic fit — stars stay tappable so a GPU-less
@@ -4789,13 +4772,18 @@ function Network3DScene(props: NetworkThreeSceneProps) {
   // 'low'; thin CPU/RAM hints start at 'medium'. No WebGL at all drops to
   // the DOM fallback below.
   const glProbe = useMemo(() => probeWebGL(), [])
+  // Settings → Data override for testing degraded hardware on a fast
+  // machine: '2d' forces the DOM sky, 'low3d' pins the low tier and skips
+  // the FPS governor below.
+  const skyMode = useMemo(() => getSkyMode(), [])
   const initialQuality = useMemo<Quality>(() => {
+    if (skyMode === 'low3d') return 'low'
     if (!glProbe.ok || glProbe.software || coarseDevice) return 'low'
     const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? 8 : 8
     const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
     if (cores <= 4 || memory <= 4) return 'medium'
     return 'high'
-  }, [coarseDevice, glProbe])
+  }, [coarseDevice, glProbe, skyMode])
   const [quality, setQuality] = useState<Quality>(initialQuality)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [zoomTier, setZoomTier] = useState<ZoomTier>('far')
@@ -4996,7 +4984,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       className={`network-three-scene-shell ${theme}`}
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, background: `rgb(${cr * 255}, ${cg * 255}, ${cb * 255})` }}
     >
-      {!glProbe.ok ? (
+      {skyMode === '2d' || !glProbe.ok ? (
         <DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} />
       ) : (
       <Canvas
@@ -5019,7 +5007,9 @@ function Network3DScene(props: NetworkThreeSceneProps) {
           cometMode={cometMode}
           trailSpeed={trailSpeed}
         />
-        <LODController onQuality={setQuality} initial={initialQuality} />
+        {/* Pinned 'low3d' mode skips the governor so the tier can't step
+            back up on a fast machine — keeps the simulation faithful. */}
+        {skyMode !== 'low3d' && <LODController onQuality={setQuality} initial={initialQuality} />}
         {ambient && ambient.type !== 'whisper' && (
           <AmbientScene event={ambient} theme={theme} onDone={ambientDone} />
         )}
