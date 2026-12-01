@@ -2705,6 +2705,15 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     { level: string; position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov?: number; distance: number; fitDistance: number }[]
   >([])
   const [capOpen, setCapOpen] = useState(false)
+  // User-captured per-level views — auto-applied on capture and persisted,
+  // taking precedence over the built-in LEVEL_VIEW_TUNE defaults.
+  const [userViewTunes, setUserViewTunes] = useState<Record<string, { distScale?: number; targetOffset?: { x: number; y: number; z: number } }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ric-level-view-tunes') ?? '{}')
+    } catch {
+      return {}
+    }
+  })
   // Live 2D view state (the fallback's dedicated feed) — 📸 captures work
   // in 2D too, producing the same capture shape as the 3D camera path.
   const view2dRef = useRef<{ scale: number; fitScale: number; midX: number; midY: number } | null>(null)
@@ -2713,6 +2722,30 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   }, [])
   const captureView = () => {
     const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+    // Field center in world coords (same visible set the 2D fit uses) —
+    // turns the capture into a ready tune without any manual math.
+    let cx = 0, cy = 0
+    const fitNodes = displayNodes.filter((n) => !n.hidden && !n.noFit && !n.muted)
+    if (fitNodes.length) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      for (const n of fitNodes) {
+        minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
+        minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
+      }
+      cx = (minX + maxX) / 2
+      cy = (minY + maxY) / 2
+    }
+    const applyTune = (distance: number, fitDistance: number, target: { x: number; y: number; z: number }) => {
+      const tune = {
+        distScale: fitDistance > 0 ? distance / fitDistance : 1,
+        targetOffset: { x: target.x - cx, y: target.y - cy, z: 0 },
+      }
+      setUserViewTunes((prev) => {
+        const next = { ...prev, [level]: tune }
+        try { localStorage.setItem('ric-level-view-tunes', JSON.stringify(next)) } catch { /* non-persistent */ }
+        return next
+      })
+    }
     const v2 = view2dRef.current
     if (v2 && v2.scale > 0 && v2.fitScale > 0) {
       // 2D zoom is inverse distance: distScale = distance/fitDistance
@@ -2725,12 +2758,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         distance: 1 / v2.scale,
         fitDistance: 1 / v2.fitScale,
       }])
+      applyTune(1 / v2.scale, 1 / v2.fitScale, { x: v2.midX, y: v2.midY, z: 0 })
       setCapOpen(true)
       return
     }
     const c = lastCamRef.current
     if (!c?.position) return
     setViewCaptures((l) => [...l, { level, position: c.position!, target: c.target, fov: c.fov, distance: c.distance, fitDistance: c.fitDistance }])
+    applyTune(c.distance, c.fitDistance, c.target)
     setCapOpen(true)
   }
 
@@ -4631,9 +4666,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     beams={browseBeams}
                     place={browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : 'verses'}
                     viewTune={
-                      LEVEL_VIEW_TUNE[
+                      (userViewTunes[
                         browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
-                      ]
+                      ] ?? LEVEL_VIEW_TUNE[
+                        browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+                      ])
                     }
                     ghosts={browseGhosts}
                     transition={flyThrough}
@@ -5123,11 +5160,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                       <b>View captures</b>
                       <button type="button" onClick={() => setCapOpen(false)}>✕</button>
                     </div>
+                    <small>Each capture auto-applies as that level's default view, saved on this device.</small>
                     <div className="wf-viewcap-list">
                       {viewCaptures.map((c, i) => (
                         <div key={i} className="wf-viewcap-row">
                           <b>{c.level}</b>
-                          {` pos(${c.position.x.toFixed(1)}, ${c.position.y.toFixed(1)}, ${c.position.z.toFixed(1)}) tgt(${c.target.x.toFixed(1)}, ${c.target.y.toFixed(1)}, ${c.target.z.toFixed(1)}) fov ${c.fov?.toFixed(0) ?? '—'} dist ${c.distance.toFixed(0)} fit ${c.fitDistance.toFixed(0)}`}
+                          {` pos(${c.position.x.toFixed(1)}, ${c.position.y.toFixed(1)}, ${c.position.z.toFixed(1)}) tgt(${c.target.x.toFixed(1)}, ${c.target.y.toFixed(1)}, ${c.target.z.toFixed(1)}) fov ${c.fov?.toFixed(0) ?? '—'} dist ${c.distance < 10 ? c.distance.toFixed(2) : c.distance.toFixed(0)} fit ${c.fitDistance < 10 ? c.fitDistance.toFixed(2) : c.fitDistance.toFixed(0)}`}
                         </div>
                       ))}
                     </div>
@@ -5145,6 +5183,15 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                         Copy JSON
                       </button>
                       <button type="button" onClick={() => setViewCaptures([])}>Clear</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserViewTunes({})
+                          try { localStorage.removeItem('ric-level-view-tunes') } catch { /* non-persistent */ }
+                        }}
+                      >
+                        Reset tuned views
+                      </button>
                     </div>
                   </div>
                 )}
