@@ -5099,6 +5099,21 @@ function Network2DFallback({
     setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
   }, [nodes, viewport.width, viewport.height])
   const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
+  // Selection dives TOWARD the star, like the 3D flight — center it and
+  // bring the view in, never out. Runs only on an actual selection change
+  // and after the fit effect, so a drill's selection wins over the fit.
+  const prevSelectedRef = useRef(selectedId)
+  useEffect(() => {
+    if (prevSelectedRef.current === selectedId) return
+    prevSelectedRef.current = selectedId
+    if (!selectedId) return
+    const n = nodes.find((node) => node.id === selectedId)
+    if (!n) return
+    const s = Math.min(16, Math.max(scaleRef.current, 2.2))
+    setScale(s)
+    setTranslate({ x: -n.x * s, y: -n.y * s })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, nodes])
   useEffect(() => {
     if (viewport.width && viewport.height) fitView()
     // Fit only when the FIELD changes (level drill, explicit reset) or the
