@@ -128,16 +128,15 @@ const LEVEL_VIEW_TUNE: Record<
   // distScale defaults captured by the app owner (📸 tool, 2026-11-30).
   // User captures via the same tool override these per device.
   versions: {
-    distScale: 0.9852,
+    distScale: 1.2099,
   },
   books: {
-    distScale: 1.7864,
+    distScale: 0.5933,
     targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
     dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
   },
   chapters: {
-    // Centered, same framing as the verses level — no pan offset.
-    distScale: 1.22,
+    distScale: 1.331,
     dir: { x: 0, y: 0, z: 1 },
   },
   verses: {
