@@ -1,4 +1,5 @@
 import type { BiblePassage } from '@youversion/platform-core'
+import { usfmToOsis } from './usfm'
 
 export type ReaderReference = {
   bookId: string
@@ -35,75 +36,83 @@ const BIBLE_API_TRANSLATIONS: Record<string, string> = {
   'darby': 'darby',
 }
 
+// Keyed by the app's canonical OSIS book codes (bookTaxonomy convention:
+// 'Gen', 'Deut', '1Cor', 'Matt'). The previous map used a third, Sword-style
+// convention ('Deu', '1Co', 'Mat') that most canonical ids never matched —
+// BBE/OEB failed on most books with the generic "did not return" error.
+// USFM ids from YouVersion ('GEN', 'MAT', 'JHN') normalize through
+// usfmToOsis in resolveBookName below.
 const BOOK_NAMES: Record<string, string> = {
   Gen: 'Genesis',
-  Exo: 'Exodus',
+  Exod: 'Exodus',
   Lev: 'Leviticus',
   Num: 'Numbers',
-  Deu: 'Deuteronomy',
-  Jos: 'Joshua',
-  Jdg: 'Judges',
-  Rut: 'Ruth',
-  '1Sa': '1 Samuel',
-  '2Sa': '2 Samuel',
-  '1Ki': '1 Kings',
-  '2Ki': '2 Kings',
-  '1Ch': '1 Chronicles',
-  '2Ch': '2 Chronicles',
-  Ezr: 'Ezra',
+  Deut: 'Deuteronomy',
+  Josh: 'Joshua',
+  Judg: 'Judges',
+  Ruth: 'Ruth',
+  '1Sam': '1 Samuel',
+  '2Sam': '2 Samuel',
+  '1Kgs': '1 Kings',
+  '2Kgs': '2 Kings',
+  '1Chr': '1 Chronicles',
+  '2Chr': '2 Chronicles',
+  Ezra: 'Ezra',
   Neh: 'Nehemiah',
-  Est: 'Esther',
+  Esth: 'Esther',
   Job: 'Job',
-  Psa: 'Psalms',
   Ps: 'Psalms',
-  Exod: 'Exodus',
-  Pro: 'Proverbs',
-  Ecc: 'Ecclesiastes',
-  Son: 'Song of Solomon',
+  Prov: 'Proverbs',
+  Eccl: 'Ecclesiastes',
+  Song: 'Song of Solomon',
   Isa: 'Isaiah',
   Jer: 'Jeremiah',
   Lam: 'Lamentations',
-  Eze: 'Ezekiel',
+  Ezek: 'Ezekiel',
   Dan: 'Daniel',
   Hos: 'Hosea',
-  Joe: 'Joel',
-  Amo: 'Amos',
-  Oba: 'Obadiah',
-  Jon: 'Jonah',
+  Joel: 'Joel',
+  Amos: 'Amos',
+  Obad: 'Obadiah',
+  Jonah: 'Jonah',
   Mic: 'Micah',
   Nah: 'Nahum',
   Hab: 'Habakkuk',
-  Zep: 'Zephaniah',
+  Zeph: 'Zephaniah',
   Hag: 'Haggai',
-  Zec: 'Zechariah',
+  Zech: 'Zechariah',
   Mal: 'Malachi',
-  Mat: 'Matthew',
-  Mar: 'Mark',
-  Luk: 'Luke',
-  Joh: 'John',
-  Act: 'Acts',
+  Matt: 'Matthew',
+  Mark: 'Mark',
+  Luke: 'Luke',
+  John: 'John',
+  Acts: 'Acts',
   Rom: 'Romans',
-  '1Co': '1 Corinthians',
-  '2Co': '2 Corinthians',
+  '1Cor': '1 Corinthians',
+  '2Cor': '2 Corinthians',
   Gal: 'Galatians',
   Eph: 'Ephesians',
-  Php: 'Philippians',
+  Phil: 'Philippians',
   Col: 'Colossians',
-  '1Th': '1 Thessalonians',
-  '2Th': '2 Thessalonians',
-  '1Ti': '1 Timothy',
-  '2Ti': '2 Timothy',
-  Tit: 'Titus',
-  Phm: 'Philemon',
+  '1Thess': '1 Thessalonians',
+  '2Thess': '2 Thessalonians',
+  '1Tim': '1 Timothy',
+  '2Tim': '2 Timothy',
+  Titus: 'Titus',
+  Phlm: 'Philemon',
   Heb: 'Hebrews',
-  Jam: 'James',
-  '1Pe': '1 Peter',
-  '2Pe': '2 Peter',
-  '1Jo': '1 John',
-  '2Jo': '2 John',
-  '3Jo': '3 John',
-  Jud: 'Jude',
+  Jas: 'James',
+  '1Pet': '1 Peter',
+  '2Pet': '2 Peter',
+  '1John': '1 John',
+  '2John': '2 John',
+  '3John': '3 John',
+  Jude: 'Jude',
   Rev: 'Revelation',
+}
+
+function resolveBookName(bookId: string): string | undefined {
+  return BOOK_NAMES[bookId] ?? BOOK_NAMES[usfmToOsis(bookId)]
 }
 
 function escapeHtml(value: string): string {
@@ -138,7 +147,7 @@ export async function probeBibleApiPassage(version: VersionMenuEntry, reference:
   const translation = getBibleApiTranslation(version)
   if (!translation) return false
 
-  const bookName = BOOK_NAMES[reference.bookId]
+  const bookName = resolveBookName(reference.bookId)
   if (!bookName) return false
 
   const url = `https://bible-api.com/${encodeURIComponent(bookName)}+${reference.chapter}?translation=${translation}`
@@ -158,13 +167,22 @@ export async function fetchBibleApiPassage(
   const translation = getBibleApiTranslation(version)
   if (!translation) return null
 
-  const bookName = BOOK_NAMES[reference.bookId]
-  if (!bookName) return null
+  const bookName = resolveBookName(reference.bookId)
+  if (!bookName) {
+    // Unknown book code is a real failure, not an empty passage — surface
+    // it instead of collapsing into the generic "did not return" message.
+    throw new Error(`bible-api.com: unrecognized book id "${reference.bookId}"`)
+  }
 
   const url = `https://bible-api.com/${encodeURIComponent(bookName)}+${reference.chapter}?translation=${translation}`
 
+  // Status-tagged errors (matching fetchApiBiblePassage) so the reader can
+  // tell a canon miss (404) from an access/network failure instead of
+  // collapsing every non-ok response into a null "does not contain".
   const response = await fetch(url)
-  if (!response.ok) return null
+  if (!response.ok) {
+    throw new Error(`bible-api.com ${response.status} for ${translation} ${bookName} ${reference.chapter}`)
+  }
 
   const data = await response.json() as {
     reference?: string
@@ -173,7 +191,9 @@ export async function fetchBibleApiPassage(
     translation_name?: string
   } | null
 
-  if (!data || !Array.isArray(data.verses) || !data.verses.length) return null
+  if (!data || !Array.isArray(data.verses) || !data.verses.length) {
+    throw new Error(`bible-api.com 404: no verses for ${translation} ${bookName} ${reference.chapter}`)
+  }
 
   const content = data.verses
     .map((verse) => {

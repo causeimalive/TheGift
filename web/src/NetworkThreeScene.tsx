@@ -422,7 +422,15 @@ function DomSkyFallback({
           return (
             <div
               key={n.id}
-              style={{ position: 'absolute', left: `${left}%`, top: `${top}%`, transform: 'translate(-50%, -50%)' }}
+              style={{
+                position: 'absolute',
+                left: `${left}%`,
+                top: `${top}%`,
+                // Counter-scale the marker so stars and labels keep a
+                // constant screen size at any zoom (like the 3D Html
+                // labels) — positions still track the field's transform.
+                transform: `translate(-50%, -50%) scale(${1 / view.s})`,
+              }}
             >
               <button
                 type="button"
@@ -486,10 +494,14 @@ function getMaxLabelsForQuality(quality: Quality): number {
 // on a fixed low cadence. A fast GPU renders the low tier at a silky 60fps
 // and feels nothing like a struggling machine — capping at ~15fps makes
 // the 'Low 3D' test mode faithful to a software rasterizer's frame budget.
+// advance() takes SECONDS under frameloop="never" (delta = timestamp -
+// clock.elapsedTime) — passing performance.now() milliseconds made the
+// first delta enormous and spun every ambient rotation out of control.
 function FrameLimiter({ fps }: { fps: number }) {
   const advance = useThree((s) => s.advance)
   useEffect(() => {
-    const t = setInterval(() => advance(performance.now()), 1000 / fps)
+    const start = performance.now()
+    const t = setInterval(() => advance((performance.now() - start) / 1000), 1000 / fps)
     return () => clearInterval(t)
   }, [advance, fps])
   return null

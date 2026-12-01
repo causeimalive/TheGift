@@ -192,7 +192,7 @@ function fetchVersionSample(versionId: number): Promise<string | null> {
         // bible-api.com extras (BBE, YLT, OEB) — chapter fetch + verse pull.
         const bibleApiComEntry = BIBLE_API_COM_VERSIONS.find((v) => v.id === versionId)
         if (bibleApiComEntry) {
-          const passage = await fetchBibleApiPassage(bibleApiComEntry, { bookId: 'Joh', chapter: 3 })
+          const passage = await fetchBibleApiPassage(bibleApiComEntry, { bookId: 'John', chapter: 3 })
           const m = passage?.content.match(/v="16">([\s\S]*?)(?=<div class="yv-v|$)/)
           return m ? stripVerseHtml(m[1]).replace(/^\d+\s*/, '') : null
         }
