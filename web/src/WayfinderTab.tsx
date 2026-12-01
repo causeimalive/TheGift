@@ -142,6 +142,9 @@ const LEVEL_VIEW_TUNE: Record<
   verses: {
     distScale: 1.22,
   },
+  ember: {
+    distScale: 0.4189,
+  },
 }
 
 // The user's marks rendered as a guided journey — plays through the real
