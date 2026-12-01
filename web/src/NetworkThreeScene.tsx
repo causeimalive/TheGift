@@ -4996,6 +4996,7 @@ function Network2DFallback({
   rings,
   cardExtraFor,
   dockExtra,
+  resetSignal,
 }: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -5097,9 +5098,15 @@ function Network2DFallback({
     setScale(fitScale)
     setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
   }, [nodes, viewport.width, viewport.height])
+  const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
   useEffect(() => {
     if (viewport.width && viewport.height) fitView()
-  }, [nodes, fitView, viewport.width, viewport.height])
+    // Fit only when the FIELD changes (level drill, explicit reset) or the
+    // viewport resizes. Selection rebuilds the nodes array with the same
+    // ids — fitting on that reference change zoomed the user back out
+    // every time they selected a verse.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldKey, resetSignal, viewport.width, viewport.height])
 
   // Non-passive wheel listener: React's onWheel is passive at the root, so
   // preventDefault there can't stop the page scrolling. Zoom is anchored
