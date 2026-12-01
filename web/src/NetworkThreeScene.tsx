@@ -5003,7 +5003,6 @@ function Network2DFallback({
   const [translate, setTranslate] = useState({ x: 0, y: 0 })
   const [isDragging, setIsDragging] = useState(false)
   const dragStart = useRef({ x: 0, y: 0 })
-  const translateStart = useRef({ x: 0, y: 0 })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [dismissedCardId, setDismissedCardId] = useState<string | null>(null)
   const [r, g, b] = scenePalette(theme).clearColor
@@ -5097,21 +5096,39 @@ function Network2DFallback({
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    setIsDragging(true)
+  // Pan: translate is applied BEFORE scale() in the SVG transform, so the
+  // pan offset is in SCREEN pixels — dividing the drag delta by scale (the
+  // old math) made the field crawl at high zoom and race at low zoom.
+  // Pointer capture starts only past a movement threshold, so plain taps
+  // still deliver node clicks, and drags survive leaving the container.
+  const panDragRef = useRef<{ sx: number; sy: number; startT: { x: number; y: number }; moved: boolean } | null>(null)
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType !== 'touch') return
     dragStart.current = { x: e.clientX, y: e.clientY }
-    translateStart.current = { ...translate }
+    panDragRef.current = { sx: e.clientX, sy: e.clientY, startT: { ...translateRef.current }, moved: false }
   }
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging) return
-    const dx = (e.clientX - dragStart.current.x) / scale
-    const dy = (e.clientY - dragStart.current.y) / scale
-    setTranslate({ x: translateStart.current.x + dx, y: translateStart.current.y + dy })
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const d = panDragRef.current
+    if (!d) return
+    const dx = e.clientX - d.sx
+    const dy = e.clientY - d.sy
+    if (!d.moved) {
+      if (Math.abs(dx) + Math.abs(dy) < 5) return
+      d.moved = true
+      setIsDragging(true)
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }
+    setTranslate({ x: d.startT.x + dx, y: d.startT.y + dy })
   }
-
-  const handleMouseUp = () => setIsDragging(false)
-  const handleMouseLeave = () => setIsDragging(false)
+  const handlePointerUp = (e: React.PointerEvent) => {
+    panDragRef.current = null
+    setIsDragging(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+  }
+  const handlePointerCancel = () => {
+    panDragRef.current = null
+    setIsDragging(false)
+  }
 
   const handleNodeClick = (id: string) => (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -5158,10 +5175,10 @@ function Network2DFallback({
     <div
       ref={containerRef}
       className={`network-three-scene-shell network-2d-fallback ${theme}`}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseLeave}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
       onClick={handleVoidClick}
       style={{
         position: 'relative',
