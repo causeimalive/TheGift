@@ -4999,6 +4999,16 @@ function Network2DFallback({
 }: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const update = () => setViewport({ width: el.clientWidth, height: el.clientHeight })
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const [scale, setScale] = useState(1)
   const [translate, setTranslate] = useState({ x: 0, y: 0 })
   const [isDragging, setIsDragging] = useState(false)
@@ -5057,17 +5067,39 @@ function Network2DFallback({
       .filter((e): e is { edge: NetworkEdge; source: NetworkNode; target: NetworkNode } => Boolean(e.source && e.target))
   }, [edges, nodeById])
 
-  const center = useMemo(() => {
-    const x = nodes.reduce((sum, n) => sum + n.x, 0) / Math.max(nodes.length, 1)
-    const y = nodes.reduce((sum, n) => sum + n.y, 0) / Math.max(nodes.length, 1)
-    return { x, y }
-  }, [nodes])
-
-  // Each level opens at its fit view: zoom resets and the field recenters.
+  // Fit-to-bounds: the old fallback centered the centroid at scale 1, so
+  // wide verse fields overflowed off-screen and tiny fields sat lost in
+  // space. Fit the visible field into the viewport with a margin, the 2D
+  // equivalent of the 3D camera's fitPositionFor. Runs on level entry,
+  // viewport resize, and the ⤾ reset button.
+  const fitView = useCallback(() => {
+    const fitNodes = nodes.filter((n) => !n.hidden && !n.noFit && !n.muted)
+    const w = viewport.width || 800
+    const h = viewport.height || 460
+    // A fitted level is never already "escaped" — the zoom-out escape
+    // re-arms only once the user zooms back in past the threshold.
+    escapeArmedRef.current = false
+    if (!fitNodes.length) {
+      setScale(1)
+      setTranslate({ x: 0, y: 0 })
+      return
+    }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const n of fitNodes) {
+      minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
+      minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
+    }
+    const midX = (minX + maxX) / 2
+    const midY = (minY + maxY) / 2
+    const spanX = Math.max(maxX - minX, 40)
+    const spanY = Math.max(maxY - minY, 40)
+    const fitScale = Math.max(0.2, Math.min(2.5, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY)))
+    setScale(fitScale)
+    setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
+  }, [nodes, viewport.width, viewport.height])
   useEffect(() => {
-    setScale(1)
-    setTranslate({ x: -center.x, y: -center.y })
-  }, [nodes, center.x, center.y])
+    if (viewport.width && viewport.height) fitView()
+  }, [nodes, fitView, viewport.width, viewport.height])
 
   // Non-passive wheel listener: React's onWheel is passive at the root, so
   // preventDefault there can't stop the page scrolling. Zoom is anchored
@@ -5197,9 +5229,9 @@ function Network2DFallback({
         height="100%"
         style={{ display: 'block' }}
         preserveAspectRatio="xMidYMid slice"
-        viewBox={`0 0 ${containerRef.current?.clientWidth || 800} ${containerRef.current?.clientHeight || 460}`}
+        viewBox={`0 0 ${viewport.width || 800} ${viewport.height || 460}`}
       >
-        <g transform={`translate(${translate.x + (containerRef.current?.clientWidth || 800) / 2}, ${translate.y + (containerRef.current?.clientHeight || 460) / 2}) scale(${scale})`}>
+        <g transform={`translate(${translate.x + (viewport.width || 800) / 2}, ${translate.y + (viewport.height || 460) / 2}) scale(${scale})`}>
           {rings?.map((ring, i) => (
             <circle
               key={`ring-${i}`}
@@ -5278,7 +5310,10 @@ function Network2DFallback({
           })}
         </g>
       </svg>
-      <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 2 }}>
+      <div
+        style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 2 }}
+        onClick={(e) => e.stopPropagation()}
+      >
         {([
           ['+', 'Zoom in', 1.25],
           ['−', 'Zoom out', 1 / 1.25],
@@ -5312,10 +5347,7 @@ function Network2DFallback({
         <button
           type="button"
           aria-label="Reset view"
-          onClick={() => {
-            setScale(1)
-            setTranslate({ x: -center.x, y: -center.y })
-          }}
+          onClick={fitView}
           style={{
             width: 32,
             height: 32,
