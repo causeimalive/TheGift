@@ -4997,6 +4997,7 @@ function Network2DFallback({
   cardExtraFor,
   dockExtra,
   resetSignal,
+  viewTune,
 }: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -5090,14 +5091,17 @@ function Network2DFallback({
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
       minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
     }
-    const midX = (minX + maxX) / 2
-    const midY = (minY + maxY) / 2
+    const midX = (minX + maxX) / 2 + (viewTune?.targetOffset?.x ?? 0)
+    const midY = (minY + maxY) / 2 + (viewTune?.targetOffset?.y ?? 0)
     const spanX = Math.max(maxX - minX, 40)
     const spanY = Math.max(maxY - minY, 40)
-    const fitScale = Math.max(0.2, Math.min(2.5, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY)))
+    // The per-level view tune is shared with 3D: distScale multiplies fit
+    // DISTANCE, so it divides the 2D zoom; dir is 3D-only and ignored.
+    const distScale = viewTune?.distScale ?? 1
+    const fitScale = Math.max(0.2, Math.min(16, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
     setScale(fitScale)
     setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
-  }, [nodes, viewport.width, viewport.height])
+  }, [nodes, viewport.width, viewport.height, viewTune])
   const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
   // Selection dives TOWARD the star, like the 3D flight — center it and
   // bring the view in, never out. Runs only on an actual selection change
