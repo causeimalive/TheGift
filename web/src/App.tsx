@@ -4846,6 +4846,33 @@ function FallbackMapView({
   useEffect(() => {
     onViewChange?.(panOffset, scale)
   }, [panOffset, scale, onViewChange])
+  // Desktop zoom: non-passive wheel, anchored at the cursor so the world
+  // point under the pointer stays put (the pinch gesture's behavior).
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      if (!viewport.width || !viewport.height) return
+      const rect = el.getBoundingClientRect()
+      const cx = e.clientX - rect.left
+      const cy = e.clientY - rect.top
+      const s0 = scaleRef.current
+      const s1 = clamp(s0 * Math.exp(-e.deltaY * 0.0015), 0.75, 8)
+      const p0 = panOffsetRef.current
+      const k = s1 / s0
+      const nextPan = {
+        x: (viewport.width / 2 + p0.x - cx) * k + cx - viewport.width / 2,
+        y: (viewport.height / 2 + p0.y - cy) * k + cy - viewport.height / 2,
+      }
+      panOffsetRef.current = nextPan
+      scaleRef.current = s1
+      setPanOffset(nextPan)
+      setScale(s1)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [viewport.width, viewport.height, containerRef])
   // Pan the focused place into view — the fallback has no panTo, so a
   // Wayfinder jump or a selected stop recenters by math instead. Center of
   // the viewport in world coords is centerWorld - panOffset / scale.
@@ -4884,9 +4911,8 @@ function FallbackMapView({
     startMidpoint: { x: 0, y: 0 },
     focusWorld: { x: centerWorld.x, y: centerWorld.y },
   })
-  const tileCount = 2 ** FALLBACK_MAP_ZOOM
   const minScale = 0.75
-  const maxScale = 2.5
+  const maxScale = 8
   const visibleTopLeft = useMemo(
     () => ({
       x: centerWorld.x - (viewport.width / 2 + panOffset.x) / scale,
@@ -4905,29 +4931,37 @@ function FallbackMapView({
   const tiles = useMemo(() => {
     if (!viewport.width || !viewport.height) return []
 
+    // Sharpest OSM tile level for the current scale: the old fixed-z4
+    // tiles were CSS-upscaled into mush on close-ups. World/pan math stays
+    // in FALLBACK_MAP_ZOOM units; f converts to the tile level's units.
+    const z = Math.max(FALLBACK_MAP_ZOOM, Math.min(8, FALLBACK_MAP_ZOOM + Math.floor(Math.log2(scale) + 0.5)))
+    const f = 2 ** (z - FALLBACK_MAP_ZOOM)
+    const tileCount = 2 ** z
+
     // One-tile bleed margin so a mid-gesture pan doesn't show bare backdrop
     // at the edges before the next render catches up.
-    const startTileX = Math.floor(visibleTopLeft.x / TILE_SIZE) - 1
-    const endTileX = Math.floor(visibleBottomRight.x / TILE_SIZE) + 1
-    const startTileY = Math.floor(visibleTopLeft.y / TILE_SIZE) - 1
-    const endTileY = Math.floor(visibleBottomRight.y / TILE_SIZE) + 1
+    const startTileX = Math.floor((visibleTopLeft.x * f) / TILE_SIZE) - 1
+    const endTileX = Math.floor((visibleBottomRight.x * f) / TILE_SIZE) + 1
+    const startTileY = Math.floor((visibleTopLeft.y * f) / TILE_SIZE) - 1
+    const endTileY = Math.floor((visibleBottomRight.y * f) / TILE_SIZE) + 1
 
-    const tileList: Array<{ x: number; y: number; src: string }> = []
+    const tileList: Array<{ x: number; y: number; size: number; src: string }> = []
 
     for (let tileY = startTileY; tileY <= endTileY; tileY += 1) {
       if (tileY < 0 || tileY >= tileCount) continue
       for (let tileX = startTileX; tileX <= endTileX; tileX += 1) {
         const wrappedX = ((tileX % tileCount) + tileCount) % tileCount
         tileList.push({
-          x: (tileX * TILE_SIZE - visibleTopLeft.x) * scale,
-          y: (tileY * TILE_SIZE - visibleTopLeft.y) * scale,
-          src: `https://tile.openstreetmap.org/${FALLBACK_MAP_ZOOM}/${wrappedX}/${tileY}.png`,
+          x: ((tileX * TILE_SIZE) / f - visibleTopLeft.x) * scale,
+          y: ((tileY * TILE_SIZE) / f - visibleTopLeft.y) * scale,
+          size: (TILE_SIZE / f) * scale,
+          src: `https://tile.openstreetmap.org/${z}/${wrappedX}/${tileY}.png`,
         })
       }
     }
 
     return tileList
-  }, [scale, tileCount, visibleBottomRight.x, visibleBottomRight.y, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
+  }, [scale, visibleBottomRight.x, visibleBottomRight.y, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
 
   // World projections are stable per place/path — hoist the trig out of the
   // per-frame path so a commit only pays multiplication + a viewport filter.
@@ -4957,6 +4991,27 @@ function FallbackMapView({
           point.y <= viewport.height + 64,
       )
   }, [placeWorldPoints, scale, visibleTopLeft.x, visibleTopLeft.y, viewport.height, viewport.width])
+
+  // Label placement: pins always render, but labels are placed greedily
+  // (active → relevant → rest) and skipped when they'd overlap an
+  // already-placed label — dense areas (Jerusalem!) were an unreadable
+  // pile of overlapping names. Full names stay on the pin's title tooltip.
+  const labeledMarkerIds = useMemo(() => {
+    const placed: Array<{ x0: number; x1: number; y0: number; y1: number }> = []
+    const ids = new Set<string>()
+    const priority = (id: string) => (id === activePlaceId ? 0 : relevantIds.has(id) ? 1 : 2)
+    const ranked = [...markerPoints].sort((a, b) => priority(a.place.id) - priority(b.place.id))
+    for (const point of ranked) {
+      const name = modernNames ? (point.place.modernName ?? point.place.name) : point.place.name
+      const w = name.length * 5.5 + 12
+      const rect = { x0: point.x - w / 2, x1: point.x + w / 2, y0: point.y + 6, y1: point.y + 24 }
+      const collides = placed.some((r) => rect.x0 < r.x1 && rect.x1 > r.x0 && rect.y0 < r.y1 && rect.y1 > r.y0)
+      if (collides && point.place.id !== activePlaceId) continue
+      placed.push(rect)
+      ids.add(point.place.id)
+    }
+    return ids
+  }, [markerPoints, activePlaceId, relevantIds, modernNames])
 
   const pathPixels = useMemo(() => {
     if (!viewport.width || !viewport.height) return []
@@ -5150,7 +5205,7 @@ function FallbackMapView({
               // broken-image icons; the antique backdrop + pins still work.
               event.currentTarget.style.visibility = 'hidden'
             }}
-            style={{ left: tile.x, top: tile.y, width: TILE_SIZE * scale, height: TILE_SIZE * scale }}
+            style={{ left: tile.x, top: tile.y, width: tile.size, height: tile.size }}
           />
         ))}
 
@@ -5181,11 +5236,32 @@ function FallbackMapView({
               title={modernNames && point.place.modernName ? `${point.place.name} · ${point.place.modernName}` : point.place.name}
             >
               <span className="map-pin-dot" />
-              <span className="map-pin-label">{modernNames ? (point.place.modernName ?? point.place.name) : point.place.name}</span>
+              {labeledMarkerIds.has(point.place.id) && (
+                <span className="map-pin-label">{modernNames ? (point.place.modernName ?? point.place.name) : point.place.name}</span>
+              )}
             </button>
           )
         })}
       </div>
+      <a
+        href="https://www.openstreetmap.org/copyright"
+        target="_blank"
+        rel="noreferrer"
+        style={{
+          position: 'absolute',
+          bottom: 4,
+          right: 6,
+          zIndex: 5,
+          fontSize: 10,
+          padding: '1px 6px',
+          borderRadius: 6,
+          textDecoration: 'none',
+          color: theme === 'dark' ? 'rgba(230,225,210,0.8)' : 'rgba(60,50,35,0.8)',
+          background: theme === 'dark' ? 'rgba(15,15,20,0.55)' : 'rgba(250,246,235,0.65)',
+        }}
+      >
+        © OpenStreetMap contributors
+      </a>
     </div>
   )
 }

@@ -5087,7 +5087,7 @@ function Network2DFallback({
       const cx = e.clientX - rect.left - rect.width / 2
       const cy = e.clientY - rect.top - rect.height / 2
       const s0 = scaleRef.current
-      const s1 = Math.max(0.2, Math.min(4, s0 * (1 - e.deltaY * 0.001)))
+      const s1 = Math.max(0.2, Math.min(16, s0 * (1 - e.deltaY * 0.001)))
       const t0 = translateRef.current
       const k = s1 / s0
       setTranslate({ x: cx - (cx - t0.x) * k, y: cy - (cy - t0.y) * k })
@@ -5272,7 +5272,7 @@ function Network2DFallback({
             aria-label={label}
             onClick={() => {
               const s0 = scaleRef.current
-              const s1 = Math.max(0.2, Math.min(4, s0 * factor))
+              const s1 = Math.max(0.2, Math.min(16, s0 * factor))
               const k = s1 / s0
               const t0 = translateRef.current
               setTranslate({ x: t0.x * k, y: t0.y * k })
