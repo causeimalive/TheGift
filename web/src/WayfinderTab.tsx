@@ -136,14 +136,12 @@ const LEVEL_VIEW_TUNE: Record<
     dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
   },
   chapters: {
-    // Framed slightly beyond auto-fit (1.15) — at fit distance the outer
-    // ring's chapter glows kissed the viewport edge.
-    distScale: 1.3533,
-    targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
+    // Centered, same framing as the verses level — no pan offset.
+    distScale: 1.22,
     dir: { x: 0, y: 0, z: 1 },
   },
   verses: {
-    distScale: 1.21,
+    distScale: 1.22,
   },
 }
 
