@@ -5104,7 +5104,7 @@ function Network2DFallback({
     // The per-level view tune is shared with 3D: distScale multiplies fit
     // DISTANCE, so it divides the 2D zoom; dir is 3D-only and ignored.
     const distScale = viewTune?.distScale ?? 1
-    const fitScale = Math.max(0.2, Math.min(16, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
+    const fitScale = Math.max(0.2, Math.min(64, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
     lastFitScaleRef.current = fitScale
     setScale(fitScale)
     // Render negates world Y (SVG is +Y-down), so centering a world point
@@ -5122,7 +5122,7 @@ function Network2DFallback({
     if (!selectedId) return
     const n = nodes.find((node) => node.id === selectedId)
     if (!n) return
-    const s = Math.min(16, Math.max(scaleRef.current, 2.2))
+    const s = Math.min(64, Math.max(scaleRef.current, 2.2))
     setScale(s)
     setTranslate({ x: -n.x * s, y: n.y * s })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5165,7 +5165,7 @@ function Network2DFallback({
       const cx = e.clientX - rect.left - rect.width / 2
       const cy = e.clientY - rect.top - rect.height / 2
       const s0 = scaleRef.current
-      const s1 = Math.max(0.2, Math.min(16, s0 * (1 - e.deltaY * 0.001)))
+      const s1 = Math.max(0.2, Math.min(64, s0 * (1 - e.deltaY * 0.001)))
       const t0 = translateRef.current
       const k = s1 / s0
       setTranslate({ x: cx - (cx - t0.x) * k, y: cy - (cy - t0.y) * k })
@@ -5373,7 +5373,7 @@ function Network2DFallback({
             aria-label={label}
             onClick={() => {
               const s0 = scaleRef.current
-              const s1 = Math.max(0.2, Math.min(16, s0 * factor))
+              const s1 = Math.max(0.2, Math.min(64, s0 * factor))
               const k = s1 / s0
               const t0 = translateRef.current
               setTranslate({ x: t0.x * k, y: t0.y * k })
