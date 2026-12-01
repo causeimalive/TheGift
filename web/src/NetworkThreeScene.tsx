@@ -296,195 +296,9 @@ function getGeometryDetail(quality: Quality): number {
 // skyMode.ts alongside the render-mode override so Settings can read it
 // without pulling in this lazy chunk.
 
-// No-WebGL / context-failure path: the same node field rendered as DOM
-// stars under an orthographic fit, with the 3D view's core interactions —
-// labeled, hoverable, selectable stars; wheel zoom around the cursor;
-// drag pan; zoom-reveal of deep-catalog stars (the 3D dive's stand-in);
-// and corner buttons for devices without a reliable wheel.
-function DomSkyFallback({
-  nodes,
-  theme,
-  onSelect,
-  onHover,
-  selectedId,
-}: {
-  nodes: NetworkNode[]
-  theme: 'dark' | 'light'
-  onSelect: (id: string | null) => void
-  onHover?: (id: string | null) => void
-  selectedId?: string | null
-}) {
-  const shellRef = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState({ s: 1, x: 0, y: 0 })
-  // Drag only begins past a movement threshold — capturing the pointer on
-  // pointerdown retargeted the click to the shell and star taps did nothing.
-  const dragRef = useRef<{ px: number; py: number; moved: boolean } | null>(null)
-
-  // Deep-catalog stars stay hidden at the fit view (like the 3D wide shot)
-  // and appear once the user zooms in — the 2D equivalent of the dive.
-  const visible = useMemo(
-    () => nodes.filter((n) => !n.muted && (!n.hidden || view.s > 1.4)),
-    [nodes, view.s],
-  )
-  const bounds = useMemo(() => {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-    for (const n of nodes) {
-      if (n.muted || n.hidden || n.noFit) continue
-      minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
-      minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
-    }
-    if (!Number.isFinite(minX)) { minX = -50; maxX = 50; minY = -50; maxY = 50 }
-    return { minX, maxX, minY, maxY }
-  }, [nodes])
-
-  const zoomAt = useCallback((cx: number, cy: number, factor: number) => {
-    setView((v) => {
-      const s = Math.min(8, Math.max(0.5, v.s * factor))
-      const k = s / v.s
-      return { s, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k }
-    })
-  }, [])
-
-  useEffect(() => {
-    const el = shellRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const rect = el.getBoundingClientRect()
-      zoomAt(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.18 : 1 / 1.18)
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [zoomAt])
-
-  const dark = theme !== 'light'
-  const labelColor = dark ? 'rgba(232,224,205,0.92)' : 'rgba(60,45,20,0.92)'
-  const btnStyle = {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    border: `1px solid ${dark ? 'rgba(232,217,176,0.3)' : 'rgba(120,90,40,0.35)'}`,
-    background: dark ? 'rgba(20,18,14,0.75)' : 'rgba(250,246,235,0.85)',
-    color: dark ? '#e8d9b0' : '#6b5320',
-    fontSize: 16,
-    cursor: 'pointer',
-  } as const
-  const centerZoom = (factor: number) => {
-    const el = shellRef.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    zoomAt(rect.width / 2, rect.height / 2, factor)
-  }
-  return (
-    <div
-      ref={shellRef}
-      style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none', cursor: 'grab' }}
-      onPointerDown={(e) => {
-        dragRef.current = { px: e.clientX - view.x, py: e.clientY - view.y, moved: false }
-      }}
-      onPointerMove={(e) => {
-        const d = dragRef.current
-        if (!d) return
-        const nx = e.clientX - d.px
-        const ny = e.clientY - d.py
-        if (!d.moved) {
-          if (Math.abs(nx - view.x) + Math.abs(ny - view.y) < 5) return
-          d.moved = true
-          // Capture only once a real drag is underway, so a plain tap still
-          // delivers its click to the star button.
-          e.currentTarget.setPointerCapture(e.pointerId)
-        }
-        setView((v) => ({ ...v, x: nx, y: ny }))
-      }}
-      onPointerUp={(e) => {
-        const wasDrag = dragRef.current?.moved
-        dragRef.current = null
-        if (wasDrag && e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId)
-        }
-      }}
-      onPointerCancel={() => { dragRef.current = null }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`,
-          transformOrigin: '0 0',
-        }}
-      >
-        {visible.map((n) => {
-          const left = bounds.maxX > bounds.minX ? ((n.x - bounds.minX) / (bounds.maxX - bounds.minX)) * 92 + 4 : 50
-          const top = bounds.maxY > bounds.minY ? (1 - (n.y - bounds.minY) / (bounds.maxY - bounds.minY)) * 92 + 4 : 50
-          const color = n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b'
-          const px = Math.max(8, Math.min(18, n.size || 10))
-          const selected = selectedId === n.id
-          return (
-            <div
-              key={n.id}
-              style={{
-                position: 'absolute',
-                left: `${left}%`,
-                top: `${top}%`,
-                // Counter-scale the marker so stars and labels keep a
-                // constant screen size at any zoom (like the 3D Html
-                // labels) — positions still track the field's transform.
-                transform: `translate(-50%, -50%) scale(${1 / view.s})`,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => onSelect(n.id)}
-                onPointerEnter={() => onHover?.(n.id)}
-                onPointerLeave={() => onHover?.(null)}
-                title={n.detail || n.label}
-                aria-label={n.detail || n.label || 'star'}
-                style={{
-                  display: 'block',
-                  width: px,
-                  height: px,
-                  borderRadius: '50%',
-                  border: selected ? `2px solid ${dark ? '#f2d78a' : '#a97b1f'}` : 'none',
-                  padding: 0,
-                  background: color,
-                  boxShadow: selected
-                    ? `0 0 14px 3px ${color}`
-                    : `0 0 ${Math.round(px / 2)}px ${color}`,
-                  cursor: 'pointer',
-                }}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  left: px / 2 + 5,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  pointerEvents: 'none',
-                  whiteSpace: 'nowrap',
-                  fontSize: 11,
-                  lineHeight: 1.25,
-                  color: labelColor,
-                  textShadow: dark ? '0 1px 3px rgba(0,0,0,0.9)' : '0 1px 2px rgba(255,255,255,0.8)',
-                  textAlign: 'left',
-                }}
-              >
-                {n.label}
-                {n.labelSub && (
-                  <div style={{ fontSize: 9, opacity: 0.75 }}>{n.labelSub}</div>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-      <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 2 }}>
-        <button type="button" style={btnStyle} aria-label="Zoom in" onClick={() => centerZoom(1.3)}>+</button>
-        <button type="button" style={btnStyle} aria-label="Zoom out" onClick={() => centerZoom(1 / 1.3)}>−</button>
-        <button type="button" style={btnStyle} aria-label="Reset view" onClick={() => setView({ s: 1, x: 0, y: 0 })}>⤾</button>
-      </div>
-    </div>
-  )
-}
+// The 2D fallback renderer is Network2DFallback (bottom of file) — one
+// consolidated SVG scene serves the no-WebGL branch, the low-end device
+// heuristic, and the Settings '2D' simulation override.
 
 function getMaxLabelsForQuality(quality: Quality): number {
   return quality === 'low' ? 6 : quality === 'medium' ? 12 : 18
@@ -5065,8 +4879,8 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       className={`network-three-scene-shell ${theme}`}
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, background: `rgb(${cr * 255}, ${cg * 255}, ${cb * 255})` }}
     >
-      {skyMode === '2d' || !glProbe.ok ? (
-        <DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} onHover={handleHover} selectedId={props.selectedId} />
+      {!glProbe.ok ? (
+        <Network2DFallback {...props} />
       ) : (
       <Canvas
         camera={{ fov: 60, near: 1, far: 4000, position: [props.focus.x, props.focus.y, props.focus.z + 180] }}
@@ -5074,7 +4888,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
         gl={{ antialias: quality !== 'low', alpha: false, powerPreference: quality === 'low' ? 'low-power' : 'default' }}
         dpr={quality === 'low' ? 1 : [1, 1.5]}
         frameloop={skyMode === 'low3d' ? 'never' : 'always'}
-        fallback={<DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} onHover={handleHover} selectedId={props.selectedId} />}
+        fallback={<Network2DFallback {...props} />}
       >
         <SceneContent
           {...props}
@@ -5169,6 +4983,7 @@ function Network2DFallback({
   selectedId,
   onSelect,
   onHoverNode,
+  onCameraChange,
   theme,
   enterLabelFor,
   onEnterNode,
@@ -5176,7 +4991,7 @@ function Network2DFallback({
   rings,
   cardExtraFor,
   dockExtra,
-}: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
+}: Omit<NetworkThreeSceneProps, 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
@@ -5192,11 +5007,46 @@ function Network2DFallback({
     setDismissedCardId(null)
   }, [selectedId])
 
+  // Feed the caller's camera gates so zooming OUT past the framing escapes
+  // to the preceding level, exactly like the 3D scroll-out gesture. The
+  // synthetic fit (300) puts the escape threshold (fit*1.6) at scale 0.625;
+  // the dive gate (distance < 52) stays out of reach — taps, not zoom,
+  // drive drilling here.
+  useEffect(() => {
+    onCameraChange?.({
+      yaw: 0,
+      pitch: 0,
+      distance: 300 / scale,
+      fitDistance: 300,
+      target: { x: 0, y: 0, z: 0 },
+      position: { x: 0, y: 0, z: 300 / scale },
+      fov: undefined,
+      animating: false,
+    })
+  }, [scale, onCameraChange])
+
   const nodeById = useMemo(() => {
     const map = new Map<string, NetworkNode>()
     nodes.forEach((node) => map.set(node.id, node))
     return map
   }, [nodes])
+
+  // Label decluttering: a constant-size label on every star turns dense
+  // fields into collision soup, so only the most important stars (center
+  // first, then largest) are labeled — the budget grows as you zoom in,
+  // and hovered/selected stars always show their label regardless.
+  const labelIds = useMemo(() => {
+    const budget = Math.max(8, Math.min(60, Math.round(16 * scale)))
+    const ranked = nodes
+      .filter((n) => !n.hidden || scale >= 1.5)
+      .slice()
+      .sort((a, b) => {
+        if (a.kind === 'center' && b.kind !== 'center') return -1
+        if (b.kind === 'center' && a.kind !== 'center') return 1
+        return (b.size || 0) - (a.size || 0)
+      })
+    return new Set(ranked.slice(0, budget).map((n) => n.id))
+  }, [nodes, scale])
 
   const edgeList = useMemo(() => {
     return edges
@@ -5210,15 +5060,38 @@ function Network2DFallback({
     return { x, y }
   }, [nodes])
 
+  // Each level opens at its fit view: zoom resets and the field recenters.
   useEffect(() => {
-    setTranslate({ x: -center.x * scale, y: -center.y * scale })
-  }, [center.x, center.y, scale])
+    setScale(1)
+    setTranslate({ x: -center.x, y: -center.y })
+  }, [nodes, center.x, center.y])
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault()
-    const next = Math.max(0.2, Math.min(4, scale * (1 - e.deltaY * 0.001)))
-    setScale(next)
-  }
+  // Non-passive wheel listener: React's onWheel is passive at the root, so
+  // preventDefault there can't stop the page scrolling. Zoom is anchored
+  // at the cursor — the field point under the pointer stays put, matching
+  // the 3D controls' zoomToCursor.
+  const scaleRef = useRef(scale)
+  scaleRef.current = scale
+  const translateRef = useRef(translate)
+  translateRef.current = translate
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      const cx = e.clientX - rect.left - rect.width / 2
+      const cy = e.clientY - rect.top - rect.height / 2
+      const s0 = scaleRef.current
+      const s1 = Math.max(0.2, Math.min(4, s0 * (1 - e.deltaY * 0.001)))
+      const t0 = translateRef.current
+      const k = s1 / s0
+      setTranslate({ x: cx - (cx - t0.x) * k, y: cy - (cy - t0.y) * k })
+      setScale(s1)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
 
   const handleMouseDown = (e: React.MouseEvent) => {
     setIsDragging(true)
@@ -5285,7 +5158,6 @@ function Network2DFallback({
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseLeave}
-      onWheel={handleWheel}
       onClick={handleVoidClick}
       style={{
         position: 'relative',
@@ -5340,7 +5212,12 @@ function Network2DFallback({
             const isHovered = node.id === hoveredId
             const concealed = !!node.hidden && !isSelected && scale < 1.5
             const focusDim = !!selectedId && (selectedId.startsWith('browse-v-') || selectedId.startsWith('browse-sat-')) && node.id.startsWith('browse-v-') && !isSelected ? 0.45 : 1
-            const radius = Math.max(2, Math.sqrt(node.size) * 0.35) * (isSelected ? 1.2 : isHovered ? 1.1 : 1)
+            // Markers live in a counter-scaled group: positions track the
+            // field zoom, but dots, hit targets, and labels keep a constant
+            // screen size (the 3D Html labels' behavior). Zooming out never
+            // shrinks text to specks.
+            const radius = Math.max(3.5, Math.sqrt(node.size) * 1.1) * (isSelected ? 1.25 : isHovered ? 1.15 : 1)
+            const showLabel = isSelected || isHovered || labelIds.has(node.id)
             return (
               <g
                 key={node.id}
@@ -5351,23 +5228,87 @@ function Network2DFallback({
                 opacity={concealed ? 0 : focusDim}
                 style={{ cursor: 'pointer', pointerEvents: concealed || node.id === 'browse-pad' ? 'none' : 'auto' }}
               >
-                <circle r={Math.max(radius * 2.2, 7)} fill="rgba(0,0,0,0)" stroke="none" />
-                <circle r={radius} fill={`rgb(${nr}, ${ng}, ${nb})`} stroke="white" strokeWidth={isSelected ? 2 : 0.5} strokeOpacity={0.8} />
-                {(isSelected || isHovered || node.kind === 'center') && (
-                  <text y={radius + 10} textAnchor="middle" fill={`rgb(${nr}, ${ng}, ${nb})`} fontSize={10} fontWeight={600} style={{ pointerEvents: 'none' }}>
-                    {node.label}
-                    {node.labelSub && (
-                      <tspan x={0} dy={11} fontSize={8} fontWeight={500}>
-                        {node.labelSub}
-                      </tspan>
-                    )}
-                  </text>
-                )}
+                <g transform={`scale(${1 / scale})`}>
+                  <circle r={Math.max(radius * 2, 11)} fill="rgba(0,0,0,0)" stroke="none" />
+                  <circle r={radius} fill={`rgb(${nr}, ${ng}, ${nb})`} stroke={isSelected ? (theme === 'dark' ? '#f2d78a' : '#a97b1f') : 'white'} strokeWidth={isSelected ? 2 : 0.5} strokeOpacity={0.8} />
+                  {showLabel && (
+                    <text
+                      y={radius + 13}
+                      textAnchor="middle"
+                      fill={theme === 'dark' ? '#e8e0cd' : '#3c2d14'}
+                      stroke={theme === 'dark' ? 'rgba(10,10,16,0.85)' : 'rgba(250,246,235,0.92)'}
+                      strokeWidth={3}
+                      paintOrder="stroke"
+                      fontSize={11}
+                      fontWeight={600}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {node.label}
+                      {node.labelSub && (
+                        <tspan x={0} dy={12} fontSize={9} fontWeight={500}>
+                          {node.labelSub}
+                        </tspan>
+                      )}
+                    </text>
+                  )}
+                </g>
               </g>
             )
           })}
         </g>
       </svg>
+      <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 2 }}>
+        {([
+          ['+', 'Zoom in', 1.25],
+          ['−', 'Zoom out', 1 / 1.25],
+        ] as const).map(([glyph, label, factor]) => (
+          <button
+            key={label}
+            type="button"
+            aria-label={label}
+            onClick={() => {
+              const s0 = scaleRef.current
+              const s1 = Math.max(0.2, Math.min(4, s0 * factor))
+              const k = s1 / s0
+              const t0 = translateRef.current
+              setTranslate({ x: t0.x * k, y: t0.y * k })
+              setScale(s1)
+            }}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 8,
+              border: `1px solid ${theme === 'dark' ? 'rgba(232,217,176,0.3)' : 'rgba(120,90,40,0.35)'}`,
+              background: theme === 'dark' ? 'rgba(20,18,14,0.75)' : 'rgba(250,246,235,0.85)',
+              color: theme === 'dark' ? '#e8d9b0' : '#6b5320',
+              fontSize: 16,
+              cursor: 'pointer',
+            }}
+          >
+            {glyph}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-label="Reset view"
+          onClick={() => {
+            setScale(1)
+            setTranslate({ x: -center.x, y: -center.y })
+          }}
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: 8,
+            border: `1px solid ${theme === 'dark' ? 'rgba(232,217,176,0.3)' : 'rgba(120,90,40,0.35)'}`,
+            background: theme === 'dark' ? 'rgba(20,18,14,0.75)' : 'rgba(250,246,235,0.85)',
+            color: theme === 'dark' ? '#e8d9b0' : '#6b5320',
+            fontSize: 16,
+            cursor: 'pointer',
+          }}
+        >
+          ⤾
+        </button>
+      </div>
       {(cardNode && dismissedCardId !== cardNode.id) || peekNode || dockExtra ? (
         <div className="star-card-stack">
           {cardNode && dismissedCardId !== cardNode.id && (
@@ -5435,10 +5376,20 @@ function isLowEndDevice(): boolean {
 }
 
 function NetworkThreeScene(props: NetworkThreeSceneProps) {
-  const [useFallback, setUseFallback] = useState(() => !isWebGLAvailable() || isLowEndDevice())
+  // One 2D renderer for every degraded path: the Settings simulation
+  // override ('2d'), missing WebGL, and low-end detection all land on the
+  // same SVG scene. An explicit 'low3d' override forces the 3D path even
+  // on hardware the heuristics would divert.
+  const computeFallback = () => {
+    const mode = getSkyMode()
+    if (mode === '2d') return true
+    if (mode === 'low3d') return false
+    return !isWebGLAvailable() || isLowEndDevice()
+  }
+  const [useFallback, setUseFallback] = useState(computeFallback)
 
   useEffect(() => {
-    setUseFallback(!isWebGLAvailable() || isLowEndDevice())
+    setUseFallback(computeFallback())
   }, [])
 
   if (useFallback) {
