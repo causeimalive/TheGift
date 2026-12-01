@@ -2705,10 +2705,31 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     { level: string; position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov?: number; distance: number; fitDistance: number }[]
   >([])
   const [capOpen, setCapOpen] = useState(false)
+  // Live 2D view state (the fallback's dedicated feed) — 📸 captures work
+  // in 2D too, producing the same capture shape as the 3D camera path.
+  const view2dRef = useRef<{ scale: number; fitScale: number; midX: number; midY: number } | null>(null)
+  const handleViewChange2d = useCallback((v: { scale: number; fitScale: number; midX: number; midY: number }) => {
+    view2dRef.current = v
+  }, [])
   const captureView = () => {
+    const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+    const v2 = view2dRef.current
+    if (v2 && v2.scale > 0 && v2.fitScale > 0) {
+      // 2D zoom is inverse distance: distScale = distance/fitDistance
+      // = fitScale/scale; target is the viewport center in world coords.
+      setViewCaptures((l) => [...l, {
+        level,
+        position: { x: v2.midX, y: v2.midY, z: 1 / v2.scale },
+        target: { x: v2.midX, y: v2.midY, z: 0 },
+        fov: undefined,
+        distance: 1 / v2.scale,
+        fitDistance: 1 / v2.fitScale,
+      }])
+      setCapOpen(true)
+      return
+    }
     const c = lastCamRef.current
     if (!c?.position) return
-    const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
     setViewCaptures((l) => [...l, { level, position: c.position!, target: c.target, fov: c.fov, distance: c.distance, fitDistance: c.fitDistance }])
     setCapOpen(true)
   }
@@ -2802,6 +2823,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   const handleSceneCamera = useCallback(
     (cam: { distance: number; fitDistance: number; target: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number }; fov?: number; animating?: boolean }) => {
       lastCamRef.current = cam
+      view2dRef.current = null // 3D owns the view — 📸 uses the live renderer
       const prev = prevCamDistRef.current
       prevCamDistRef.current = cam.distance
       const live = browseLiveRef.current
@@ -4598,6 +4620,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     onSelect={handleSceneSelect}
                     onHoverNode={handleSceneHover}
                     onZoomEscape={handleZoomEscape}
+                    onViewChange2d={handleViewChange2d}
                     onCameraChange={handleSceneCamera}
                     onOpenVerse={onOpenInReader}
                     enterLabelFor={enterLabelForBrowse}

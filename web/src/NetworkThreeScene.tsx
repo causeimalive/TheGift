@@ -127,6 +127,10 @@ type NetworkThreeSceneProps = {
    *  through onCameraChange: synthetic camera reports would pollute every
    *  consumer's camera/gesture state. */
   onZoomEscape?: () => void
+  /** 2D fallback only: read-only view state for the 📸 capture tool —
+   *  current zoom, last fitted zoom, and the viewport center in world
+   *  coords. distScale = fitScale/scale; target = {midX, midY}. */
+  onViewChange2d?: (view: { scale: number; fitScale: number; midX: number; midY: number }) => void
   /** Per-level default view captured with the 📸 tool — scales the fit
    *  distance, pans the frame, and approaches along the captured angle. */
   viewTune?: {
@@ -4998,6 +5002,7 @@ function Network2DFallback({
   dockExtra,
   resetSignal,
   viewTune,
+  onViewChange2d,
 }: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -5074,6 +5079,7 @@ function Network2DFallback({
   // space. Fit the visible field into the viewport with a margin, the 2D
   // equivalent of the 3D camera's fitPositionFor. Runs on level entry,
   // viewport resize, and the ⤾ reset button.
+  const lastFitScaleRef = useRef(1)
   const fitView = useCallback(() => {
     const fitNodes = nodes.filter((n) => !n.hidden && !n.noFit && !n.muted)
     const w = viewport.width || 800
@@ -5099,6 +5105,7 @@ function Network2DFallback({
     // DISTANCE, so it divides the 2D zoom; dir is 3D-only and ignored.
     const distScale = viewTune?.distScale ?? 1
     const fitScale = Math.max(0.2, Math.min(16, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
+    lastFitScaleRef.current = fitScale
     setScale(fitScale)
     setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
   }, [nodes, viewport.width, viewport.height, viewTune])
@@ -5126,6 +5133,18 @@ function Network2DFallback({
     // every time they selected a verse.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fieldKey, resetSignal, viewport.width, viewport.height])
+
+  // Read-only view feed for the 📸 capture tool (WayfinderTab converts it
+  // to the same capture shape as 3D). Fires on committed pan/zoom only.
+  useEffect(() => {
+    if (!onViewChange2d || scale <= 0) return
+    onViewChange2d({
+      scale,
+      fitScale: lastFitScaleRef.current,
+      midX: -translate.x / scale,
+      midY: -translate.y / scale,
+    })
+  }, [scale, translate, onViewChange2d])
 
   // Non-passive wheel listener: React's onWheel is passive at the root, so
   // preventDefault there can't stop the page scrolling. Zoom is anchored
@@ -5495,6 +5514,7 @@ export default React.memo(NetworkThreeScene, (prev, next) => {
     prev.onSelect === next.onSelect &&
     prev.onHoverNode === next.onHoverNode &&
     prev.onZoomEscape === next.onZoomEscape &&
+    prev.onViewChange2d === next.onViewChange2d &&
     prev.onCameraChange === next.onCameraChange &&
     prev.onOpenVerse === next.onOpenVerse &&
     prev.enterLabelFor === next.enterLabelFor &&
