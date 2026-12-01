@@ -122,6 +122,11 @@ type NetworkThreeSceneProps = {
      *  motion during it as programmatic, not user zoom intent. */
     animating?: boolean
   }) => void
+  /** 2D fallback only: the user zoomed out past the field's framing — the
+   *  same intent as the 3D scroll-out escape. Deliberately NOT routed
+   *  through onCameraChange: synthetic camera reports would pollute every
+   *  consumer's camera/gesture state. */
+  onZoomEscape?: () => void
   /** Per-level default view captured with the 📸 tool — scales the fit
    *  distance, pans the frame, and approaches along the captured angle. */
   viewTune?: {
@@ -4983,7 +4988,7 @@ function Network2DFallback({
   selectedId,
   onSelect,
   onHoverNode,
-  onCameraChange,
+  onZoomEscape,
   theme,
   enterLabelFor,
   onEnterNode,
@@ -4991,7 +4996,7 @@ function Network2DFallback({
   rings,
   cardExtraFor,
   dockExtra,
-}: Omit<NetworkThreeSceneProps, 'paths'>) {
+}: Omit<NetworkThreeSceneProps, 'onCameraChange' | 'paths'>) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
@@ -5007,23 +5012,22 @@ function Network2DFallback({
     setDismissedCardId(null)
   }, [selectedId])
 
-  // Feed the caller's camera gates so zooming OUT past the framing escapes
-  // to the preceding level, exactly like the 3D scroll-out gesture. The
-  // synthetic fit (300) puts the escape threshold (fit*1.6) at scale 0.625;
-  // the dive gate (distance < 52) stays out of reach — taps, not zoom,
-  // drive drilling here.
+  // Zooming OUT past the framing escapes to the preceding level, the same
+  // intent as the 3D scroll-out gesture — but through a dedicated callback,
+  // not synthetic camera reports. Hysteresis mirrors the 3D gates: arms
+  // inside 0.72, fires below 0.625, and can't machine-gun no-op escapes at
+  // the top level.
+  const escapeArmedRef = useRef(true)
   useEffect(() => {
-    onCameraChange?.({
-      yaw: 0,
-      pitch: 0,
-      distance: 300 / scale,
-      fitDistance: 300,
-      target: { x: 0, y: 0, z: 0 },
-      position: { x: 0, y: 0, z: 300 / scale },
-      fov: undefined,
-      animating: false,
-    })
-  }, [scale, onCameraChange])
+    if (scale > 0.72) {
+      escapeArmedRef.current = true
+      return
+    }
+    if (escapeArmedRef.current && scale < 0.625) {
+      escapeArmedRef.current = false
+      onZoomEscape?.()
+    }
+  }, [scale, onZoomEscape])
 
   const nodeById = useMemo(() => {
     const map = new Map<string, NetworkNode>()
@@ -5415,6 +5419,7 @@ export default React.memo(NetworkThreeScene, (prev, next) => {
     prev.theme === next.theme &&
     prev.onSelect === next.onSelect &&
     prev.onHoverNode === next.onHoverNode &&
+    prev.onZoomEscape === next.onZoomEscape &&
     prev.onCameraChange === next.onCameraChange &&
     prev.onOpenVerse === next.onOpenVerse &&
     prev.enterLabelFor === next.enterLabelFor &&

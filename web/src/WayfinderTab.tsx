@@ -3004,6 +3004,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return
     }
   }
+  // 2D fallback's zoom-out escape — same guard set as the 3D scroll-out
+  // gate in handleSceneCamera (journey previews own their framing).
+  const handleZoomEscape = useCallback(() => {
+    const live = browseLiveRef.current
+    if (live.journey || live.journeyPreview) return
+    browseUpRef.current()
+  }, [])
+
   const handleSceneSelect = useCallback((id: string | null) => {
     // Star hits and void taps both reach the DOM as CANVAS targets — only
     // a truthy id means the raycast actually landed on a star.
@@ -4589,6 +4597,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     selectedId={selectedNetworkId}
                     onSelect={handleSceneSelect}
                     onHoverNode={handleSceneHover}
+                    onZoomEscape={handleZoomEscape}
                     onCameraChange={handleSceneCamera}
                     onOpenVerse={onOpenInReader}
                     enterLabelFor={enterLabelForBrowse}

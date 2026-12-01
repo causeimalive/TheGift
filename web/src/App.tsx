@@ -112,7 +112,7 @@ import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
 import { LOCAL_FALLBACK_VERSION_COUNT } from './versionMeta'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, clearDataCache, getCachedData } from './indexedStorage'
-import { getSkyMode, setSkyMode, getSkyDeviceReport } from './skyMode'
+import { getSkyMode, setSkyMode, getSkyDeviceReport, isLowSpecDevice } from './skyMode'
 import type { BibleVersion } from '@youversion/platform-core'
 import SyncVersionMenu from './SyncVersionMenu'
 const NetworkThreeScene = lazy(() => import('./NetworkThreeScene'))
@@ -5976,7 +5976,19 @@ function MapTab({
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEra, eraPlaces, mapReady, focusPlace])
-  const useFallbackMap = loadError || !isLoaded
+  // Lite map for low-spec devices: the custom SVG FallbackMapView instead
+  // of Google Maps — and the Google JS bundle is never even downloaded.
+  // Users can override either way; the choice persists.
+  const [mapMode, setMapMode] = useState<'auto' | 'lite' | 'google'>(() => {
+    try {
+      const v = localStorage.getItem('ric-map-mode')
+      return v === 'lite' || v === 'google' ? v : 'auto'
+    } catch {
+      return 'auto'
+    }
+  })
+  const liteMapForced = mapMode === 'lite' || (mapMode === 'auto' && isLowSpecDevice())
+  const useFallbackMap = liteMapForced || loadError || !isLoaded
 
   return (
     <div className={`panel map-layout ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`} style={mapLayoutStyle}>
@@ -5985,7 +5997,7 @@ function MapTab({
           {searchResultsHost ? createPortal(searchResultsContent(), searchResultsHost) : null}
 
           <div className="map-canvas map-canvas-google">
-            <GoogleMapLoader onStatus={setGoogleStatus} />
+            {!liteMapForced && <GoogleMapLoader onStatus={setGoogleStatus} />}
             {activeEra && (
               <div className="map-era-info">
                 <strong>{activeEra.label}</strong>
@@ -6009,6 +6021,19 @@ function MapTab({
             {mapToast && <div className="map-toast">{mapToast}</div>}
             <button type="button" className="map-reset-btn" title="Reset view to all places" onClick={resetMapView}>
               <Maximize2 size={14} /> Reset
+            </button>
+            <button
+              type="button"
+              className="map-reset-btn"
+              style={{ left: '7.5rem' }}
+              title={liteMapForced ? 'Lite map is on (automatic on low-spec devices) — switch to Google Maps' : 'Switch to the lightweight lite map (no Google Maps download)'}
+              onClick={() => {
+                const next = liteMapForced ? 'google' : 'lite'
+                setMapMode(next)
+                try { localStorage.setItem('ric-map-mode', next) } catch { /* non-persistent */ }
+              }}
+            >
+              {liteMapForced ? 'Use Google map' : 'Use lite map'}
             </button>
             {useFallbackMap ? (
               <FallbackMapView

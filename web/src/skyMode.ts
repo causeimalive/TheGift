@@ -59,3 +59,15 @@ export function getSkyDeviceReport(): string {
   const gl = probe.ok ? (probe.software ? 'software rasterizer' : 'hardware WebGL') : 'unavailable'
   return `${gpu} · ${cores || '?'} cores · ${mem ? `${mem}GB` : '?GB'} · ${gl}`
 }
+
+// Shared low-spec heuristic for heavy surfaces (the map): thin CPU/RAM,
+// a software rasterizer, or no WebGL at all. The 2D simulation override
+// counts too, so testing mode degrades every heavy surface at once.
+export function isLowSpecDevice(): boolean {
+  if (getSkyMode() === '2d') return true
+  if (typeof navigator === 'undefined') return false
+  const cores = navigator.hardwareConcurrency ?? 8
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
+  const probe = probeWebGL()
+  return cores <= 4 || mem <= 4 || probe.software || !probe.ok
+}
