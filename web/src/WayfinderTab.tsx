@@ -147,6 +147,12 @@ const LEVEL_VIEW_TUNE: Record<
   },
 }
 
+// Per-book chapter framing — a 150-chapter book (Psalms) frames looser
+// than short books. Captures key on 'chapters:{bookId}' the same way.
+const CHAPTER_BOOK_VIEW_TUNE: Record<string, { distScale?: number }> = {
+  Ps: { distScale: 0.8403 },
+}
+
 // The user's marks rendered as a guided journey — plays through the real
 // constellation like the curated tours.
 const MARKS_JOURNEY_ID = 'marks-journey'
@@ -2729,7 +2735,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     view2dRef.current = v
   }, [])
   const captureView = () => {
-    const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+    const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? `chapters:${browseBook}` : emberDrill ? 'ember' : 'verses'
     // Field center in world coords (same visible set the 2D fit uses) —
     // turns the capture into a ready tune without any manual math.
     let cx = 0, cy = 0
@@ -2776,6 +2782,14 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     applyTune(c.distance, c.fitDistance, c.target)
     setCapOpen(true)
   }
+
+  // View resolution: per-book capture → per-level capture → per-book
+  // default → level default. Chapter captures key on 'chapters:{bookId}'.
+  const sceneLevelKey = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
+  const sceneViewTune = userViewTunes[sceneLevelKey === 'chapters' && browseBook ? `chapters:${browseBook}` : sceneLevelKey]
+    ?? userViewTunes[sceneLevelKey]
+    ?? (sceneLevelKey === 'chapters' && browseBook ? CHAPTER_BOOK_VIEW_TUNE[browseBook] : undefined)
+    ?? LEVEL_VIEW_TUNE[sceneLevelKey]
 
   // Scrolling out past a level's natural framing bounces back up one
   // constellation — the reverse of the dive: verses → chapters → books →
@@ -4673,13 +4687,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                     rings={browseRings}
                     beams={browseBeams}
                     place={browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : 'verses'}
-                    viewTune={
-                      (userViewTunes[
-                        browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
-                      ] ?? LEVEL_VIEW_TUNE[
-                        browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
-                      ])
-                    }
+                    viewTune={sceneViewTune}
                     ghosts={browseGhosts}
                     transition={flyThrough}
                     dockExtra={personCard}
