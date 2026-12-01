@@ -5107,7 +5107,9 @@ function Network2DFallback({
     const fitScale = Math.max(0.2, Math.min(16, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
     lastFitScaleRef.current = fitScale
     setScale(fitScale)
-    setTranslate({ x: -midX * fitScale, y: -midY * fitScale })
+    // Render negates world Y (SVG is +Y-down), so centering a world point
+    // uses +midY here and -midX.
+    setTranslate({ x: -midX * fitScale, y: midY * fitScale })
   }, [nodes, viewport.width, viewport.height, viewTune])
   const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
   // Selection dives TOWARD the star, like the 3D flight — center it and
@@ -5122,7 +5124,7 @@ function Network2DFallback({
     if (!n) return
     const s = Math.min(16, Math.max(scaleRef.current, 2.2))
     setScale(s)
-    setTranslate({ x: -n.x * s, y: -n.y * s })
+    setTranslate({ x: -n.x * s, y: n.y * s })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, nodes])
   useEffect(() => {
@@ -5142,7 +5144,7 @@ function Network2DFallback({
       scale,
       fitScale: lastFitScaleRef.current,
       midX: -translate.x / scale,
-      midY: -translate.y / scale,
+      midY: translate.y / scale, // world Y is negated at render
     })
   }, [scale, translate, onViewChange2d])
 
@@ -5281,7 +5283,7 @@ function Network2DFallback({
             <circle
               key={`ring-${i}`}
               cx={ring.x}
-              cy={ring.y}
+              cy={-ring.y}
               r={ring.r}
               fill="none"
               stroke={theme === 'dark' ? 'rgb(140,166,230)' : 'rgb(90,107,153)'}
@@ -5295,9 +5297,9 @@ function Network2DFallback({
               <line
                 key={edge.id}
                 x1={source.x}
-                y1={source.y}
+                y1={-source.y}
                 x2={target.x}
-                y2={target.y}
+                y2={-target.y}
                 stroke={`rgb(${er}, ${eg}, ${eb})`}
                 strokeOpacity={0.4}
                 strokeWidth={1 / scale}
@@ -5319,7 +5321,9 @@ function Network2DFallback({
             return (
               <g
                 key={node.id}
-                transform={`translate(${node.x}, ${node.y})`}
+                // World space is +Y-up (Three.js convention); SVG is +Y-down.
+                // Negate Y at render or the version cross draws upside-down.
+                transform={`translate(${node.x}, ${-node.y})`}
                 onClick={handleNodeClick(node.id)}
                 onMouseEnter={handleNodeEnter(node.id)}
                 onMouseLeave={handleNodeLeave}
