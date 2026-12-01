@@ -296,32 +296,46 @@ function getGeometryDetail(quality: Quality): number {
 // skyMode.ts alongside the render-mode override so Settings can read it
 // without pulling in this lazy chunk.
 
-// No-WebGL / context-failure path: the same node field rendered as plain
-// DOM dots under an orthographic fit — stars stay tappable so a GPU-less
-// device keeps the whole Wayfinder browse loop instead of a blank sky.
-// Wheel zooms around the cursor, drag pans, and corner buttons cover
-// devices without a reliable wheel (touchpads, older mice).
+// No-WebGL / context-failure path: the same node field rendered as DOM
+// stars under an orthographic fit, with the 3D view's core interactions —
+// labeled, hoverable, selectable stars; wheel zoom around the cursor;
+// drag pan; zoom-reveal of deep-catalog stars (the 3D dive's stand-in);
+// and corner buttons for devices without a reliable wheel.
 function DomSkyFallback({
   nodes,
   theme,
   onSelect,
+  onHover,
+  selectedId,
 }: {
   nodes: NetworkNode[]
   theme: 'dark' | 'light'
   onSelect: (id: string | null) => void
+  onHover?: (id: string | null) => void
+  selectedId?: string | null
 }) {
-  const visible = useMemo(() => nodes.filter((n) => !n.hidden && !n.muted), [nodes])
+  const shellRef = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState({ s: 1, x: 0, y: 0 })
+  // Drag only begins past a movement threshold — capturing the pointer on
+  // pointerdown retargeted the click to the shell and star taps did nothing.
+  const dragRef = useRef<{ px: number; py: number; moved: boolean } | null>(null)
+
+  // Deep-catalog stars stay hidden at the fit view (like the 3D wide shot)
+  // and appear once the user zooms in — the 2D equivalent of the dive.
+  const visible = useMemo(
+    () => nodes.filter((n) => !n.muted && (!n.hidden || view.s > 1.4)),
+    [nodes, view.s],
+  )
   const bounds = useMemo(() => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-    for (const n of visible) {
+    for (const n of nodes) {
+      if (n.muted || n.hidden || n.noFit) continue
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
       minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
     }
+    if (!Number.isFinite(minX)) { minX = -50; maxX = 50; minY = -50; maxY = 50 }
     return { minX, maxX, minY, maxY }
-  }, [visible])
-  const shellRef = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState({ s: 1, x: 0, y: 0 })
-  const dragRef = useRef<{ px: number; py: number } | null>(null)
+  }, [nodes])
 
   const zoomAt = useCallback((cx: number, cy: number, factor: number) => {
     setView((v) => {
@@ -344,6 +358,7 @@ function DomSkyFallback({
   }, [zoomAt])
 
   const dark = theme !== 'light'
+  const labelColor = dark ? 'rgba(232,224,205,0.92)' : 'rgba(60,45,20,0.92)'
   const btnStyle = {
     width: 32,
     height: 32,
@@ -363,18 +378,30 @@ function DomSkyFallback({
   return (
     <div
       ref={shellRef}
-      style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none', cursor: dragRef.current ? 'grabbing' : 'grab' }}
+      style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none', cursor: 'grab' }}
       onPointerDown={(e) => {
-        dragRef.current = { px: e.clientX - view.x, py: e.clientY - view.y }
-        e.currentTarget.setPointerCapture(e.pointerId)
+        dragRef.current = { px: e.clientX - view.x, py: e.clientY - view.y, moved: false }
       }}
       onPointerMove={(e) => {
-        if (!dragRef.current) return
-        setView((v) => ({ ...v, x: e.clientX - (dragRef.current as { px: number }).px, y: e.clientY - (dragRef.current as { py: number }).py }))
+        const d = dragRef.current
+        if (!d) return
+        const nx = e.clientX - d.px
+        const ny = e.clientY - d.py
+        if (!d.moved) {
+          if (Math.abs(nx - view.x) + Math.abs(ny - view.y) < 5) return
+          d.moved = true
+          // Capture only once a real drag is underway, so a plain tap still
+          // delivers its click to the star button.
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }
+        setView((v) => ({ ...v, x: nx, y: ny }))
       }}
       onPointerUp={(e) => {
+        const wasDrag = dragRef.current?.moved
         dragRef.current = null
-        e.currentTarget.releasePointerCapture(e.pointerId)
+        if (wasDrag && e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
       }}
       onPointerCancel={() => { dragRef.current = null }}
     >
@@ -389,27 +416,56 @@ function DomSkyFallback({
         {visible.map((n) => {
           const left = bounds.maxX > bounds.minX ? ((n.x - bounds.minX) / (bounds.maxX - bounds.minX)) * 92 + 4 : 50
           const top = bounds.maxY > bounds.minY ? (1 - (n.y - bounds.minY) / (bounds.maxY - bounds.minY)) * 92 + 4 : 50
+          const color = n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b'
+          const px = Math.max(8, Math.min(18, n.size || 10))
+          const selected = selectedId === n.id
           return (
-            <button
+            <div
               key={n.id}
-              type="button"
-              onClick={() => onSelect(n.id)}
-              title={n.detail || n.label}
-              aria-label={n.detail || n.label || 'star'}
-              style={{
-                position: 'absolute',
-                left: `${left}%`,
-                top: `${top}%`,
-                width: 10,
-                height: 10,
-                borderRadius: '50%',
-                border: 'none',
-                padding: 0,
-                transform: 'translate(-50%, -50%)',
-                background: n.tint ? `rgb(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]})` : dark ? '#e8d9b0' : '#8a6d3b',
-                cursor: 'pointer',
-              }}
-            />
+              style={{ position: 'absolute', left: `${left}%`, top: `${top}%`, transform: 'translate(-50%, -50%)' }}
+            >
+              <button
+                type="button"
+                onClick={() => onSelect(n.id)}
+                onPointerEnter={() => onHover?.(n.id)}
+                onPointerLeave={() => onHover?.(null)}
+                title={n.detail || n.label}
+                aria-label={n.detail || n.label || 'star'}
+                style={{
+                  display: 'block',
+                  width: px,
+                  height: px,
+                  borderRadius: '50%',
+                  border: selected ? `2px solid ${dark ? '#f2d78a' : '#a97b1f'}` : 'none',
+                  padding: 0,
+                  background: color,
+                  boxShadow: selected
+                    ? `0 0 14px 3px ${color}`
+                    : `0 0 ${Math.round(px / 2)}px ${color}`,
+                  cursor: 'pointer',
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  left: px / 2 + 5,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  pointerEvents: 'none',
+                  whiteSpace: 'nowrap',
+                  fontSize: 11,
+                  lineHeight: 1.25,
+                  color: labelColor,
+                  textShadow: dark ? '0 1px 3px rgba(0,0,0,0.9)' : '0 1px 2px rgba(255,255,255,0.8)',
+                  textAlign: 'left',
+                }}
+              >
+                {n.label}
+                {n.labelSub && (
+                  <div style={{ fontSize: 9, opacity: 0.75 }}>{n.labelSub}</div>
+                )}
+              </div>
+            </div>
           )
         })}
       </div>
@@ -424,6 +480,19 @@ function DomSkyFallback({
 
 function getMaxLabelsForQuality(quality: Quality): number {
   return quality === 'low' ? 6 : quality === 'medium' ? 12 : 18
+}
+
+// Simulation aid: with frameloop="never" on the Canvas, advance the scene
+// on a fixed low cadence. A fast GPU renders the low tier at a silky 60fps
+// and feels nothing like a struggling machine — capping at ~15fps makes
+// the 'Low 3D' test mode faithful to a software rasterizer's frame budget.
+function FrameLimiter({ fps }: { fps: number }) {
+  const advance = useThree((s) => s.advance)
+  useEffect(() => {
+    const t = setInterval(() => advance(performance.now()), 1000 / fps)
+    return () => clearInterval(t)
+  }, [advance, fps])
+  return null
 }
 
 // Deterministic pseudo-random in [0,1) — stable star scatter per index/seed.
@@ -4985,14 +5054,15 @@ function Network3DScene(props: NetworkThreeSceneProps) {
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, background: `rgb(${cr * 255}, ${cg * 255}, ${cb * 255})` }}
     >
       {skyMode === '2d' || !glProbe.ok ? (
-        <DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} />
+        <DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} onHover={handleHover} selectedId={props.selectedId} />
       ) : (
       <Canvas
         camera={{ fov: 60, near: 1, far: 4000, position: [props.focus.x, props.focus.y, props.focus.z + 180] }}
         style={{ width: '100%', height: '100%' }}
         gl={{ antialias: quality !== 'low', alpha: false, powerPreference: quality === 'low' ? 'low-power' : 'default' }}
         dpr={quality === 'low' ? 1 : [1, 1.5]}
-        fallback={<DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} />}
+        frameloop={skyMode === 'low3d' ? 'never' : 'always'}
+        fallback={<DomSkyFallback nodes={props.nodes} theme={theme} onSelect={props.onSelect} onHover={handleHover} selectedId={props.selectedId} />}
       >
         <SceneContent
           {...props}
@@ -5010,6 +5080,7 @@ function Network3DScene(props: NetworkThreeSceneProps) {
         {/* Pinned 'low3d' mode skips the governor so the tier can't step
             back up on a fast machine — keeps the simulation faithful. */}
         {skyMode !== 'low3d' && <LODController onQuality={setQuality} initial={initialQuality} />}
+        {skyMode === 'low3d' && <FrameLimiter fps={15} />}
         {ambient && ambient.type !== 'whisper' && (
           <AmbientScene event={ambient} theme={theme} onDone={ambientDone} />
         )}
