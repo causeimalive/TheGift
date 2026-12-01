@@ -125,17 +125,25 @@ const LEVEL_VIEW_TUNE: Record<
   string,
   { distScale?: number; targetOffset?: { x: number; y: number; z: number }; dir?: { x: number; y: number; z: number } }
 > = {
+  // distScale defaults captured by the app owner (📸 tool, 2026-11-30).
+  // User captures via the same tool override these per device.
+  versions: {
+    distScale: 0.9852,
+  },
   books: {
-    distScale: 0.5913,
+    distScale: 1.7864,
     targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
     dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
   },
   chapters: {
     // Framed slightly beyond auto-fit (1.15) — at fit distance the outer
     // ring's chapter glows kissed the viewport edge.
-    distScale: 1.1485,
+    distScale: 1.3533,
     targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
     dir: { x: 0, y: 0, z: 1 },
+  },
+  verses: {
+    distScale: 1.21,
   },
 }
 
