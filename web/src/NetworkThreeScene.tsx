@@ -5152,8 +5152,12 @@ function Network2DFallback({
     if (!selectedId || fieldChanged) return
     const n = nodes.find((node) => node.id === selectedId)
     if (!n) return
-    const s = Math.min(64, Math.max(scaleRef.current, 2.2))
-    setScale(s)
+    // Recenter only, at the user's current zoom — never force a zoom-in.
+    // 2D markers are constant screen size, so the 2.2x minimum zoom bought
+    // nothing; it just ambushed the framing every time a verse was clicked
+    // (read as "the ember view is wrong" — the close-up after opening a
+    // verse's embers).
+    const s = scaleRef.current
     setTranslate({ x: -n.x * s, y: n.y * s })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, nodes])
