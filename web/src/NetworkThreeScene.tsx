@@ -5095,29 +5095,47 @@ function Network2DFallback({
       setTranslate({ x: 0, y: 0 })
       return
     }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    // Replicate the 3D rig's fitPositionFor exactly — the 3D view is the
+    // reference behavior. It measures each node's RADIAL transverse distance
+    // from the fixed focus point (not a bounding box), adds a fixed 14-unit
+    // margin, and sets camera distance so the farthest node fits the tighter
+    // frustum axis at fov 60. The old bounding-box fit with a proportional
+    // 86% margin squeezed small fields (chapters, verses) far tighter than
+    // 3D — proportional margins shrink with the field, a fixed margin doesn't.
+    // Radial measurement is from the UN-offset focus, exactly like
+    // fitPositionFor's goal.
+    const cx = focus.x
+    const cy = focus.y
+    let transverseMax = 0
     for (const n of fitNodes) {
-      minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
-      minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
+      transverseMax = Math.max(transverseMax, Math.hypot(n.x - cx, n.y - cy))
     }
-    const midX = (minX + maxX) / 2 + (viewTune?.targetOffset?.x ?? 0)
-    const midY = (minY + maxY) / 2 + (viewTune?.targetOffset?.y ?? 0)
-    const spanX = Math.max(maxX - minX, 40)
-    const spanY = Math.max(maxY - minY, 40)
-    // The per-level view tune is shared with 3D: distScale multiplies fit
-    // DISTANCE, so it divides the 2D zoom; dir is 3D-only and ignored.
+    const midX = cx + (viewTune?.targetOffset?.x ?? 0)
+    const midY = cy + (viewTune?.targetOffset?.y ?? 0)
+    // fov-60 vertical half-angle; horizontal tightens in portrait aspect.
+    const vTan = Math.tan(((60 * Math.PI) / 180) / 2)
+    const aspect = w / h
+    const tightTan = Math.min(vTan, vTan * aspect)
+    // 3D: d = max(maxD * distScale, 40) — the floor caps fit zoom-in on
+    // tiny fields. scale = viewport-height / visible-world-height and
+    // visible height at distance d is 2*d*vTan.
     const distScale = viewTune?.distScale ?? 1
-    const rawFitScale = Math.max(0.2, Math.min(64, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY)))
+    const fitScaleFor = (ds: number) => {
+      const maxD = (transverseMax + 14) / tightTan
+      const d = Math.max(maxD * ds, 40)
+      return h / (2 * d * vTan)
+    }
     // Capture fitDistance must be the RAW auto-fit (untuned) — reporting
     // the tuned fit made each capture re-apply the old distScale on top
     // of itself, drifting the zoom further in every time.
+    const rawFitScale = Math.max(0.2, Math.min(64, fitScaleFor(1)))
     lastFitScaleRef.current = rawFitScale
-    const fitScale = Math.max(0.2, Math.min(64, rawFitScale / distScale))
+    const fitScale = Math.max(0.2, Math.min(64, fitScaleFor(distScale)))
     setScale(fitScale)
     // Render negates world Y (SVG is +Y-down), so centering a world point
     // uses +midY here and -midX.
     setTranslate({ x: -midX * fitScale, y: midY * fitScale })
-  }, [nodes, viewport.width, viewport.height, viewTune])
+  }, [nodes, viewport.width, viewport.height, viewTune, focus])
   const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
   // Selection dives TOWARD the star, like the 3D flight — center it and
   // bring the view in, never out. Runs only on an actual selection change

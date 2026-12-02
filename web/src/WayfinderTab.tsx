@@ -142,24 +142,28 @@ const LEVEL_VIEW_TUNE_3D: Record<
   },
 }
 
+// The 2D fit now replicates the 3D rig's math exactly, so the 2D defaults
+// MIRROR the flawless 3D tuning — same ratios, same offsets. Everything
+// captured before that fix compensated for the broken bounding-box fit and
+// would double-apply on the corrected baseline. Untuned levels auto-fit.
 const LEVEL_VIEW_TUNE_2D: Record<
   string,
   { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
 > = {
-  // Versions was captured before browse-pad joined the 2D fit — the pad now
-  // widens the raw frame ~10%, so the equivalent of the captured 1.21 is ~1.09.
-  versions: { distScale: 1.09 },
-  books: { distScale: 1.0 },
-  chapters: { distScale: 1.0 },
-  verses: { distScale: 1.0 },
-  ember: { distScale: 0.706 },
+  books: {
+    distScale: 0.5913,
+    targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
+  },
+  chapters: {
+    distScale: 1.1485,
+    targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
+  },
 }
 
-// Per-book chapter framing (2D) — a 150-chapter book (Psalms) frames
-// looser than short books. Captures key on 'chapters:{bookId}' the same way.
-const CHAPTER_BOOK_VIEW_TUNE: Record<string, { distScale?: number }> = {
-  Ps: { distScale: 0.8403 },
-}
+// Per-book chapter framing (2D) — captures key on 'chapters:{bookId}'.
+// Empty until a fresh capture proves a book needs its own frame; the old
+// Psalms entry was measured against the pre-fix fit and no longer applies.
+const CHAPTER_BOOK_VIEW_TUNE: Record<string, { distScale?: number }> = {}
 
 // The user's marks rendered as a guided journey — plays through the real
 // constellation like the curated tours.
@@ -2747,21 +2751,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
   }, [])
   const captureView = () => {
     const level = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? `chapters:${browseBook}` : emberDrill ? 'ember' : 'verses'
-    // Field center in world coords (same visible set the 2D fit uses) —
-    // turns the capture into a ready tune without any manual math.
-    let cx = 0, cy = 0
-    // Same visible set the 2D/3D fits use — muted included (browse-pad and
-    // genre labels shape the frame), only hidden/noFit excluded.
-    const fitNodes = displayNodes.filter((n) => !n.hidden && !n.noFit)
-    if (fitNodes.length) {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-      for (const n of fitNodes) {
-        minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x)
-        minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y)
-      }
-      cx = (minX + maxX) / 2
-      cy = (minY + maxY) / 2
-    }
+    // targetOffset is applied relative to the fit's focus point in both
+    // renderers, so the capture offset must measure from that same point —
+    // not the bounds center, which drifts on asymmetric fields.
+    const cx = graphFocus.x
+    const cy = graphFocus.y
     const applyTune = (renderer: '2d' | '3d', distance: number, fitDistance: number, target: { x: number; y: number; z: number }) => {
       const tune = {
         distScale: fitDistance > 0 ? distance / fitDistance : 1,
