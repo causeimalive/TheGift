@@ -142,22 +142,19 @@ const LEVEL_VIEW_TUNE_3D: Record<
   },
 }
 
-// The 2D fit now replicates the 3D rig's math exactly, so the 2D defaults
-// MIRROR the flawless 3D tuning — same ratios, same offsets. Everything
-// captured before that fix compensated for the broken bounding-box fit and
-// would double-apply on the corrected baseline. Untuned levels auto-fit.
+// 2D needs its own ratios even though the fit geometry now matches 3D:
+// 3D stars are large glowing orbs that scale with distance while 2D markers
+// are constant-size dots, so identical framing reads sparser in 2D. These
+// are user-directed corrections (2026-11-30): books closer, chapters and
+// verses wider, both centered — no offsets, which only exist in 3D to
+// compensate for perspective and chrome.
 const LEVEL_VIEW_TUNE_2D: Record<
   string,
   { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
 > = {
-  books: {
-    distScale: 0.5913,
-    targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
-  },
-  chapters: {
-    distScale: 1.1485,
-    targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
-  },
+  books: { distScale: 0.5 },
+  chapters: { distScale: 1.5 },
+  verses: { distScale: 1.35 },
 }
 
 // Per-book chapter framing (2D) — captures key on 'chapters:{bookId}'.
@@ -2741,8 +2738,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       return {}
     }
   }
-  const [userViewTunes2d, setUserViewTunes2d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes'))
-  const [userViewTunes3d, setUserViewTunes3d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes-3d'))
+  const [userViewTunes2d, setUserViewTunes2d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes-v2'))
+  const [userViewTunes3d, setUserViewTunes3d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes-3d-v2'))
   // Live 2D view state (the fallback's dedicated feed) — 📸 captures work
   // in 2D too, producing the same capture shape as the 3D camera path.
   const view2dRef = useRef<{ scale: number; fitScale: number; midX: number; midY: number } | null>(null)
@@ -2762,7 +2759,7 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         targetOffset: { x: target.x - cx, y: target.y - cy, z: 0 },
       }
       const setter = renderer === '2d' ? setUserViewTunes2d : setUserViewTunes3d
-      const key = renderer === '2d' ? 'ric-level-view-tunes' : 'ric-level-view-tunes-3d'
+      const key = renderer === '2d' ? 'ric-level-view-tunes-v2' : 'ric-level-view-tunes-3d-v2'
       setter((prev) => {
         const next = { ...prev, [level]: tune }
         try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* non-persistent */ }
@@ -5219,8 +5216,8 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                           setUserViewTunes2d({})
                           setUserViewTunes3d({})
                           try {
-                            localStorage.removeItem('ric-level-view-tunes')
-                            localStorage.removeItem('ric-level-view-tunes-3d')
+                            localStorage.removeItem('ric-level-view-tunes-v2')
+                            localStorage.removeItem('ric-level-view-tunes-3d-v2')
                           } catch { /* non-persistent */ }
                         }}
                       >
