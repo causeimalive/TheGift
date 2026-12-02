@@ -5081,7 +5081,10 @@ function Network2DFallback({
   // viewport resize, and the ⤾ reset button.
   const lastFitScaleRef = useRef(1)
   const fitView = useCallback(() => {
-    const fitNodes = nodes.filter((n) => !n.hidden && !n.noFit && !n.muted)
+    // Muted nodes stay IN the fit, matching the 3D rig (only hidden/noFit
+    // are excluded there) — browse-pad and the genre labels exist precisely
+    // to shape the frame; dropping them framed levels tighter than 3D.
+    const fitNodes = nodes.filter((n) => !n.hidden && !n.noFit)
     const w = viewport.width || 800
     const h = viewport.height || 460
     // A fitted level is never already "escaped" — the zoom-out escape

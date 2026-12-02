@@ -146,7 +146,9 @@ const LEVEL_VIEW_TUNE_2D: Record<
   string,
   { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
 > = {
-  versions: { distScale: 1.2099 },
+  // Versions was captured before browse-pad joined the 2D fit — the pad now
+  // widens the raw frame ~10%, so the equivalent of the captured 1.21 is ~1.09.
+  versions: { distScale: 1.09 },
   books: { distScale: 1.0 },
   chapters: { distScale: 1.0 },
   verses: { distScale: 1.0 },
@@ -2748,7 +2750,9 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     // Field center in world coords (same visible set the 2D fit uses) —
     // turns the capture into a ready tune without any manual math.
     let cx = 0, cy = 0
-    const fitNodes = displayNodes.filter((n) => !n.hidden && !n.noFit && !n.muted)
+    // Same visible set the 2D/3D fits use — muted included (browse-pad and
+    // genre labels shape the frame), only hidden/noFit excluded.
+    const fitNodes = displayNodes.filter((n) => !n.hidden && !n.noFit)
     if (fitNodes.length) {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
       for (const n of fitNodes) {
