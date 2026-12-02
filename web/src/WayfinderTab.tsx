@@ -153,8 +153,8 @@ const LEVEL_VIEW_TUNE_2D: Record<
   { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
 > = {
   books: { distScale: 0.5 },
-  chapters: { distScale: 1.5 },
-  verses: { distScale: 1.35 },
+  chapters: { distScale: 1.25 },
+  verses: { distScale: 1.2 },
 }
 
 // Per-book chapter framing (2D) — captures key on 'chapters:{bookId}'.
