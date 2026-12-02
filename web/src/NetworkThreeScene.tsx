@@ -5154,12 +5154,14 @@ function Network2DFallback({
   }, [selectedId, nodes])
   useEffect(() => {
     if (viewport.width && viewport.height) fitView()
-    // Fit only when the FIELD changes (level drill, explicit reset) or the
-    // viewport resizes. Selection rebuilds the nodes array with the same
-    // ids — fitting on that reference change zoomed the user back out
-    // every time they selected a verse.
+    // Fit only when the FIELD changes (level drill, explicit reset), the
+    // viewport resizes, or the TUNE changes (capture applied / tunes reset —
+    // without this a reset cleared the tune but left the stale zoom on
+    // screen, looking like the reset did nothing). Selection rebuilds the
+    // nodes array with the same ids — fitting on that reference change
+    // zoomed the user back out every time they selected a verse.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fieldKey, resetSignal, viewport.width, viewport.height])
+  }, [fieldKey, resetSignal, viewport.width, viewport.height, viewTune])
 
   // Read-only view feed for the 📸 capture tool (WayfinderTab converts it
   // to the same capture shape as 3D). Fires on committed pan/zoom only.
