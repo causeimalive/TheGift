@@ -131,19 +131,19 @@ const LEVEL_VIEW_TUNE: Record<
     distScale: 1.2099,
   },
   books: {
-    distScale: 0.5933,
+    distScale: 1.0,
     targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
     dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
   },
   chapters: {
-    distScale: 1.331,
+    distScale: 1.0,
     dir: { x: 0, y: 0, z: 1 },
   },
   verses: {
-    distScale: 1.22,
+    distScale: 1.0,
   },
   ember: {
-    distScale: 0.4189,
+    distScale: 0.706,
   },
 }
 

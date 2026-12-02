@@ -5104,8 +5104,12 @@ function Network2DFallback({
     // The per-level view tune is shared with 3D: distScale multiplies fit
     // DISTANCE, so it divides the 2D zoom; dir is 3D-only and ignored.
     const distScale = viewTune?.distScale ?? 1
-    const fitScale = Math.max(0.2, Math.min(64, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY) / distScale))
-    lastFitScaleRef.current = fitScale
+    const rawFitScale = Math.max(0.2, Math.min(64, Math.min((w * 0.86) / spanX, (h * 0.86) / spanY)))
+    // Capture fitDistance must be the RAW auto-fit (untuned) — reporting
+    // the tuned fit made each capture re-apply the old distScale on top
+    // of itself, drifting the zoom further in every time.
+    lastFitScaleRef.current = rawFitScale
+    const fitScale = Math.max(0.2, Math.min(64, rawFitScale / distScale))
     setScale(fitScale)
     // Render negates world Y (SVG is +Y-down), so centering a world point
     // uses +midY here and -midX.
