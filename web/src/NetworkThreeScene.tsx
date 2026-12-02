@@ -34,7 +34,7 @@ import { SCENE_PALETTE, scenePalette } from './relationshipGraph/palette'
 import { useWikiSummary } from './wikipedia'
 import { getPlace } from './places'
 import { getUserPreference, TRAIL_PULSE_KEY, TRAIL_PULSE_CHANGED_EVENT, TRAIL_SPEED_KEY, TRAIL_SPEED_CHANGED_EVENT, AMBIENCE_KEY, AMBIENCE_CHANGED_EVENT, AMBIENCE_PREVIEW_EVENT } from './userProfile'
-import { getSkyMode, probeWebGL } from './skyMode'
+import { getSkyMode, probeWebGL, is2dSkyPreferred } from './skyMode'
 
 export type NetworkKind =
   | 'center'
@@ -5462,40 +5462,13 @@ function Network2DFallback({
   )
 }
 
-function isWebGLAvailable(): boolean {
-  if (typeof document === 'undefined') return true
-  try {
-    const canvas = document.createElement('canvas')
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
-    return !!gl
-  } catch {
-    return false
-  }
-}
-
-function isLowEndDevice(): boolean {
-  if (typeof navigator === 'undefined') return false
-  const cores = navigator.hardwareConcurrency ?? 8
-  const memory = (navigator as any).deviceMemory ?? 8
-  const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  return cores <= 4 || memory <= 4 || prefersReduced
-}
-
 function NetworkThreeScene(props: NetworkThreeSceneProps) {
-  // One 2D renderer for every degraded path: the Settings simulation
-  // override ('2d'), missing WebGL, and low-end detection all land on the
-  // same SVG scene. An explicit 'low3d' override forces the 3D path even
-  // on hardware the heuristics would divert.
-  const computeFallback = () => {
-    const mode = getSkyMode()
-    if (mode === '2d') return true
-    if (mode === 'low3d') return false
-    return !isWebGLAvailable() || isLowEndDevice()
-  }
-  const [useFallback, setUseFallback] = useState(computeFallback)
+  // One 2D renderer for every degraded path — the preference logic lives
+  // in skyMode.ts so consumers (per-renderer view tunes) agree with it.
+  const [useFallback, setUseFallback] = useState(is2dSkyPreferred)
 
   useEffect(() => {
-    setUseFallback(computeFallback())
+    setUseFallback(is2dSkyPreferred())
   }, [])
 
   if (useFallback) {

@@ -71,3 +71,18 @@ export function isLowSpecDevice(): boolean {
   const probe = probeWebGL()
   return cores <= 4 || mem <= 4 || probe.software || !probe.ok
 }
+
+// Which sky renderer is active — single source of truth used by the scene
+// wrapper AND by consumers that key per-renderer state (view tunes).
+// '2d' forces 2D, 'low3d' forces 3D; auto falls back on missing WebGL,
+// thin CPU/RAM, or reduced-motion.
+export function is2dSkyPreferred(): boolean {
+  const mode = getSkyMode()
+  if (mode === '2d') return true
+  if (mode === 'low3d') return false
+  if (typeof navigator === 'undefined') return false
+  const cores = navigator.hardwareConcurrency ?? 8
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
+  const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return !probeWebGL().ok || cores <= 4 || mem <= 4 || reduced
+}

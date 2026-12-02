@@ -14,6 +14,7 @@ import { EXCLUDED_VERSION_IDS, WORKING_VERSION_IDS } from './workingVersionIds'
 import { API_BIBLE_VERSIONS, BIBLE_API_COM_VERSIONS, EXTRA_VERSIONS, LOCAL_KJV_VERSION, LOCAL_NLT_VERSION, canonVersionAbbr } from './apiBibleVersions'
 import { fetchApiBibleVerse } from './apiBible'
 import { fetchBibleApiPassage } from './bibleApiFallback'
+import { is2dSkyPreferred } from './skyMode'
 import {
   getPinnedVersionIds,
   setPinnedVersionIds,
@@ -117,38 +118,43 @@ const sameNetworkNode = (a: NetworkNode, b: NetworkNode) =>
   a.chapterNumber === b.chapterNumber &&
   sameTintTuple(a.tint, b.tint)
 
-// Per-level default views, captured with the 📸 chip and baked in here.
-// dir = captured (camera − target) normalized — the angle the view is
-// approached from. targetOffset = captured target − field focus — the pan.
-// distScale = captured distance ÷ auto-fit distance — how tight the frame.
-const LEVEL_VIEW_TUNE: Record<
+// Per-renderer default views. distScale = distance ÷ auto-fit distance.
+// dir = captured (camera − target) normalized (3D only); targetOffset =
+// captured target − field focus — the pan. 3D and 2D frame differently
+// (perspective FOV vs orthographic scale), so their tunes are deliberately
+// separate — a ratio captured in one must never leak into the other.
+// User captures override per device, also namespaced by renderer.
+const LEVEL_VIEW_TUNE_3D: Record<
   string,
   { distScale?: number; targetOffset?: { x: number; y: number; z: number }; dir?: { x: number; y: number; z: number } }
 > = {
-  // distScale defaults captured by the app owner (📸 tool, 2026-11-30).
-  // User captures via the same tool override these per device.
-  versions: {
-    distScale: 1.2099,
-  },
   books: {
-    distScale: 1.0,
+    distScale: 0.5913,
     targetOffset: { x: 7.08, y: 8.05, z: 2.17 },
     dir: { x: 0.02607, y: -0.02278, z: 0.99934 },
   },
   chapters: {
-    distScale: 1.0,
+    // Framed slightly beyond auto-fit (1.15) — at fit distance the outer
+    // ring's chapter glows kissed the viewport edge.
+    distScale: 1.1485,
+    targetOffset: { x: 0.84, y: 3.69, z: -0.22 },
     dir: { x: 0, y: 0, z: 1 },
-  },
-  verses: {
-    distScale: 1.0,
-  },
-  ember: {
-    distScale: 0.706,
   },
 }
 
-// Per-book chapter framing — a 150-chapter book (Psalms) frames looser
-// than short books. Captures key on 'chapters:{bookId}' the same way.
+const LEVEL_VIEW_TUNE_2D: Record<
+  string,
+  { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
+> = {
+  versions: { distScale: 1.2099 },
+  books: { distScale: 1.0 },
+  chapters: { distScale: 1.0 },
+  verses: { distScale: 1.0 },
+  ember: { distScale: 0.706 },
+}
+
+// Per-book chapter framing (2D) — a 150-chapter book (Psalms) frames
+// looser than short books. Captures key on 'chapters:{bookId}' the same way.
 const CHAPTER_BOOK_VIEW_TUNE: Record<string, { distScale?: number }> = {
   Ps: { distScale: 0.8403 },
 }
@@ -2719,15 +2725,18 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     { level: string; position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov?: number; distance: number; fitDistance: number }[]
   >([])
   const [capOpen, setCapOpen] = useState(false)
-  // User-captured per-level views — auto-applied on capture and persisted,
-  // taking precedence over the built-in LEVEL_VIEW_TUNE defaults.
-  const [userViewTunes, setUserViewTunes] = useState<Record<string, { distScale?: number; targetOffset?: { x: number; y: number; z: number } }>>(() => {
+  // User-captured per-level views — auto-applied on capture and persisted
+  // per RENDERER (2D captures never affect 3D framing and vice versa).
+  type UserViewTune = { distScale?: number; targetOffset?: { x: number; y: number; z: number } }
+  const loadTunes = (key: string): Record<string, UserViewTune> => {
     try {
-      return JSON.parse(localStorage.getItem('ric-level-view-tunes') ?? '{}')
+      return JSON.parse(localStorage.getItem(key) ?? '{}')
     } catch {
       return {}
     }
-  })
+  }
+  const [userViewTunes2d, setUserViewTunes2d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes'))
+  const [userViewTunes3d, setUserViewTunes3d] = useState<Record<string, UserViewTune>>(() => loadTunes('ric-level-view-tunes-3d'))
   // Live 2D view state (the fallback's dedicated feed) — 📸 captures work
   // in 2D too, producing the same capture shape as the 3D camera path.
   const view2dRef = useRef<{ scale: number; fitScale: number; midX: number; midY: number } | null>(null)
@@ -2749,14 +2758,16 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
       cx = (minX + maxX) / 2
       cy = (minY + maxY) / 2
     }
-    const applyTune = (distance: number, fitDistance: number, target: { x: number; y: number; z: number }) => {
+    const applyTune = (renderer: '2d' | '3d', distance: number, fitDistance: number, target: { x: number; y: number; z: number }) => {
       const tune = {
         distScale: fitDistance > 0 ? distance / fitDistance : 1,
         targetOffset: { x: target.x - cx, y: target.y - cy, z: 0 },
       }
-      setUserViewTunes((prev) => {
+      const setter = renderer === '2d' ? setUserViewTunes2d : setUserViewTunes3d
+      const key = renderer === '2d' ? 'ric-level-view-tunes' : 'ric-level-view-tunes-3d'
+      setter((prev) => {
         const next = { ...prev, [level]: tune }
-        try { localStorage.setItem('ric-level-view-tunes', JSON.stringify(next)) } catch { /* non-persistent */ }
+        try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* non-persistent */ }
         return next
       })
     }
@@ -2772,24 +2783,29 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
         distance: 1 / v2.scale,
         fitDistance: 1 / v2.fitScale,
       }])
-      applyTune(1 / v2.scale, 1 / v2.fitScale, { x: v2.midX, y: v2.midY, z: 0 })
+      applyTune('2d', 1 / v2.scale, 1 / v2.fitScale, { x: v2.midX, y: v2.midY, z: 0 })
       setCapOpen(true)
       return
     }
     const c = lastCamRef.current
     if (!c?.position) return
     setViewCaptures((l) => [...l, { level, position: c.position!, target: c.target, fov: c.fov, distance: c.distance, fitDistance: c.fitDistance }])
-    applyTune(c.distance, c.fitDistance, c.target)
+    applyTune('3d', c.distance, c.fitDistance, c.target)
     setCapOpen(true)
   }
 
   // View resolution: per-book capture → per-level capture → per-book
   // default → level default. Chapter captures key on 'chapters:{bookId}'.
+  // 2D and 3D tunes are fully independent namespaces.
   const sceneLevelKey = browseVersionLevel ? 'versions' : !browseBook ? 'books' : browseChapter === null ? 'chapters' : emberDrill ? 'ember' : 'verses'
-  const sceneViewTune = userViewTunes[sceneLevelKey === 'chapters' && browseBook ? `chapters:${browseBook}` : sceneLevelKey]
-    ?? userViewTunes[sceneLevelKey]
-    ?? (sceneLevelKey === 'chapters' && browseBook ? CHAPTER_BOOK_VIEW_TUNE[browseBook] : undefined)
-    ?? LEVEL_VIEW_TUNE[sceneLevelKey]
+  const chapterBookKey = sceneLevelKey === 'chapters' && browseBook ? `chapters:${browseBook}` : null
+  const is2dSky = is2dSkyPreferred()
+  const sceneViewTune = is2dSky
+    ? (chapterBookKey ? userViewTunes2d[chapterBookKey] : undefined)
+      ?? userViewTunes2d[sceneLevelKey]
+      ?? (chapterBookKey ? CHAPTER_BOOK_VIEW_TUNE[browseBook as string] : undefined)
+      ?? LEVEL_VIEW_TUNE_2D[sceneLevelKey]
+    : userViewTunes3d[sceneLevelKey] ?? LEVEL_VIEW_TUNE_3D[sceneLevelKey]
 
   // Scrolling out past a level's natural framing bounces back up one
   // constellation — the reverse of the dive: verses → chapters → books →
@@ -5202,8 +5218,12 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
                       <button
                         type="button"
                         onClick={() => {
-                          setUserViewTunes({})
-                          try { localStorage.removeItem('ric-level-view-tunes') } catch { /* non-persistent */ }
+                          setUserViewTunes2d({})
+                          setUserViewTunes3d({})
+                          try {
+                            localStorage.removeItem('ric-level-view-tunes')
+                            localStorage.removeItem('ric-level-view-tunes-3d')
+                          } catch { /* non-persistent */ }
                         }}
                       >
                         Reset tuned views
