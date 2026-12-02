@@ -5139,12 +5139,17 @@ function Network2DFallback({
   const fieldKey = useMemo(() => nodes.map((n) => n.id).join('|'), [nodes])
   // Selection dives TOWARD the star, like the 3D flight — center it and
   // bring the view in, never out. Runs only on an actual selection change
-  // and after the fit effect, so a drill's selection wins over the fit.
+  // WITHIN the same field — when the field itself changes (drill, ember
+  // warp), the level fit owns the framing and the dive must not override it,
+  // or a warp lands zoomed on the verse instead of at the verse-level view.
   const prevSelectedRef = useRef(selectedId)
+  const prevFieldRef = useRef(fieldKey)
   useEffect(() => {
+    const fieldChanged = prevFieldRef.current !== fieldKey
+    prevFieldRef.current = fieldKey
     if (prevSelectedRef.current === selectedId) return
     prevSelectedRef.current = selectedId
-    if (!selectedId) return
+    if (!selectedId || fieldChanged) return
     const n = nodes.find((node) => node.id === selectedId)
     if (!n) return
     const s = Math.min(64, Math.max(scaleRef.current, 2.2))

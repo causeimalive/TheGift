@@ -3010,7 +3010,11 @@ export default function WayfinderTab({ memories, bookmarks, highlights, notes, f
     // started. Version stars keep two taps since their card carries real
     // content (sample text, translation info).
     if (DRILLABLE_BROWSE.test(id)) {
-      if (browseSelectedId === id || tapDrills || id.startsWith('browse-bo') || id.startsWith('browse-ch') || id.startsWith('browse-sat-per-')) drillIntoBrowse(id)
+      // Version stars drill on one tap in the 2D sky — the two-tap focus
+      // step exists for the 3D card preview, but 2D users read the card
+      // after arriving, and the extra tap reads as a dead click there.
+      const oneTap = tapDrills || (is2dSkyPreferred() && id.startsWith('browse-ver-'))
+      if (browseSelectedId === id || oneTap || id.startsWith('browse-bo') || id.startsWith('browse-ch') || id.startsWith('browse-sat-per-')) drillIntoBrowse(id)
       else {
         setBrowseSelectedId(id)
         // Ember-level verse stops carry a verse — selecting one updates the
