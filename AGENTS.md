@@ -69,3 +69,11 @@ commit) but loaded fine once their stored data was bypassed/cleared.
   delete `rooted-bible-study` (localStorage holds authoritative marks/notes).
 - Deploy note: `ship_portal_to_production.ps1` exists only post-checkpoint;
   on pre-8747894 commits deploy with `firebase deploy --only hosting` from web/.
+
+## People tab — genealogy pipeline (added 2026-12-08)
+
+- `web/scripts/build-genealogy.cjs` converts `web/scripts/data/theographic-people.json` (Theographic Bible Metadata, Robert Rouse / viz.bible, CC BY-SA 4.0 — attribution required and shown in the tab) into `web/public/data/genealogy.json`. Re-run it after updating the source data.
+- Generation assignment is not raw ancestry depth: only people who trace to Adam through recorded parent links keep depth generations; everyone else is anchored structurally (parent/child/partner propagation) or era-anchored by `birthYear`/`deathYear`/`minYear` against median birth years per generation. People in fully undated family islands get `gen: -1` and are searchable but not drawn.
+- Known data noise: `minYear` is an activity range, not birth — some disconnected people land a few generations off (e.g. Joab). Matthew's vs Luke's genealogies genuinely diverge (Joseph gen 67 vs Mary gen 77).
+- `web/src/genealogy.ts` owns the layered-row layout (barycenter crossing reduction); `web/src/PeopleTab.tsx` is the canvas renderer. The app title is "Rooted" — the repo is TheGift.
+- The Android app (Capacitor) loads content live from `https://rootedinchrist.faith/` — web deploys update the phone app's content without a reinstall; the APK shell still needs `gradlew assembleDebug` + `adb install` for shell changes.
