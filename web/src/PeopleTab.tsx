@@ -1,0 +1,681 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2, Maximize2, Search, Users, X } from 'lucide-react'
+import {
+  familyOf,
+  formatYears,
+  getGenealogyLayout,
+  loadGenealogy,
+  messianicLine,
+  searchGenealogy,
+  type GenealogyData,
+  type GenealogyLayout,
+} from './genealogy'
+
+type Camera = { x: number; y: number; scale: number }
+
+type Palette = {
+  bg: string
+  text: string
+  muted: string
+  accent: string
+  gold: string
+  female: string
+  male: string
+  edge: string
+  edgeFaded: string
+  nodeEdge: string
+}
+
+function readPalette(): Palette {
+  const cs = getComputedStyle(document.documentElement)
+  const pick = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
+  return {
+    bg: pick('--bg', '#101318'),
+    text: pick('--text', '#f2efe6'),
+    muted: pick('--text-muted', '#a8b0b8'),
+    accent: pick('--accent', '#d7be7d'),
+    gold: '#e8c45a',
+    female: '#d98aa6',
+    male: '#7fa8d9',
+    edge: pick('--text-muted', '#a8b0b8'),
+    edgeFaded: 'rgba(128,128,128,0.12)',
+    nodeEdge: pick('--bg', '#101318'),
+  }
+}
+
+function importance(v: number): number {
+  return Math.min(1, Math.sqrt(Math.max(0, v)) / 22)
+}
+
+function nodeRadius(v: number, jc: boolean): number {
+  return 3.5 + importance(v) * 6 + (jc ? 1.5 : 0)
+}
+
+export function PeopleTab({ onSearchName }: { onSearchName?: (name: string) => void }) {
+  const [data, setData] = useState<GenealogyData | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [layout, setLayout] = useState<GenealogyLayout | null>(null)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [query, setQuery] = useState('')
+  const [lineOnly, setLineOnly] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const cameraRef = useRef<Camera>({ x: 0, y: 0, scale: 1 })
+  const targetCameraRef = useRef<Camera | null>(null)
+  const pointerRef = useRef<{
+    down: boolean
+    moved: boolean
+    x: number
+    y: number
+    pinch: number | null
+    cam: Camera
+  }>({ down: false, moved: false, x: 0, y: 0, pinch: null, cam: { x: 0, y: 0, scale: 1 } })
+  const rafRef = useRef(0)
+  const needsDrawRef = useRef(true)
+  const paletteRef = useRef<Palette>(readPalette())
+  const selectedRef = useRef<number | null>(null)
+  const lineOnlyRef = useRef(false)
+  const hoverRef = useRef<number | null>(null)
+
+  selectedRef.current = selected
+  lineOnlyRef.current = lineOnly
+
+  useEffect(() => {
+    let cancelled = false
+    loadGenealogy()
+      .then((d) => {
+        if (cancelled) return
+        setData(d)
+        setLayout(getGenealogyLayout())
+      })
+      .catch((e) => {
+        console.error('genealogy load failed', e)
+        if (!cancelled) setError('Could not load the family tree data.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const lineMembers = useMemo(() => new Set(messianicLine()), [data])
+
+  const centerOn = useCallback(
+    (idx: number, scale?: number) => {
+      const lay = getGenealogyLayout()
+      if (!lay) return
+      const node = lay.posByIdx.get(idx)
+      if (!node) return
+      const cam = cameraRef.current
+      targetCameraRef.current = {
+        x: node.x,
+        y: node.y,
+        scale: scale ?? Math.max(cam.scale, 1.4),
+      }
+      needsDrawRef.current = true
+    },
+    [],
+  )
+
+  const fitLine = useCallback(() => {
+    const lay = getGenealogyLayout()
+    const host = hostRef.current
+    if (!lay || !host) return
+    const members = messianicLine()
+    if (!members.length) return
+    let minY = Infinity
+    let maxY = -Infinity
+    let minX = Infinity
+    let maxX = -Infinity
+    for (const idx of members) {
+      const node = lay.posByIdx.get(idx)
+      if (!node) continue
+      minY = Math.min(minY, node.y)
+      maxY = Math.max(maxY, node.y)
+      minX = Math.min(minX, node.x)
+      maxX = Math.max(maxX, node.x)
+    }
+    const h = host.clientHeight
+    const w = host.clientWidth
+    const spanY = maxY - minY + 200
+    const spanX = Math.max(maxX - minX + 320, 420)
+    const scale = Math.max(0.06, Math.min(h / spanY, w / spanX))
+    targetCameraRef.current = {
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+      scale,
+    }
+    needsDrawRef.current = true
+  }, [])
+
+  // initial camera: center on the golden line once layout is ready
+  useEffect(() => {
+    if (!layout) return
+    const adamIdx = data?.people.findIndex((p) => p.n === 'Adam') ?? -1
+    if (adamIdx >= 0 && layout.posByIdx.has(adamIdx)) {
+      cameraRef.current = {
+        x: layout.posByIdx.get(adamIdx)!.x,
+        y: 400,
+        scale: 0.9,
+      }
+    }
+    needsDrawRef.current = true
+  }, [layout, data])
+
+  // redraw when theme colors change (class on <html> flips — poll cheaply on selection/tab actions)
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      paletteRef.current = readPalette()
+      needsDrawRef.current = true
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+
+  // -- canvas render loop ----------------------------------------------------
+  useEffect(() => {
+    if (!layout || !data) return
+    const canvas = canvasRef.current
+    const host = hostRef.current
+    if (!canvas || !host) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const resize = () => {
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.max(1, host.clientWidth * dpr)
+      canvas.height = Math.max(1, host.clientHeight * dpr)
+      canvas.style.width = `${host.clientWidth}px`
+      canvas.style.height = `${host.clientHeight}px`
+      needsDrawRef.current = true
+    }
+    resize()
+    const ro = new ResizeObserver(resize)
+    ro.observe(host)
+
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1
+      const w = canvas.width / dpr
+      const h = canvas.height / dpr
+      const cam = cameraRef.current
+      const pal = paletteRef.current
+      const sel = selectedRef.current
+      const lineMode = lineOnlyRef.current
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+      ctx.fillStyle = pal.bg
+      ctx.fillRect(0, 0, w, h)
+
+      const toScreen = (wx: number, wy: number): [number, number] => [
+        (wx - cam.x) * cam.scale + w / 2,
+        (wy - cam.y) * cam.scale + h / 2,
+      ]
+
+      const fam = sel !== null ? familyOf(sel) : null
+      const dimOthers = fam !== null
+
+      // visible world bounds with margin
+      const margin = 140 / cam.scale
+      const wx0 = cam.x - w / 2 / cam.scale - margin
+      const wx1 = cam.x + w / 2 / cam.scale + margin
+      const wy0 = cam.y - h / 2 / cam.scale - margin
+      const wy1 = cam.y + h / 2 / cam.scale + margin
+
+      const nodeVisible = (idx: number): boolean => {
+        const node = layout.posByIdx.get(idx)
+        if (!node) return false
+        if (lineMode && !lineMembers.has(idx)) return false
+        return true
+      }
+
+      // generation row separators + era labels (every 10 generations)
+      ctx.strokeStyle = pal.edgeFaded
+      ctx.lineWidth = 1
+      ctx.font = '10px system-ui, sans-serif'
+      ctx.fillStyle = pal.muted
+      for (let g = 0; g <= layout.maxGen; g += 10) {
+        const [, sy] = toScreen(0, g * 64 - 32)
+        if (sy < -20 || sy > h + 20) continue
+        ctx.beginPath()
+        ctx.moveTo(0, sy)
+        ctx.lineTo(w, sy)
+        ctx.stroke()
+        ctx.fillText(`generation ${g}`, 8, sy - 3)
+      }
+
+      // edges
+      for (const edge of layout.edges) {
+        if (lineMode && !(lineMembers.has(edge.from) && lineMembers.has(edge.to))) continue
+        const a = layout.posByIdx.get(edge.from)
+        const b = layout.posByIdx.get(edge.to)
+        if (!a || !b) continue
+        if ((a.x < wx0 && b.x < wx0) || (a.x > wx1 && b.x > wx1) || (a.y < wy0 && b.y < wy0) || (a.y > wy1 && b.y > wy1)) continue
+
+        const [ax, ay] = toScreen(a.x, a.y)
+        const [bx, by] = toScreen(b.x, b.y)
+
+        const inFocus = fam !== null && fam.has(edge.from) && fam.has(edge.to)
+        const golden = edge.golden && edge.kind === 'parent'
+
+        if (edge.kind === 'partner') {
+          ctx.strokeStyle = dimOthers && !inFocus ? pal.edgeFaded : pal.muted
+          ctx.globalAlpha = dimOthers && !inFocus ? 0.25 : 0.5
+          ctx.lineWidth = Math.max(0.6, 1 * cam.scale)
+          ctx.setLineDash([3, 3])
+          ctx.beginPath()
+          ctx.moveTo(ax, ay)
+          ctx.lineTo(bx, by)
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+          continue
+        }
+
+        if (golden) {
+          ctx.strokeStyle = pal.gold
+          ctx.globalAlpha = dimOthers && !inFocus && sel !== null && !(fam.has(edge.from) && fam.has(edge.to)) ? 0.35 : 0.9
+          ctx.lineWidth = Math.max(1.2, 2.2 * cam.scale)
+        } else {
+          ctx.strokeStyle = dimOthers && !inFocus ? pal.edgeFaded : pal.edge
+          ctx.globalAlpha = dimOthers && !inFocus ? 0.35 : 0.55
+          ctx.lineWidth = Math.max(0.5, 1 * cam.scale)
+        }
+        // vertical flow — curve out of the parent into the child
+        const midY = (ay + by) / 2
+        ctx.beginPath()
+        ctx.moveTo(ax, ay)
+        ctx.bezierCurveTo(ax, midY, bx, midY, bx, by)
+        ctx.stroke()
+        ctx.globalAlpha = 1
+      }
+
+      // nodes + labels — labels get a simple collision pass so dense
+      // generations stay readable; important people win the space.
+      const labelBoxes: { x0: number; y0: number; x1: number; y1: number }[] = []
+      const visible = layout.nodes.filter((node) => {
+        if (!nodeVisible(node.idx)) return false
+        return node.x >= wx0 && node.x <= wx1 && node.y >= wy0 && node.y <= wy1
+      })
+      visible.sort((a, b) => (data.people[b.idx].v || 0) - (data.people[a.idx].v || 0))
+
+      for (const node of visible) {
+        const p = data.people[node.idx]
+        const [sx, sy] = toScreen(node.x, node.y)
+        const jc = !!p.jc
+        const r = nodeRadius(p.v, jc) * Math.max(0.55, Math.min(1.6, cam.scale))
+        const inFocus = fam !== null && fam.has(node.idx)
+        const dimmed = dimOthers && !inFocus
+        const isSelected = sel === node.idx
+        const isHover = hoverRef.current === node.idx
+
+        ctx.beginPath()
+        ctx.arc(sx, sy, r + (isSelected ? 2.5 : 0), 0, Math.PI * 2)
+        if (jc) ctx.fillStyle = pal.gold
+        else if (p.g === 'F') ctx.fillStyle = pal.female
+        else ctx.fillStyle = pal.male
+        ctx.globalAlpha = dimmed ? 0.18 : jc ? 0.95 : 0.8
+        ctx.fill()
+        ctx.globalAlpha = 1
+        if (isSelected || isHover || jc) {
+          ctx.lineWidth = isSelected ? 2.4 : 1.2
+          ctx.strokeStyle = isSelected ? pal.accent : pal.nodeEdge
+          ctx.stroke()
+        }
+
+        // label policy: messianic line always labelled; others when zoomed
+        // in enough or important enough; skip on collision.
+        const imp = importance(p.v)
+        const wantLabel =
+          isSelected ||
+          isHover ||
+          jc ||
+          cam.scale > 1.35 ||
+          (cam.scale > 0.55 && imp > 0.35) ||
+          imp > 0.75
+        if (!wantLabel || (dimmed && !isSelected)) continue
+
+        const fontSize = Math.max(9, Math.min(15, 11 * Math.max(0.7, Math.min(1.5, cam.scale))))
+        ctx.font = `${jc || isSelected ? 600 : 400} ${fontSize}px system-ui, sans-serif`
+        const label = p.n
+        const tw = ctx.measureText(label).width
+        const lx = sx + r + 4
+        const ly = sy + fontSize / 2 - 2
+        const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 3 }
+        if (!isSelected && !isHover) {
+          const collides = labelBoxes.some(
+            (o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0,
+          )
+          if (collides) continue
+        }
+        labelBoxes.push(box)
+        ctx.fillStyle = jc ? pal.gold : pal.text
+        ctx.globalAlpha = dimmed && !isSelected ? 0.25 : 0.92
+        ctx.fillText(label, lx, ly)
+        ctx.globalAlpha = 1
+      }
+    }
+
+    const tick = () => {
+      // ease camera toward target
+      const target = targetCameraRef.current
+      if (target) {
+        const cam = cameraRef.current
+        const dx = target.x - cam.x
+        const dy = target.y - cam.y
+        const ds = target.scale - cam.scale
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(ds) < 0.002) {
+          cameraRef.current = { ...target }
+          targetCameraRef.current = null
+        } else {
+          cameraRef.current = {
+            x: cam.x + dx * 0.18,
+            y: cam.y + dy * 0.18,
+            scale: cam.scale + ds * 0.18,
+          }
+        }
+        needsDrawRef.current = true
+      }
+      if (needsDrawRef.current) {
+        needsDrawRef.current = false
+        draw()
+      }
+      rafRef.current = requestAnimationFrame(tick)
+    }
+    rafRef.current = requestAnimationFrame(tick)
+
+    return () => {
+      cancelAnimationFrame(rafRef.current)
+      ro.disconnect()
+    }
+  }, [layout, data, lineMembers])
+
+  // -- interaction -----------------------------------------------------------
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !layout) return
+
+    const screenToWorld = (sx: number, sy: number): [number, number] => {
+      const rect = canvas.getBoundingClientRect()
+      const cam = cameraRef.current
+      const x = (sx - rect.left - rect.width / 2) / cam.scale + cam.x
+      const y = (sy - rect.top - rect.height / 2) / cam.scale + cam.y
+      return [x, y]
+    }
+
+    const hitTest = (sx: number, sy: number): number | null => {
+      const [wx, wy] = screenToWorld(sx, sy)
+      let best: number | null = null
+      let bestD = 16 / cameraRef.current.scale + 6
+      for (const node of layout.nodes) {
+        if (lineOnlyRef.current && !lineMembers.has(node.idx)) continue
+        const dx = node.x - wx
+        const dy = node.y - wy
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist < bestD) {
+          bestD = dist
+          best = node.idx
+        }
+      }
+      return best
+    }
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = canvas.getBoundingClientRect()
+      const cam = cameraRef.current
+      const mx = e.clientX - rect.left
+      const my = e.clientY - rect.top
+      const wx = (mx - rect.width / 2) / cam.scale + cam.x
+      const wy = (my - rect.height / 2) / cam.scale + cam.y
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+      const scale = Math.min(6, Math.max(0.05, cam.scale * factor))
+      // keep the cursor anchored on the same world point
+      cameraRef.current = {
+        x: wx - (mx - rect.width / 2) / scale,
+        y: wy - (my - rect.height / 2) / scale,
+        scale,
+      }
+      targetCameraRef.current = null
+      needsDrawRef.current = true
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      canvas.setPointerCapture(e.pointerId)
+      pointerRef.current = {
+        down: true,
+        moved: false,
+        x: e.clientX,
+        y: e.clientY,
+        pinch: null,
+        cam: { ...cameraRef.current },
+      }
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const state = pointerRef.current
+      if (!state.down) {
+        const hit = hitTest(e.clientX, e.clientY)
+        if (hit !== hoverRef.current) {
+          hoverRef.current = hit
+          canvas.style.cursor = hit !== null ? 'pointer' : 'grab'
+          needsDrawRef.current = true
+        }
+        return
+      }
+      const dx = e.clientX - state.x
+      const dy = e.clientY - state.y
+      if (Math.abs(dx) + Math.abs(dy) > 4) state.moved = true
+      if (state.moved) {
+        const rect = canvas.getBoundingClientRect()
+        void rect
+        cameraRef.current = {
+          x: state.cam.x - dx / state.cam.scale,
+          y: state.cam.y - dy / state.cam.scale,
+          scale: state.cam.scale,
+        }
+        targetCameraRef.current = null
+        needsDrawRef.current = true
+      }
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      const state = pointerRef.current
+      // ignore stray mouseups that land on the canvas when the press began
+      // elsewhere (e.g. picking a search result — the dropdown unmounts
+      // mid-click and the release falls through to the canvas)
+      const wasDown = state.down
+      state.down = false
+      if (!wasDown) return
+      if (!state.moved) {
+        const hit = hitTest(e.clientX, e.clientY)
+        setSelected(hit)
+        setPanelOpen(hit !== null)
+        if (hit !== null) centerOn(hit)
+      }
+    }
+
+    // pinch zoom via touch events (pointer events don't expose distance)
+    let lastPinch: number | null = null
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault()
+        const [t1, t2] = [e.touches[0], e.touches[1]]
+        const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY)
+        if (lastPinch !== null) {
+          const cam = cameraRef.current
+          const scale = Math.min(6, Math.max(0.05, cam.scale * (dist / lastPinch)))
+          cameraRef.current = { ...cam, scale }
+          needsDrawRef.current = true
+        }
+        lastPinch = dist
+      }
+    }
+    const onTouchEnd = () => {
+      lastPinch = null
+    }
+
+    canvas.addEventListener('wheel', onWheel, { passive: false })
+    canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('pointermove', onPointerMove)
+    canvas.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false })
+    canvas.addEventListener('touchend', onTouchEnd)
+    return () => {
+      canvas.removeEventListener('wheel', onWheel)
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('touchmove', onTouchMove)
+      canvas.removeEventListener('touchend', onTouchEnd)
+    }
+  }, [layout, lineMembers, centerOn])
+
+  useEffect(() => {
+    needsDrawRef.current = true
+  }, [selected, lineOnly])
+
+  const results = useMemo(() => searchGenealogy(query), [query, data])
+
+  const pickPerson = (idx: number) => {
+    setSelected(idx)
+    setPanelOpen(true)
+    setQuery('')
+    centerOn(idx)
+  }
+
+  const selectedPerson = selected !== null && data ? data.people[selected] : null
+
+  const relChips = useMemo(() => {
+    if (selected === null || !data) return null
+    const p = data.people[selected]
+    const chip = (idx: number, role: string) => ({ idx, role, name: data.people[idx]?.n ?? '?' })
+    const chips: { idx: number; role: string; name: string }[] = []
+    if (p.f >= 0) chips.push(chip(p.f, 'Father'))
+    if (p.m >= 0) chips.push(chip(p.m, 'Mother'))
+    for (const q of p.p) chips.push(chip(q, p.g === 'F' ? 'Husband' : 'Wife'))
+    for (const c of p.c ?? []) chips.push(chip(c, 'Child'))
+    return chips
+  }, [selected, data])
+
+  if (error) {
+    return <div className="panel empty people-empty">{error}</div>
+  }
+  if (!data || !layout) {
+    return (
+      <div className="panel empty people-empty">
+        <Loader2 className="spin" size={20} /> Loading the family tree…
+      </div>
+    )
+  }
+
+  return (
+    <div className="people-tab">
+      <div className="people-toolbar">
+        <div className="people-search">
+          <Search size={14} />
+          <input
+            type="text"
+            placeholder={`Search ${data.count.toLocaleString()} people…`}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button type="button" className="people-search-clear" onClick={() => setQuery('')} aria-label="Clear">
+              <X size={13} />
+            </button>
+          )}
+          {query.trim().length >= 2 && (
+            <div className="people-search-results">
+              {results.length === 0 && <div className="people-search-empty">No one by that name.</div>}
+              {results.map((idx) => (
+                <button key={idx} type="button" onMouseDown={(e) => { e.preventDefault(); pickPerson(idx) }}>
+                  <span className="people-search-name">{data.people[idx].n}</span>
+                  <span className="people-search-meta">
+                    {data.people[idx].jc ? '· line of Jesus ' : ''}gen {data.people[idx].gen}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className={`people-toggle ${lineOnly ? 'active' : ''}`}
+          onClick={() => setLineOnly((v) => !v)}
+          title="Show only the line from Adam to Jesus"
+        >
+          <Users size={14} /> Line of Jesus
+        </button>
+        <button type="button" className="people-toggle" onClick={fitLine} title="Fit the golden line in view">
+          <Maximize2 size={14} /> Fit line
+        </button>
+      </div>
+
+      <div className="people-body">
+        <div className="people-canvas-host" ref={hostRef}>
+          <canvas ref={canvasRef} className="people-canvas" />
+          <div className="people-legend">
+            <span><i className="dot gold" /> line of Jesus</span>
+            <span><i className="dot male" /> male</span>
+            <span><i className="dot female" /> female</span>
+            <span><i className="dash" /> marriage</span>
+          </div>
+        </div>
+
+        {panelOpen && selectedPerson && selected !== null && (
+          <aside className="people-detail">
+            <div className="people-detail-head">
+              <div>
+                <h3>{selectedPerson.n}</h3>
+                <div className="people-detail-meta">
+                  {formatYears(selectedPerson)}
+                  {selectedPerson.jc ? <span className="people-jc-badge">line of Jesus</span> : null}
+                  {selectedPerson.cain ? <span className="people-cain-badge">line of Cain</span> : null}
+                </div>
+              </div>
+              <button type="button" className="people-detail-close" onClick={() => setPanelOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="people-detail-stats">
+              <span>generation {selectedPerson.gen}</span>
+              {selectedPerson.v > 0 && <span>mentioned in {selectedPerson.v} verses</span>}
+              {selectedPerson.g && <span>{selectedPerson.g === 'F' ? 'female' : 'male'}</span>}
+            </div>
+            {relChips && relChips.length > 0 && (
+              <div className="people-rel">
+                {relChips.map((c, i) => (
+                  <button
+                    key={`${c.idx}-${i}`}
+                    type="button"
+                    className="people-chip"
+                    onClick={() => pickPerson(c.idx)}
+                    title={c.role}
+                  >
+                    <small>{c.role}</small>
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {selectedPerson.dict && <p className="people-dict">{selectedPerson.dict}</p>}
+            <div className="people-detail-actions">
+              {onSearchName && (
+                <button
+                  type="button"
+                  className="people-action"
+                  onClick={() => onSearchName(selectedPerson.n.replace(/ \(\d+\)$/, ''))}
+                >
+                  <Search size={13} /> Search Scripture for “{selectedPerson.n.replace(/ \(\d+\)$/, '')}”
+                </button>
+              )}
+            </div>
+            <p className="people-attribution">{data.attribution}</p>
+          </aside>
+        )}
+      </div>
+    </div>
+  )
+}

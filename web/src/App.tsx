@@ -107,6 +107,7 @@ import { BASE_LAYERS, getMapOptions, type MapBaseLayer } from './mapTileLayers'
 import WikiMediaCard from './WikiMediaCard'
 import { LexiconPage } from './LexiconTab'
 import { ArcingTab } from './ArcingTab'
+import { PeopleTab } from './PeopleTab'
 import type { ArcSeed } from './arcs'
 import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
@@ -218,7 +219,7 @@ import {
   hashString,
 } from './graphFactories'
 
-type Tab = 'search' | 'reader' | 'wayfinder' | 'journey' | 'map' | 'lexicon' | 'arcing' | 'forge'
+type Tab = 'search' | 'reader' | 'wayfinder' | 'journey' | 'map' | 'people' | 'lexicon' | 'arcing' | 'forge'
 
 const USFM_BOOK_NORMALIZE: Record<string, string> = {
   genesis: 'Gen', exodus: 'Exod', leviticus: 'Lev', numbers: 'Num', deuteronomy: 'Deut',
@@ -333,6 +334,7 @@ const TAB_ZOOM_TABS: { id: Tab; label: string }[] = [
   { id: 'reader', label: 'Reader' },
   { id: 'wayfinder', label: 'Wayfinder' },
   { id: 'journey', label: 'Journey' },
+  { id: 'people', label: 'People' },
   { id: 'forge', label: 'Forge' },
 ]
 const clampTabZoom = (n: number) => Math.min(Math.max(n, 0.8), 1.5)
@@ -1187,7 +1189,7 @@ export default function App() {
   )
   const [tab, setTabState] = useState<Tab>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('bible-study-tab') : null
-    return saved === 'reader' || saved === 'wayfinder' || saved === 'journey' || saved === 'map' || saved === 'forge' || saved === 'lexicon' || saved === 'arcing' || saved === 'search' ? saved : 'search'
+    return saved === 'reader' || saved === 'wayfinder' || saved === 'journey' || saved === 'map' || saved === 'forge' || saved === 'lexicon' || saved === 'arcing' || saved === 'people' || saved === 'search' ? saved : 'search'
   })
   const setTab = (next: Tab) => {
     setTabState(next)
@@ -1888,6 +1890,9 @@ export default function App() {
           <button className={`tab ${tab === 'map' ? 'active' : ''}`} onClick={() => setTab('map')}>
             <MapIcon size={16} /> {t('map')}
           </button>
+          <button className={`tab ${tab === 'people' ? 'active' : ''}`} onClick={() => setTab('people')}>
+            <Users size={16} /> {t('people')}
+          </button>
           <button className={`tab ${tab === 'lexicon' ? 'active' : ''}`} onClick={() => setTab('lexicon')}>
             <Languages size={16} /> {t('lexicon')}
           </button>
@@ -1900,7 +1905,7 @@ export default function App() {
         </div>
         <div className="header-tools">
           {(
-            <div className="header-search-shell" ref={mapSearchResultsHostRef}>
+            <div className={`header-search-shell${tab === 'people' ? ' header-search-shell-hidden' : ''}`} ref={mapSearchResultsHostRef}>
               <form
                 className="header-search"
                 onSubmit={(e) => {
@@ -2182,6 +2187,16 @@ export default function App() {
               onDeleteMemory={handleDeleteMemory}
             />
             </Suspense>
+          )}
+          {tab === 'people' && (
+            <PeopleTab
+              onSearchName={(name) => {
+                setQuery(name)
+                setHeaderQuery(name)
+                setTab('search')
+                runSearch(name)
+              }}
+            />
           )}
           {tab === 'lexicon' && (
             <LexiconPage query={headerQuery} onQuery={setHeaderQuery} onSelect={(id) => { setSelectedId(id); setTab('search') }} />
