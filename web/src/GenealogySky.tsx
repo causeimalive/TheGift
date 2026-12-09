@@ -28,19 +28,20 @@ import { probeWebGL } from './skyMode'
 // world mapping — the 2D layout is very wide (±4500), compress x hard so the
 // tree reads as a river valley rather than a wall; generations step into the
 // screen along -z.
-const X_SCALE = 0.09
-const Z_STEP = 30
-const Y_JITTER = 7
+const X_SCALE = 0.2
+const Z_STEP = 38
+const Y_JITTER = 24
 
 function hash01(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
   return x - Math.floor(x)
 }
 
-function nodePos(layX: number, gen: number, idx: number): [number, number, number] {
-  const jx = (hash01(idx * 3 + 1) - 0.5) * 6
-  const jy = (hash01(idx * 5 + 2) - 0.5) * Y_JITTER
-  return [layX * X_SCALE + jx, jy, -gen * Z_STEP]
+function nodePos(layX: number, gen: number, idx: number, spread: number): [number, number, number] {
+  const jx = (hash01(idx * 3 + 1) - 0.5) * 16
+  const jy = (hash01(idx * 5 + 2) - 0.5) * spread
+  const jz = (hash01(idx * 7 + 4) - 0.5) * 20
+  return [layX * X_SCALE + jx, jy, -gen * Z_STEP + jz]
 }
 
 type SkyNode = {
@@ -62,15 +63,20 @@ function buildScene(data: GenealogyData, layout: GenealogyLayout, light: boolean
   const female: [number, number, number] = light ? [170, 70, 100] : [217, 138, 166]
   const gold = light ? GOLD_LIGHT : GOLD
 
+  const genCounts = new Map<number, number>()
+  for (const n of layout.nodes) genCounts.set(n.gen, (genCounts.get(n.gen) ?? 0) + 1)
+
   const nodes: SkyNode[] = []
   for (const n of layout.nodes) {
     const p = data.people[n.idx]
     const jc = !!p.jc
     const importance = Math.min(1, Math.sqrt(Math.max(0, p.v)) / 22)
+    const count = genCounts.get(n.gen) ?? 1
+    const spread = Math.min(130, Y_JITTER + count * 0.55)
     nodes.push({
       idx: n.idx,
-      pos: nodePos(n.x, n.gen, n.idx),
-      size: 0.55 + importance * 1.5 + (jc ? 0.5 : 0),
+      pos: nodePos(n.x, n.gen, n.idx, spread),
+      size: 0.85 + importance * 2.1 + (jc ? 0.7 : 0),
       color: jc ? gold : p.g === 'F' ? female : male,
       jc,
       name: p.n,
@@ -278,7 +284,7 @@ function FigureLabels({
 
 // Labels only materialize within camera range — the wide overview would
 // otherwise collapse into a knot of overlapping names at dense eras.
-const LABEL_RANGE = 300
+const LABEL_RANGE = 380
 function CulledFigureLabel({ node, name, light }: { node: SkyNode; name: string; light: boolean }) {
   const divRef = useRef<HTMLDivElement>(null)
   // drei Html ignores group visibility, so cull by toggling the DOM node directly
@@ -343,10 +349,10 @@ function FlightController({
     const ahead = curve.getPointAt(Math.min(1, t + 0.012))
 
     // camera floats beside and slightly above the river, drifting across it
-    const side = Math.sin(t * Math.PI * 5) * 26
+    const side = Math.sin(t * Math.PI * 5) * 42
     camera.position.x += (p.x + side - camera.position.x) * Math.min(1, delta * 2.2)
-    camera.position.y += (p.y + 26 - camera.position.y) * Math.min(1, delta * 2.2)
-    camera.position.z += (p.z + 66 - camera.position.z) * Math.min(1, delta * 2.2)
+    camera.position.y += (p.y + 34 - camera.position.y) * Math.min(1, delta * 2.2)
+    camera.position.z += (p.z + 92 - camera.position.z) * Math.min(1, delta * 2.2)
     camera.lookAt(ahead.x, ahead.y, ahead.z)
 
     // caption: nearest chain figure to the camera focus
@@ -411,7 +417,7 @@ export function GenealogySky({
     <div className="sky-host">
       <Canvas
         dpr={probe.software ? 1 : [1, 1.75]}
-        camera={{ position: [mid.x, 120, mid.z + 220], fov: 55, near: 0.5, far: 6000 }}
+        camera={{ position: [mid.x, 210, mid.z + 360], fov: 55, near: 0.5, far: 8000 }}
         gl={{ antialias: !probe.software, alpha: false }}
         onCreated={({ gl, scene: s }) => {
           gl.setClearColor(new Color(cr, cg, cb))
