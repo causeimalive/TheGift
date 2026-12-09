@@ -157,11 +157,37 @@ export function getGenealogyLayout(): GenealogyLayout | null {
   rows.forEach((row) => {
     row.forEach((i, pos) => xOf.set(i, (pos - (row.length - 1) / 2) * COL_W))
   })
+  // radius-aware spacing: neighbors must clear each other's drawn size, or small
+  // partners end up visually buried behind big hub nodes (Eve behind Adam)
+  const radOf = (i: number) => 3.5 + Math.min(1, Math.sqrt(Math.max(0, people[i].v)) / 22) * 6 + (people[i].jc ? 1.5 : 0)
+  const pairGap = (a: number, b: number) => Math.max(MIN_DX, radOf(a) + radOf(b) + 1.5)
+
+  // the strict golden spine: walk parentage up from Jesus. The source jc flag
+  // also marks spouses/relatives (Eve, Tamar…) — they belong beside the spine,
+  // not stacked on it, so pinning keys off this walk rather than the raw flag
+  const spine = new Set<number>()
+  {
+    let cur = people.findIndex((p) => p.n === 'Jesus' && p.jc)
+    while (cur >= 0 && !spine.has(cur)) {
+      spine.add(cur)
+      const p = people[cur]
+      const next = [p.f, p.m].find((pp) => pp >= 0 && people[pp].jc)
+      cur = next ?? -1
+    }
+  }
+
   // continuous relaxation toward family barycenter
   for (let sweep = 0; sweep < 24; sweep++) {
     rows.forEach((row) => {
+      const jcRow = row.filter((i) => spine.has(i))
       row.forEach((i) => {
-        if (people[i].jc) { xOf.set(i, 0); return }
+        if (spine.has(i)) {
+          // rows on the divergent Matthew/Luke stretch carry multiple chain
+          // members — fan them slightly around the spine instead of stacking
+          const slot = jcRow.indexOf(i)
+          xOf.set(i, (slot - (jcRow.length - 1) / 2) * 16)
+          return
+        }
         const neighbors = neighborsOf(i)
         if (!neighbors.length) return
         const mean = neighbors.reduce((acc, n) => acc + (xOf.get(n) ?? 0), 0) / neighbors.length
@@ -174,10 +200,49 @@ export function getGenealogyLayout(): GenealogyLayout | null {
       for (let k = 1; k < sorted.length; k++) {
         const prev = xOf.get(sorted[k - 1]) ?? 0
         const cur = xOf.get(sorted[k]) ?? 0
-        if (cur - prev < MIN_DX) xOf.set(sorted[k], prev + MIN_DX)
+        const gap = pairGap(sorted[k - 1], sorted[k])
+        if (cur - prev < gap) xOf.set(sorted[k], prev + gap)
       }
     })
   }
+  // final pure-resolution passes (no relaxation to pull nodes back on top of
+  // each other): chain members are immovable anchors — collisions push the
+  // non-chain node away instead, alternating sweep direction to stay centered
+  for (let pass = 0; pass < 14; pass++) {
+    rows.forEach((row) => {
+      const sorted = row.slice().sort((a, b) => (xOf.get(a) ?? 0) - (xOf.get(b) ?? 0))
+      if (pass % 2 === 0) {
+        for (let k = 1; k < sorted.length; k++) {
+          const a = sorted[k - 1]
+          const b = sorted[k]
+          const xa = xOf.get(a) ?? 0
+          const xb = xOf.get(b) ?? 0
+          const gap = pairGap(a, b)
+          if (xb - xa < gap) {
+            if (spine.has(b) && !spine.has(a)) xOf.set(a, xb - gap)
+            else if (!spine.has(b)) xOf.set(b, xa + gap)
+          }
+        }
+      } else {
+        for (let k = sorted.length - 2; k >= 0; k--) {
+          const a = sorted[k]
+          const b = sorted[k + 1]
+          const xa = xOf.get(a) ?? 0
+          const xb = xOf.get(b) ?? 0
+          const gap = pairGap(a, b)
+          if (xb - xa < gap) {
+            if (spine.has(a) && !spine.has(b)) xOf.set(b, xa + gap)
+            else if (!spine.has(a)) xOf.set(a, xb - gap)
+          }
+        }
+      }
+    })
+  }
+  // re-pin the spine after resolution, fanning multi-chain rows
+  rows.forEach((row) => {
+    const jcRow = row.filter((i) => spine.has(i))
+    jcRow.forEach((i, slot) => xOf.set(i, (slot - (jcRow.length - 1) / 2) * 16))
+  })
   // compress each row toward the spine so dense generations read as fabric bands,
   // then commit nodes — with a small vertical weave so rows are not ruler-flat
   rows.forEach((row, g) => {
@@ -196,7 +261,7 @@ export function getGenealogyLayout(): GenealogyLayout | null {
       // kinless era-anchored people can't clump through relaxation — scatter them
       // as dust across the band instead of leaving them in barcode strips
       const kinless = neighborsOf(i).length === 0
-      const rawX = people[i].jc ? 0 : kinless ? (h2 - 0.5) * Math.min(span, MAX_ROW_W) : (xOf.get(i) ?? 0) * scale
+      const rawX = spine.has(i) ? (xOf.get(i) ?? 0) : kinless ? (h2 - 0.5) * Math.min(span, MAX_ROW_W) : (xOf.get(i) ?? 0) * scale
       const weave = people[i].jc ? 0 : (h1 - 0.5) * (kinless ? 34 : 22)
       const node: LayoutNode = { idx: i, x: rawX, y: g * ROW_H + weave, gen: g }
       nodes.push(node)
