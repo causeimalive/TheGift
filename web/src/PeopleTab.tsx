@@ -4,6 +4,7 @@ const GenealogySkyLazy = lazy(() => import('./GenealogySky').then((m) => ({ defa
 
 import {
   familyOf,
+  boxWidth,
   formatYears,
   getGenealogy,
   getGenealogyLayout,
@@ -230,7 +231,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         (wy - cam.y) * cam.scale + h / 2,
       ]
 
-      const traceIdx = sel ?? hoverRef.current
+      const traceIdx = sel
       const fam = traceIdx !== null ? familyOf(traceIdx) : null
       const dimOthers = fam !== null
 
@@ -298,13 +299,59 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         return false
       }
 
+      // era rail — biblical time down the left edge, anchored to key figures
+      {
+        const find1 = (name: string) => data.people.findIndex((pp) => pp.n === name && pp.jc)
+        const gOf = (name: string, fallback: number) => {
+          const i = find1(name)
+          return i >= 0 ? data.people[i].gen : fallback
+        }
+        const gNoah = gOf('Noah', 10)
+        const gAbraham = gOf('Abraham', 20)
+        const gMoses = gOf('Moses', 27)
+        const gDavid = gOf('David', 36)
+        const gJesus = Math.max(...data.people.filter((pp) => pp.jc).map((pp) => pp.gen), 70)
+        const eras: [string, number, number][] = [
+          ['Antediluvian', 0, gNoah],
+          ['Nations', gNoah, gAbraham],
+          ['Patriarchs', gAbraham, gMoses],
+          ['Exodus & Judges', gMoses, gDavid],
+          ['Kingdom', gDavid, gDavid + 15],
+          ['Exile & Return', gDavid + 15, gDavid + 22],
+          ['Second Temple', gDavid + 22, gJesus - 1],
+          ['Apostolic', gJesus - 1, layout.maxGen + 1],
+        ]
+        ctx.font = '600 10px system-ui, sans-serif'
+        for (const [label, g0, g1] of eras) {
+          const [, y0s] = toScreen(0, g0 * 150)
+          const [, y1s] = toScreen(0, g1 * 150)
+          const top = Math.max(0, y0s)
+          const bottom = Math.min(h, y1s)
+          if (bottom <= 0 || top >= h || bottom - top < 14) continue
+          ctx.fillStyle = pal.muted
+          ctx.globalAlpha = 0.08
+          ctx.fillRect(0, top, 14, bottom - top)
+          ctx.globalAlpha = 0.75
+          ctx.fillStyle = pal.text
+          // vertical era label along the strip
+          ctx.save()
+          ctx.translate(10, (top + bottom) / 2)
+          ctx.rotate(-Math.PI / 2)
+          ctx.textAlign = 'center'
+          ctx.fillText(label, 0, 0)
+          ctx.textAlign = 'start'
+          ctx.restore()
+          ctx.globalAlpha = 1
+        }
+      }
+
       // generation row separators + era labels (every 10 generations)
       ctx.strokeStyle = pal.edgeFaded
       ctx.lineWidth = 1
       ctx.font = '10px system-ui, sans-serif'
       ctx.fillStyle = pal.muted
       for (let g = 0; g <= layout.maxGen; g += 10) {
-        const [, sy] = toScreen(0, g * 64 - 32)
+        const [, sy] = toScreen(0, g * 150 - 75)
         if (sy < -20 || sy > h + 20) continue
         ctx.beginPath()
         ctx.moveTo(0, sy)
@@ -313,7 +360,9 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         ctx.fillText(`generation ${g}`, 8, sy - 3)
       }
 
-      // edges
+      // edges — orthogonal pedigree routing: drop out of the couple's bottom,
+      // across a horizontal bus, down into the child's top. Real chart lines.
+      const BOX_H = 34
       for (const edge of layout.edges) {
         if (lineMode && !(lineMembers.has(edge.from) && lineMembers.has(edge.to))) continue
         if (!nodeVisible(edge.from) || !nodeVisible(edge.to)) continue
@@ -322,176 +371,152 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         if (!a || !b) continue
         if ((a.x < wx0 && b.x < wx0) || (a.x > wx1 && b.x > wx1) || (a.y < wy0 && b.y < wy0) || (a.y > wy1 && b.y > wy1)) continue
 
-        const [ax, ay] = toScreen(a.x, a.y)
-        const [bx, by] = toScreen(b.x, b.y)
-
         const inFocus = fam !== null && fam.has(edge.from) && fam.has(edge.to)
         const golden = edge.golden && edge.kind === 'parent'
 
         if (edge.kind === 'partner') {
+          // marriage bar: short horizontal link between the paired boxes
+          const left = a.x < b.x ? a : b
+          const right = a.x < b.x ? b : a
+          const lw = boxWidth(data.people[left.idx].n) / 2
+          const rw = boxWidth(data.people[right.idx].n) / 2
+          const [x0s, ys] = toScreen(left.x + lw, left.y)
+          const [x1s] = toScreen(right.x - rw, right.y)
           ctx.strokeStyle = dimOthers && inFocus ? pal.accent : dimOthers ? pal.edgeFaded : pal.muted
-          ctx.globalAlpha = dimOthers ? (inFocus ? 0.95 : 0.06) : 0.5
-          ctx.lineWidth = Math.max(0.6, (dimOthers && inFocus ? 2.2 : 1) * cam.scale)
-          ctx.setLineDash(dimOthers && inFocus ? [] : [3, 3])
+          ctx.globalAlpha = dimOthers ? (inFocus ? 0.9 : 0.05) : 0.55
+          ctx.lineWidth = Math.max(0.8, 1.6 * Math.min(1.5, cam.scale))
           ctx.beginPath()
-          ctx.moveTo(ax, ay)
-          ctx.lineTo(bx, by)
+          ctx.moveTo(x0s, ys)
+          ctx.lineTo(x1s, ys)
           ctx.stroke()
-          ctx.setLineDash([])
           ctx.globalAlpha = 1
           continue
         }
 
+        // parent edge — when both parents are visible partners, the child
+        // hangs from the couple midpoint and only the father's edge draws
+        const childP = data.people[edge.to]
+        const otherParent = edge.from === childP.f ? childP.m : childP.f
+        const partnered = otherParent >= 0 && data.people[edge.from].p.includes(otherParent) && nodeVisible(otherParent)
+        if (partnered && edge.from !== childP.f) continue
+        let originX = a.x
+        if (partnered) {
+          const otherPos = layout.posByIdx.get(otherParent)
+          if (otherPos) originX = (a.x + otherPos.x) / 2
+        }
+
         if (dimOthers && inFocus) {
-          // the traced thread — bold and bright so it can actually be followed
           ctx.strokeStyle = golden ? pal.gold : pal.accent
           ctx.globalAlpha = 0.95
-          ctx.lineWidth = Math.max(1.6, 2.6 * cam.scale)
+          ctx.lineWidth = Math.max(1.6, 2.4 * Math.min(1.5, cam.scale))
         } else if (golden) {
           ctx.strokeStyle = pal.gold
-          ctx.globalAlpha = dimOthers ? 0.07 : 0.9
-          ctx.lineWidth = Math.max(1.2, 2.2 * cam.scale)
+          ctx.globalAlpha = dimOthers ? 0.07 : 0.85
+          ctx.lineWidth = Math.max(1.2, 2 * Math.min(1.5, cam.scale))
         } else {
           ctx.strokeStyle = dimOthers ? pal.edgeFaded : pal.edge
-          ctx.globalAlpha = dimOthers ? 0.05 : 0.55
-          ctx.lineWidth = Math.max(0.5, 1 * cam.scale)
+          ctx.globalAlpha = dimOthers ? 0.05 : 0.5
+          ctx.lineWidth = Math.max(0.6, 1.1 * Math.min(1.5, cam.scale))
         }
-        // vertical flow — curve out of the parent into the child
-        const midY = (ay + by) / 2
+
+        // elbow: vertical drop from parent bottom, horizontal bus, vertical
+        // into the child top — sharp right angles, followable at a glance
+        const parentBottom = a.y + BOX_H / 2
+        const childTop = b.y - BOX_H / 2
+        const busY = (parentBottom + childTop) / 2
+        const [ox, oy] = toScreen(originX, parentBottom)
+        const [, busSy] = toScreen(0, busY)
+        const [cxs, cys] = toScreen(b.x, childTop)
         ctx.beginPath()
-        ctx.moveTo(ax, ay)
-        ctx.bezierCurveTo(ax, midY, bx, midY, bx, by)
+        ctx.moveTo(ox, oy)
+        ctx.lineTo(ox, busSy)
+        ctx.lineTo(cxs, busSy)
+        ctx.lineTo(cxs, cys)
         ctx.stroke()
         ctx.globalAlpha = 1
       }
 
-      // nodes — semantic zoom: far out they are dots in the fabric; as you
-      // zoom in they crossfade into readable name pills. Pills take lanes
-      // within their generation band, colliding ones yield to more important
-      // people (stable priority, so no flicker while panning).
-      const labelBoxes: { x0: number; y0: number; x1: number; y1: number }[] = []
-      const pillFactor = Math.max(0, Math.min(1, (cam.scale - 0.7) / 0.45))
+      // nodes — chart boxes: every visible person is a labeled capsule whose
+      // width the layout guaranteed. Text scales with the world; when boxes
+      // shrink past readability they collapse to ticks and the gold spine
+      // carries the overview.
       const visible = layout.nodes.filter((node) => {
         if (!nodeVisible(node.idx)) return false
         return node.x >= wx0 && node.x <= wx1 && node.y >= wy0 && node.y <= wy1
       })
       visible.sort((a, b) => (data.people[b.idx].v || 0) - (data.people[a.idx].v || 0))
 
-      const pillFont = 12
-      const pillH = pillFont + 8
-      const laneStep = pillH + 3
-      const lanes = [0, -laneStep, laneStep, -2 * laneStep, 2 * laneStep, -3 * laneStep, 3 * laneStep]
-
       for (const node of visible) {
         const p = data.people[node.idx]
         const [sx, sy] = toScreen(node.x, node.y)
         const jc = !!p.jc
-        const r = nodeRadius(p.v, jc) * Math.max(0.55, Math.min(1.6, cam.scale))
         const inFocus = fam !== null && fam.has(node.idx)
         const dimmed = dimOthers && !inFocus
         const isSelected = sel === node.idx
         const isHover = hoverRef.current === node.idx
-        const imp = importance(p.v)
 
-        // dot layer (fades out as pills fade in)
-        if (pillFactor < 1) {
+        const bw = boxWidth(p.n) * cam.scale
+        const bh = 34 * cam.scale
+
+        if (bw < 12) {
+          // far zoom — tick marks, the fabric overview
           ctx.beginPath()
-          ctx.arc(sx, sy, r + (isSelected ? 2.5 : 0), 0, Math.PI * 2)
-          if (jc) ctx.fillStyle = pal.gold
-          else if (p.g === 'F') ctx.fillStyle = pal.female
-          else ctx.fillStyle = pal.male
-          ctx.globalAlpha = (dimmed ? 0.07 : jc ? 0.95 : 0.8) * (1 - pillFactor)
+          ctx.arc(sx, sy, Math.max(1.2, 3.5 * cam.scale) + (jc ? 1 : 0), 0, Math.PI * 2)
+          ctx.fillStyle = jc ? pal.gold : p.g === 'F' ? pal.female : pal.male
+          ctx.globalAlpha = dimmed ? 0.07 : jc ? 0.95 : 0.7
           ctx.fill()
           ctx.globalAlpha = 1
-          if (isSelected || isHover || jc) {
-            ctx.lineWidth = isSelected ? 2.4 : 1.2
-            ctx.strokeStyle = isSelected ? pal.accent : pal.nodeEdge
-            ctx.globalAlpha = 1 - pillFactor
-            ctx.stroke()
-            ctx.globalAlpha = 1
-          }
+          continue
         }
 
-        // pill layer: name inside a rounded capsule, lane-shifted to fit
-        if (pillFactor > 0 && !(dimmed && !isSelected)) {
-          ctx.font = `${jc || isSelected ? 600 : 400} ${pillFont}px system-ui, sans-serif`
-          const tw = ctx.measureText(p.n).width
-          const pw = tw + 14
-          // zoomed deep: everyone gets a pill attempt; mid zoom: only the
-          // important or focused, so sparse eras don't drown the view
-          const attempt = isSelected || isHover || inFocus || jc || cam.scale > 1.15 || imp > 0.15
-          if (attempt) {
-            let placed = false
-            let px = 0
-            let py = 0
-            for (const lane of lanes) {
-              const cx = sx - pw / 2
-              const cy = sy - pillH / 2 + lane
-              const box = { x0: cx - 2, y0: cy - 1, x1: cx + pw + 2, y1: cy + pillH + 1 }
-              const must = isSelected || isHover
-              if (!must && labelBoxes.some((o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0)) continue
-              labelBoxes.push(box)
-              px = cx
-              py = cy
-              placed = true
-              break
-            }
-            if (placed) {
-              const alpha = pillFactor * (dimmed && !isSelected ? 0.3 : 1)
-              ctx.beginPath()
-              ctx.roundRect(px, py, pw, pillH, pillH / 2)
-              ctx.fillStyle = jc ? pal.gold : p.g === 'F' ? pal.female : pal.male
-              ctx.globalAlpha = alpha * (inFocus || isSelected || isHover ? 0.98 : 0.88)
-              ctx.fill()
-              if (isSelected || isHover) {
-                ctx.lineWidth = 2
-                ctx.strokeStyle = pal.accent
-                ctx.stroke()
-              }
-              ctx.globalAlpha = alpha
-              ctx.fillStyle = pal.bg
-              ctx.fillText(p.n, px + 7, py + pillFont + 1)
-              ctx.globalAlpha = 1
-            }
-          }
+        const x0 = sx - bw / 2
+        const y0 = sy - bh / 2
+        const radius = Math.min(bh / 2, 8 * cam.scale)
+        ctx.beginPath()
+        ctx.roundRect(x0, y0, bw, bh, radius)
+        ctx.fillStyle = jc ? pal.gold : p.g === 'F' ? pal.female : pal.male
+        ctx.globalAlpha = dimmed ? 0.08 : inFocus || isSelected || isHover ? 0.97 : 0.85
+        ctx.fill()
+        ctx.globalAlpha = 1
+        if (isSelected || isHover || jc) {
+          ctx.lineWidth = isSelected ? 2.4 : isHover ? 1.8 : 1
+          ctx.strokeStyle = isSelected || isHover ? pal.accent : pal.nodeEdge
+          ctx.stroke()
         }
 
-        // dot-mode side labels: only the golden line (sparse + stable)
-        if (pillFactor < 1 && (jc || isSelected || isHover) && !(dimmed && !isSelected)) {
-          const fontSize = Math.max(9, Math.min(15, 11 * Math.max(0.7, Math.min(1.5, cam.scale))))
-          ctx.font = `${jc || isSelected ? 600 : 400} ${fontSize}px system-ui, sans-serif`
-          const tw = ctx.measureText(p.n).width
-          const lx = sx + r + 4
-          const ly = sy + fontSize / 2 - 2
-          const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 3 }
-          if (isSelected || isHover || !labelBoxes.some((o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0)) {
-            labelBoxes.push(box)
-            ctx.fillStyle = jc ? pal.gold : pal.text
-            ctx.globalAlpha = (1 - pillFactor) * 0.92
-            ctx.fillText(p.n, lx, ly)
-            ctx.globalAlpha = 1
-          }
+        // the name — the whole point of the chart
+        if (bw > 30) {
+          const fontSize = 14.5 * cam.scale
+          ctx.font = (jc || isSelected ? '600 ' : '500 ') + fontSize + 'px system-ui, sans-serif'
+          ctx.fillStyle = pal.bg
+          ctx.globalAlpha = dimmed ? 0.15 : 0.95
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(p.n, sx, sy + fontSize * 0.05)
+          ctx.textAlign = 'start'
+          ctx.textBaseline = 'alphabetic'
+          ctx.globalAlpha = 1
         }
 
         // +N badge: hidden children waiting behind this person
-        if (!dimmed && cam.scale > 0.55) {
+        if (!dimmed) {
           const kids = p.c ?? []
           if (kids.length) {
             const hidden = kids.filter((c) => !branchVis.has(c)).length
             if (hidden > 0) {
-              const bx = sx + r + 3
-              const by = sy - r - 7
-              ctx.font = '600 8px system-ui, sans-serif'
+              const bx = sx + bw / 2 - 4
+              const by = y0 - 11
+              ctx.font = '600 9px system-ui, sans-serif'
               const txt = '+' + hidden
-              const tw2 = ctx.measureText(txt).width + 6
+              const tw2 = ctx.measureText(txt).width + 7
               ctx.beginPath()
-              ctx.roundRect(bx, by, tw2, 11, 5)
+              ctx.roundRect(bx, by, tw2, 12, 6)
               ctx.fillStyle = pal.accent
-              ctx.globalAlpha = 0.85
+              ctx.globalAlpha = 0.95
               ctx.fill()
               ctx.globalAlpha = 1
               ctx.fillStyle = pal.bg
-              ctx.fillText(txt, bx + 3, by + 8.5)
+              ctx.fillText(txt, bx + 3.5, by + 9.5)
             }
           }
         }
@@ -600,9 +625,11 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           const kinless = p && p.f < 0 && p.m < 0 && !(p.c && p.c.length)
           if (!kinless) continue
         }
-        const dx = node.x - wx
-        const dy = node.y - wy
-        const dist = Math.sqrt(dx * dx + dy * dy)
+        const p2 = getGenealogy()?.people[node.idx]
+        const halfW = boxWidth(p2?.n ?? '') / 2 + 4
+        const dx = Math.abs(node.x - wx) - halfW
+        const dy = Math.abs(node.y - wy) - 20
+        const dist = Math.sqrt(Math.max(0, dx) * Math.max(0, dx) + Math.max(0, dy) * Math.max(0, dy))
         if (dist < bestD) {
           bestD = dist
           best = node.idx
