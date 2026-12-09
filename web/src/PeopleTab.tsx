@@ -85,6 +85,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
     cam: Camera
   }>({ down: false, moved: false, x: 0, y: 0, pinch: null, cam: { x: 0, y: 0, scale: 1 } })
   const rafRef = useRef(0)
+  const zoomAnimRef = useRef<{ scale: number; wx: number; wy: number; mx: number; my: number; rw: number; rh: number } | null>(null)
+  const inertiaRef = useRef<{ vx: number; vy: number } | null>(null)
   const needsDrawRef = useRef(true)
   const paletteRef = useRef<Palette>(readPalette())
   const selectedRef = useRef<number | null>(null)
@@ -363,14 +365,22 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         ctx.globalAlpha = 1
       }
 
-      // nodes + labels — labels get a simple collision pass so dense
-      // generations stay readable; important people win the space.
+      // nodes — semantic zoom: far out they are dots in the fabric; as you
+      // zoom in they crossfade into readable name pills. Pills take lanes
+      // within their generation band, colliding ones yield to more important
+      // people (stable priority, so no flicker while panning).
       const labelBoxes: { x0: number; y0: number; x1: number; y1: number }[] = []
+      const pillFactor = Math.max(0, Math.min(1, (cam.scale - 0.7) / 0.45))
       const visible = layout.nodes.filter((node) => {
         if (!nodeVisible(node.idx)) return false
         return node.x >= wx0 && node.x <= wx1 && node.y >= wy0 && node.y <= wy1
       })
       visible.sort((a, b) => (data.people[b.idx].v || 0) - (data.people[a.idx].v || 0))
+
+      const pillFont = 12
+      const pillH = pillFont + 8
+      const laneStep = pillH + 3
+      const lanes = [0, -laneStep, laneStep, -2 * laneStep, 2 * laneStep, -3 * laneStep, 3 * laneStep]
 
       for (const node of visible) {
         const p = data.people[node.idx]
@@ -381,79 +391,154 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         const dimmed = dimOthers && !inFocus
         const isSelected = sel === node.idx
         const isHover = hoverRef.current === node.idx
+        const imp = importance(p.v)
 
-        ctx.beginPath()
-        ctx.arc(sx, sy, r + (isSelected ? 2.5 : 0), 0, Math.PI * 2)
-        if (jc) ctx.fillStyle = pal.gold
-        else if (p.g === 'F') ctx.fillStyle = pal.female
-        else ctx.fillStyle = pal.male
-        ctx.globalAlpha = dimmed ? 0.07 : jc ? 0.95 : 0.8
-        ctx.fill()
-        ctx.globalAlpha = 1
-        if (isSelected || isHover || jc) {
-          ctx.lineWidth = isSelected ? 2.4 : 1.2
-          ctx.strokeStyle = isSelected ? pal.accent : pal.nodeEdge
-          ctx.stroke()
+        // dot layer (fades out as pills fade in)
+        if (pillFactor < 1) {
+          ctx.beginPath()
+          ctx.arc(sx, sy, r + (isSelected ? 2.5 : 0), 0, Math.PI * 2)
+          if (jc) ctx.fillStyle = pal.gold
+          else if (p.g === 'F') ctx.fillStyle = pal.female
+          else ctx.fillStyle = pal.male
+          ctx.globalAlpha = (dimmed ? 0.07 : jc ? 0.95 : 0.8) * (1 - pillFactor)
+          ctx.fill()
+          ctx.globalAlpha = 1
+          if (isSelected || isHover || jc) {
+            ctx.lineWidth = isSelected ? 2.4 : 1.2
+            ctx.strokeStyle = isSelected ? pal.accent : pal.nodeEdge
+            ctx.globalAlpha = 1 - pillFactor
+            ctx.stroke()
+            ctx.globalAlpha = 1
+          }
         }
 
-        // label policy: messianic line always labelled; others when zoomed
-        // in enough or important enough; skip on collision.
-        const imp = importance(p.v)
-        const wantLabel =
-          isSelected ||
-          isHover ||
-          jc ||
-          cam.scale > 1.35 ||
-          (cam.scale > 0.55 && imp > 0.35) ||
-          imp > 0.75
-      // +N badge: hidden children waiting behind this person
-      if (!dimmed && cam.scale > 0.55) {
-        const kids = p.c ?? []
-        if (kids.length) {
-          const hidden = kids.filter((c) => !branchVis.has(c)).length
-          if (hidden > 0) {
-            const bx = sx + r + 3
-            const by = sy - r - 7
-            ctx.font = '600 8px system-ui, sans-serif'
-            const txt = '+' + hidden
-            const tw2 = ctx.measureText(txt).width + 6
-            ctx.beginPath()
-            ctx.roundRect(bx, by, tw2, 11, 5)
-            ctx.fillStyle = pal.accent
-            ctx.globalAlpha = 0.85
-            ctx.fill()
+        // pill layer: name inside a rounded capsule, lane-shifted to fit
+        if (pillFactor > 0 && !(dimmed && !isSelected)) {
+          ctx.font = `${jc || isSelected ? 600 : 400} ${pillFont}px system-ui, sans-serif`
+          const tw = ctx.measureText(p.n).width
+          const pw = tw + 14
+          // zoomed deep: everyone gets a pill attempt; mid zoom: only the
+          // important or focused, so sparse eras don't drown the view
+          const attempt = isSelected || isHover || inFocus || jc || cam.scale > 1.15 || imp > 0.15
+          if (attempt) {
+            let placed = false
+            let px = 0
+            let py = 0
+            for (const lane of lanes) {
+              const cx = sx - pw / 2
+              const cy = sy - pillH / 2 + lane
+              const box = { x0: cx - 2, y0: cy - 1, x1: cx + pw + 2, y1: cy + pillH + 1 }
+              const must = isSelected || isHover
+              if (!must && labelBoxes.some((o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0)) continue
+              labelBoxes.push(box)
+              px = cx
+              py = cy
+              placed = true
+              break
+            }
+            if (placed) {
+              const alpha = pillFactor * (dimmed && !isSelected ? 0.3 : 1)
+              ctx.beginPath()
+              ctx.roundRect(px, py, pw, pillH, pillH / 2)
+              ctx.fillStyle = jc ? pal.gold : p.g === 'F' ? pal.female : pal.male
+              ctx.globalAlpha = alpha * (inFocus || isSelected || isHover ? 0.98 : 0.88)
+              ctx.fill()
+              if (isSelected || isHover) {
+                ctx.lineWidth = 2
+                ctx.strokeStyle = pal.accent
+                ctx.stroke()
+              }
+              ctx.globalAlpha = alpha
+              ctx.fillStyle = pal.bg
+              ctx.fillText(p.n, px + 7, py + pillFont + 1)
+              ctx.globalAlpha = 1
+            }
+          }
+        }
+
+        // dot-mode side labels: only the golden line (sparse + stable)
+        if (pillFactor < 1 && (jc || isSelected || isHover) && !(dimmed && !isSelected)) {
+          const fontSize = Math.max(9, Math.min(15, 11 * Math.max(0.7, Math.min(1.5, cam.scale))))
+          ctx.font = `${jc || isSelected ? 600 : 400} ${fontSize}px system-ui, sans-serif`
+          const tw = ctx.measureText(p.n).width
+          const lx = sx + r + 4
+          const ly = sy + fontSize / 2 - 2
+          const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 3 }
+          if (isSelected || isHover || !labelBoxes.some((o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0)) {
+            labelBoxes.push(box)
+            ctx.fillStyle = jc ? pal.gold : pal.text
+            ctx.globalAlpha = (1 - pillFactor) * 0.92
+            ctx.fillText(p.n, lx, ly)
             ctx.globalAlpha = 1
-            ctx.fillStyle = pal.bg
-            ctx.fillText(txt, bx + 3, by + 8.5)
+          }
+        }
+
+        // +N badge: hidden children waiting behind this person
+        if (!dimmed && cam.scale > 0.55) {
+          const kids = p.c ?? []
+          if (kids.length) {
+            const hidden = kids.filter((c) => !branchVis.has(c)).length
+            if (hidden > 0) {
+              const bx = sx + r + 3
+              const by = sy - r - 7
+              ctx.font = '600 8px system-ui, sans-serif'
+              const txt = '+' + hidden
+              const tw2 = ctx.measureText(txt).width + 6
+              ctx.beginPath()
+              ctx.roundRect(bx, by, tw2, 11, 5)
+              ctx.fillStyle = pal.accent
+              ctx.globalAlpha = 0.85
+              ctx.fill()
+              ctx.globalAlpha = 1
+              ctx.fillStyle = pal.bg
+              ctx.fillText(txt, bx + 3, by + 8.5)
+            }
           }
         }
       }
-
-        if (!wantLabel || (dimmed && !isSelected)) continue
-
-        const fontSize = Math.max(9, Math.min(15, 11 * Math.max(0.7, Math.min(1.5, cam.scale))))
-        ctx.font = `${jc || isSelected ? 600 : 400} ${fontSize}px system-ui, sans-serif`
-        const label = p.n
-        const tw = ctx.measureText(label).width
-        const lx = sx + r + 4
-        const ly = sy + fontSize / 2 - 2
-        const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 3 }
-        if (!isSelected && !isHover) {
-          const collides = labelBoxes.some(
-            (o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0,
-          )
-          if (collides) continue
-        }
-        labelBoxes.push(box)
-        ctx.fillStyle = jc ? pal.gold : pal.text
-        ctx.globalAlpha = dimmed && !isSelected ? 0.25 : 0.92
-        ctx.fillText(label, lx, ly)
-        ctx.globalAlpha = 1
-
-    }
     }
 
     const tick = () => {
+      // eased zoom: glide the scale and re-anchor the cursor's world point
+      const zt = zoomAnimRef.current
+      if (zt) {
+        const cam = cameraRef.current
+        const ds = zt.scale - cam.scale
+        if (Math.abs(ds) < cam.scale * 0.004) {
+          const scale = zt.scale
+          cameraRef.current = {
+            x: zt.wx - (zt.mx - zt.rw / 2) / scale,
+            y: zt.wy - (zt.my - zt.rh / 2) / scale,
+            scale,
+          }
+          zoomAnimRef.current = null
+        } else {
+          const scale = cam.scale + ds * 0.22
+          cameraRef.current = {
+            x: zt.wx - (zt.mx - zt.rw / 2) / scale,
+            y: zt.wy - (zt.my - zt.rh / 2) / scale,
+            scale,
+          }
+        }
+        needsDrawRef.current = true
+      }
+      // pan inertia: flick decays exponentially until the next touch
+      const inertia = inertiaRef.current
+      if (inertia && !zt) {
+        const cam = cameraRef.current
+        const speed = Math.hypot(inertia.vx, inertia.vy)
+        if (speed < 0.02) inertiaRef.current = null
+        else {
+          cameraRef.current = {
+            x: cam.x - inertia.vx / cam.scale,
+            y: cam.y - inertia.vy / cam.scale,
+            scale: cam.scale,
+          }
+          inertia.vx *= 0.94
+          inertia.vy *= 0.94
+          needsDrawRef.current = true
+        }
+      }
       // ease camera toward target
       const target = targetCameraRef.current
       if (target) {
@@ -532,18 +617,24 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const cam = cameraRef.current
       const mx = e.clientX - rect.left
       const my = e.clientY - rect.top
+      // accumulate into the zoom animation target rather than jumping —
+      // the tick loop glides there and the cursor anchor stays glued
+      const zt = zoomAnimRef.current
+      const baseScale = zt ? zt.scale : cam.scale
       const wx = (mx - rect.width / 2) / cam.scale + cam.x
       const wy = (my - rect.height / 2) / cam.scale + cam.y
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
-      const scale = Math.min(6, Math.max(0.05, cam.scale * factor))
-      // keep the cursor anchored on the same world point
-      cameraRef.current = {
-        x: wx - (mx - rect.width / 2) / scale,
-        y: wy - (my - rect.height / 2) / scale,
-        scale,
+      const factor = Math.exp(-e.deltaY * 0.0016)
+      zoomAnimRef.current = {
+        scale: Math.min(6, Math.max(0.05, baseScale * factor)),
+        wx: zt ? zt.wx : wx,
+        wy: zt ? zt.wy : wy,
+        mx,
+        my,
+        rw: rect.width,
+        rh: rect.height,
       }
       targetCameraRef.current = null
-      needsDrawRef.current = true
+      inertiaRef.current = null
     }
 
     const onPointerDown = (e: PointerEvent) => {
@@ -558,6 +649,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       }
     }
 
+    const moveSamples: { x: number; y: number; t: number }[] = []
     const onPointerMove = (e: PointerEvent) => {
       const state = pointerRef.current
       if (!state.down) {
@@ -573,14 +665,17 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const dy = e.clientY - state.y
       if (Math.abs(dx) + Math.abs(dy) > 4) state.moved = true
       if (state.moved) {
-        const rect = canvas.getBoundingClientRect()
-        void rect
         cameraRef.current = {
           x: state.cam.x - dx / state.cam.scale,
           y: state.cam.y - dy / state.cam.scale,
           scale: state.cam.scale,
         }
         targetCameraRef.current = null
+        zoomAnimRef.current = null
+        inertiaRef.current = null
+        // keep a short velocity trail for the release fling
+        moveSamples.push({ x: e.clientX, y: e.clientY, t: performance.now() })
+        if (moveSamples.length > 8) moveSamples.shift()
         needsDrawRef.current = true
       }
     }
@@ -598,6 +693,19 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         setSelected(hit)
         setPanelOpen(hit !== null)
         if (hit !== null) centerOn(hit)
+      } else {
+        // release fling: velocity across the last ~90ms of the drag
+        const now = performance.now()
+        const recent = moveSamples.filter((sm) => now - sm.t < 120)
+        if (recent.length > 1) {
+          const first = recent[0]
+          const last = recent[recent.length - 1]
+          const dt = Math.max(1, last.t - first.t)
+          const vx = ((last.x - first.x) / dt) * 16
+          const vy = ((last.y - first.y) / dt) * 16
+          if (Math.hypot(vx, vy) > 1.2) inertiaRef.current = { vx, vy }
+        }
+        moveSamples.length = 0
       }
     }
 
