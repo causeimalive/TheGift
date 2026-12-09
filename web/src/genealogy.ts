@@ -321,7 +321,11 @@ export function formatYears(p: GenealogyPerson): string {
 }
 
 // Ancestors + descendants of a person, for selection highlighting.
+// Cached — the trace highlight calls this every animation frame.
+const familyCache = new Map<number, Set<number>>()
 export function familyOf(idx: number): Set<number> {
+  const hit = familyCache.get(idx)
+  if (hit) return hit
   const out = new Set<number>([idx])
   if (!data) return out
   const people = data.people
@@ -344,5 +348,6 @@ export function familyOf(idx: number): Set<number> {
   walkUp(idx)
   walkDown(idx)
   for (const q of people[idx].p) out.add(q)
+  familyCache.set(idx, out)
   return out
 }

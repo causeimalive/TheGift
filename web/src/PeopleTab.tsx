@@ -216,7 +216,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         (wy - cam.y) * cam.scale + h / 2,
       ]
 
-      const fam = sel !== null ? familyOf(sel) : null
+      const traceIdx = sel ?? hoverRef.current
+      const fam = traceIdx !== null ? familyOf(traceIdx) : null
       const dimOthers = fam !== null
 
       // visible world bounds with margin
@@ -263,10 +264,10 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         const golden = edge.golden && edge.kind === 'parent'
 
         if (edge.kind === 'partner') {
-          ctx.strokeStyle = dimOthers && !inFocus ? pal.edgeFaded : pal.muted
-          ctx.globalAlpha = dimOthers && !inFocus ? 0.25 : 0.5
-          ctx.lineWidth = Math.max(0.6, 1 * cam.scale)
-          ctx.setLineDash([3, 3])
+          ctx.strokeStyle = dimOthers && inFocus ? pal.accent : dimOthers ? pal.edgeFaded : pal.muted
+          ctx.globalAlpha = dimOthers ? (inFocus ? 0.95 : 0.06) : 0.5
+          ctx.lineWidth = Math.max(0.6, (dimOthers && inFocus ? 2.2 : 1) * cam.scale)
+          ctx.setLineDash(dimOthers && inFocus ? [] : [3, 3])
           ctx.beginPath()
           ctx.moveTo(ax, ay)
           ctx.lineTo(bx, by)
@@ -276,13 +277,18 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           continue
         }
 
-        if (golden) {
+        if (dimOthers && inFocus) {
+          // the traced thread — bold and bright so it can actually be followed
+          ctx.strokeStyle = golden ? pal.gold : pal.accent
+          ctx.globalAlpha = 0.95
+          ctx.lineWidth = Math.max(1.6, 2.6 * cam.scale)
+        } else if (golden) {
           ctx.strokeStyle = pal.gold
-          ctx.globalAlpha = dimOthers && !inFocus && sel !== null && !(fam.has(edge.from) && fam.has(edge.to)) ? 0.35 : 0.9
+          ctx.globalAlpha = dimOthers ? 0.07 : 0.9
           ctx.lineWidth = Math.max(1.2, 2.2 * cam.scale)
         } else {
-          ctx.strokeStyle = dimOthers && !inFocus ? pal.edgeFaded : pal.edge
-          ctx.globalAlpha = dimOthers && !inFocus ? 0.35 : 0.55
+          ctx.strokeStyle = dimOthers ? pal.edgeFaded : pal.edge
+          ctx.globalAlpha = dimOthers ? 0.05 : 0.55
           ctx.lineWidth = Math.max(0.5, 1 * cam.scale)
         }
         // vertical flow — curve out of the parent into the child
@@ -318,7 +324,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         if (jc) ctx.fillStyle = pal.gold
         else if (p.g === 'F') ctx.fillStyle = pal.female
         else ctx.fillStyle = pal.male
-        ctx.globalAlpha = dimmed ? 0.18 : jc ? 0.95 : 0.8
+        ctx.globalAlpha = dimmed ? 0.07 : jc ? 0.95 : 0.8
         ctx.fill()
         ctx.globalAlpha = 1
         if (isSelected || isHover || jc) {
