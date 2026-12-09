@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Maximize2, Search, Sparkles, Users, X } from 'lucide-react'
+import { Loader2, Maximize2, Pause, Play, Search, Sparkles, Users, X } from 'lucide-react'
 const GenealogySkyLazy = lazy(() => import('./GenealogySky').then((m) => ({ default: m.GenealogySky })))
 
 import {
   familyOf,
   formatYears,
+  getGenealogy,
   getGenealogyLayout,
   loadGenealogy,
   messianicLine,
@@ -62,6 +63,12 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
   const [query, setQuery] = useState('')
   const [lineOnly, setLineOnly] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const [playing, setPlaying] = useState(false)
+  const expandedRef = useRef<Set<number>>(new Set())
+  const expandVersionRef = useRef(0)
+  const visCacheRef = useRef<{ version: number; set: Set<number> } | null>(null)
+  const playingRef = useRef(false)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -84,6 +91,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
 
   selectedRef.current = selected
   lineOnlyRef.current = lineOnly
+  expandedRef.current = expanded
+  playingRef.current = playing
 
   useEffect(() => {
     let cancelled = false
@@ -227,11 +236,53 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const wy0 = cam.y - h / 2 / cam.scale - margin
       const wy1 = cam.y + h / 2 / cam.scale + margin
 
+      // branch visibility: golden-line members and their partners form the
+      // always-on spine view; everyone else appears only inside branches the
+      // user expanded, or (for kinless era-anchored people) when zoomed deep.
+      // Cached per expansion version — recomputed only when a branch toggles.
+      if (!visCacheRef.current || visCacheRef.current.version !== expandVersionRef.current) {
+        const exp = expandedRef.current
+        const vis = new Set<number>()
+        for (const node of layout.nodes) {
+          if (data.people[node.idx].jc) vis.add(node.idx)
+        }
+        // single pass in gen order covers parents (they always sit in earlier
+        // generations); a second pass catches the rare era-anchored inversion
+        for (let pass = 0; pass < 2; pass++) {
+          for (const node of layout.nodes) {
+            if (vis.has(node.idx)) continue
+            const p = data.people[node.idx]
+            for (const parent of [p.f, p.m]) {
+              if (parent >= 0 && vis.has(parent) && exp.has(parent)) {
+                vis.add(node.idx)
+                break
+              }
+            }
+          }
+        }
+        // spouses join their visible partners — a couple reads as one unit
+        for (const node of layout.nodes) {
+          if (!vis.has(node.idx)) continue
+          for (const q of data.people[node.idx].p) vis.add(q)
+        }
+        visCacheRef.current = { version: expandVersionRef.current, set: vis }
+      }
+      const branchVis = visCacheRef.current.set
+
+      // zoom-filtered density for kinless era people: they are unreachable
+      // through branches, so they fade in as the camera goes deep instead
+      const kinlessImpMin = cam.scale > 2.2 ? 0.12 : cam.scale > 1.2 ? 0.3 : cam.scale > 0.7 ? 0.52 : 0.75
+
       const nodeVisible = (idx: number): boolean => {
         const node = layout.posByIdx.get(idx)
         if (!node) return false
         if (lineMode && !lineMembers.has(idx)) return false
-        return true
+        if (idx === sel || idx === hoverRef.current) return true
+        if (branchVis.has(idx)) return true
+        const p = data.people[idx]
+        const kinless = p.f < 0 && p.m < 0 && !(p.c && p.c.length)
+        if (kinless && importance(p.v) >= kinlessImpMin) return true
+        return false
       }
 
       // generation row separators + era labels (every 10 generations)
@@ -252,6 +303,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       // edges
       for (const edge of layout.edges) {
         if (lineMode && !(lineMembers.has(edge.from) && lineMembers.has(edge.to))) continue
+        if (!nodeVisible(edge.from) || !nodeVisible(edge.to)) continue
         const a = layout.posByIdx.get(edge.from)
         const b = layout.posByIdx.get(edge.to)
         if (!a || !b) continue
@@ -343,6 +395,29 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           cam.scale > 1.35 ||
           (cam.scale > 0.55 && imp > 0.35) ||
           imp > 0.75
+      // +N badge: hidden children waiting behind this person
+      if (!dimmed && cam.scale > 0.55) {
+        const kids = p.c ?? []
+        if (kids.length) {
+          const hidden = kids.filter((c) => !branchVis.has(c)).length
+          if (hidden > 0) {
+            const bx = sx + r + 3
+            const by = sy - r - 7
+            ctx.font = '600 8px system-ui, sans-serif'
+            const txt = '+' + hidden
+            const tw2 = ctx.measureText(txt).width + 6
+            ctx.beginPath()
+            ctx.roundRect(bx, by, tw2, 11, 5)
+            ctx.fillStyle = pal.accent
+            ctx.globalAlpha = 0.85
+            ctx.fill()
+            ctx.globalAlpha = 1
+            ctx.fillStyle = pal.bg
+            ctx.fillText(txt, bx + 3, by + 8.5)
+          }
+        }
+      }
+
         if (!wantLabel || (dimmed && !isSelected)) continue
 
         const fontSize = Math.max(9, Math.min(15, 11 * Math.max(0.7, Math.min(1.5, cam.scale))))
@@ -363,7 +438,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         ctx.globalAlpha = dimmed && !isSelected ? 0.25 : 0.92
         ctx.fillText(label, lx, ly)
         ctx.globalAlpha = 1
-      }
+
+    }
     }
 
     const tick = () => {
@@ -417,8 +493,17 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const [wx, wy] = screenToWorld(sx, sy)
       let best: number | null = null
       let bestD = 16 / cameraRef.current.scale + 6
+      const vis = visCacheRef.current?.set
       for (const node of layout.nodes) {
         if (lineOnlyRef.current && !lineMembers.has(node.idx)) continue
+        if (vis && !vis.has(node.idx)) {
+          // hidden branch nodes are dead to the pointer; kinless era-anchored
+          // people stay tappable since zoom is the only way to reach them
+          const d = getGenealogy()
+          const p = d?.people[node.idx]
+          const kinless = p && p.f < 0 && p.m < 0 && !(p.c && p.c.length)
+          if (!kinless) continue
+        }
         const dx = node.x - wx
         const dy = node.y - wy
         const dist = Math.sqrt(dx * dx + dy * dy)
@@ -525,7 +610,13 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       lastPinch = null
     }
 
+    const onDblClick = (e: MouseEvent) => {
+      const hit = hitTest(e.clientX, e.clientY)
+      if (hit !== null) toggleExpand(hit)
+    }
+
     canvas.addEventListener('wheel', onWheel, { passive: false })
+    canvas.addEventListener('dblclick', onDblClick)
     canvas.addEventListener('pointerdown', onPointerDown)
     canvas.addEventListener('pointermove', onPointerMove)
     canvas.addEventListener('pointerup', onPointerUp)
@@ -533,6 +624,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
     canvas.addEventListener('touchend', onTouchEnd)
     return () => {
       canvas.removeEventListener('wheel', onWheel)
+      canvas.removeEventListener('dblclick', onDblClick)
       canvas.removeEventListener('pointerdown', onPointerDown)
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerup', onPointerUp)
@@ -541,9 +633,56 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
     }
   }, [layout, lineMembers, centerOn])
 
+  const toggleExpand = useCallback((idx: number) => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+    expandVersionRef.current += 1
+    needsDrawRef.current = true
+  }, [])
+
   useEffect(() => {
     needsDrawRef.current = true
-  }, [selected, lineOnly])
+  }, [selected, lineOnly, expanded])
+
+  // cinematic autoplay: glide down the golden spine, dwell on each figure,
+  // trace-highlight following the camera. Any manual interaction stops it.
+  useEffect(() => {
+    if (!playing || !layout) return
+    const chain = messianicLine()
+    if (!chain.length) return
+    let i = 0
+    const step = () => {
+      const idx = chain[i % chain.length]
+      const node = layout.posByIdx.get(idx)
+      if (node) {
+        targetCameraRef.current = { x: node.x, y: node.y, scale: Math.max(1.5, cameraRef.current.scale) }
+        setSelected(idx)
+        needsDrawRef.current = true
+      }
+      i += 1
+    }
+    step()
+    const timer = window.setInterval(step, 1600)
+    return () => window.clearInterval(timer)
+  }, [playing, layout])
+
+  // any manual camera interaction halts the flight
+  useEffect(() => {
+    if (!playing) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const stop = () => setPlaying(false)
+    canvas.addEventListener('wheel', stop, { passive: true })
+    canvas.addEventListener('pointerdown', stop)
+    return () => {
+      canvas.removeEventListener('wheel', stop)
+      canvas.removeEventListener('pointerdown', stop)
+    }
+  }, [playing])
 
   const results = useMemo(() => searchGenealogy(query), [query, data])
 
@@ -552,6 +691,27 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
     setPanelOpen(true)
     setQuery('')
     centerOn(idx)
+    // reveal the branch: expand every ancestor so the picked person is visible
+    if (data) {
+      setExpanded((prev) => {
+        const next = new Set(prev)
+        let cur = idx
+        let guard = 0
+        const people = data.people
+        while (guard++ < 130) {
+          const p = people[cur]
+          if (!p) break
+          if (p.jc) break // reached the always-visible spine
+          const parent = p.f >= 0 ? p.f : p.m
+          if (parent < 0) break
+          next.add(parent)
+          cur = parent
+        }
+        if (next.size !== prev.size) expandVersionRef.current += 1
+        return next
+      })
+      needsDrawRef.current = true
+    }
   }
 
   const selectedPerson = selected !== null && data ? data.people[selected] : null
@@ -619,6 +779,14 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         </button>
         <button type="button" className="people-toggle" onClick={fitLine} title="Fit the golden line in view">
           <Maximize2 size={14} /> Fit line
+        </button>
+        <button
+          type="button"
+          className={`people-toggle ${playing ? 'active' : ''}`}
+          onClick={() => setPlaying((v) => !v)}
+          title="Glide down the golden line, generation by generation"
+        >
+          {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? 'Pause' : 'Play'}
         </button>
         <button
           type="button"
@@ -692,6 +860,11 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
             )}
             {selectedPerson.dict && <p className="people-dict">{selectedPerson.dict}</p>}
             <div className="people-detail-actions">
+              {(selectedPerson.c?.length ?? 0) > 0 && (
+                <button type="button" className="people-action" onClick={() => toggleExpand(selected)}>
+                  <Users size={13} /> {expanded.has(selected) ? 'Collapse branch' : 'Expand branch' + (selectedPerson.c?.length ? ' (' + selectedPerson.c.length + ' children)' : '')}
+                </button>
+              )}
               {onSearchName && (
                 <button
                   type="button"
