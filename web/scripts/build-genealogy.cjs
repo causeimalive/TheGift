@@ -99,6 +99,8 @@ const people = recIds.map((rid) => {
     m: mother.length ? mother[0] : -1,
     p: linkIndexes(f.partners),
     v: typeof f.verseCount === 'number' ? f.verseCount : 0,
+    minY: num(f.minYear),
+    maxY: num(f.maxYear),
   }
   if (groups.includes(JESUS_GENEALOGY_GROUP)) entry.jc = 1
   if (groups.includes(LINE_OF_CAIN_GROUP)) entry.cain = 1

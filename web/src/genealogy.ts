@@ -12,6 +12,8 @@ export type GenealogyPerson = {
   p: number[] // partners
   c?: number[] // children (derived)
   v: number // verse count
+  minY?: number | null // activity/event window start
+  maxY?: number | null
   jc?: 1 // member of the genealogy of Jesus
   cain?: 1 // line of Cain
   dict?: string
@@ -46,6 +48,9 @@ export type GenealogyLayout = {
   width: number
   height: number
   maxGen: number
+  rowY: number[]
+  // estimated year at each generation row, interpolated from dated anchors
+  yearAtGen: (g: number) => number | null
 }
 
 const COL_W = 30
@@ -295,12 +300,47 @@ export function getGenealogyLayout(): GenealogyLayout | null {
     const jcRow = row.filter((i) => spine.has(i))
     jcRow.forEach((i, slot) => xOf.set(i, (slot - (jcRow.length - 1) / 2) * 110))
   })
+  // time-scaled rows: estimate each generation's year from dated members,
+  // then space rows proportionally to the real time gap between generations —
+  // the long-lived patriarch eras breathe, the rapid successions compress
+  const medianYear: (number | null)[] = rows.map((row) => {
+    const yrs = row
+      .map((i) => people[i].b)
+      .filter((b): b is number => b !== null && b !== undefined)
+      .sort((a, b) => a - b)
+    if (!yrs.length) return null
+    return yrs[Math.floor(yrs.length / 2)]
+  })
+  // interpolate missing generations between dated anchors
+  const yearAtGen = (g: number): number | null => {
+    if (medianYear[g] !== null && medianYear[g] !== undefined) return medianYear[g]
+    let lo = -1
+    let hi = -1
+    for (let k = g - 1; k >= 0; k--) if (medianYear[k] != null) { lo = k; break }
+    for (let k = g + 1; k < medianYear.length; k++) if (medianYear[k] != null) { hi = k; break }
+    if (lo < 0 && hi < 0) return null
+    if (lo < 0) return medianYear[hi]
+    if (hi < 0) return medianYear[lo]
+    const y0 = medianYear[lo] as number
+    const y1 = medianYear[hi] as number
+    return y0 + ((y1 - y0) * (g - lo)) / (hi - lo)
+  }
+  const rowY: number[] = [0]
+  for (let g = 1; g <= maxGen; g++) {
+    const yA = yearAtGen(g - 1)
+    const yB = yearAtGen(g)
+    // years count down toward 0 BC; gap is how much time passed
+    const gapYears = yA !== null && yB !== null ? Math.max(5, yA - yB) : 30
+    const step = Math.max(ROW_H, Math.min(420, gapYears * 5))
+    rowY.push(rowY[g - 1] + step)
+  }
+
   // commit nodes: rows ruler-flat like a real chart. No compression — boxes keep
   // their true width everywhere; pan/zoom handles the breadth, and couple-
   // centered ordering keeps families contiguous
   rows.forEach((row, g) => {
     row.forEach((i) => {
-      const node: LayoutNode = { idx: i, x: xOf.get(i) ?? 0, y: g * ROW_H, gen: g }
+      const node: LayoutNode = { idx: i, x: xOf.get(i) ?? 0, y: rowY[g], gen: g }
       nodes.push(node)
       posByIdx.set(i, node)
     })
@@ -329,8 +369,8 @@ export function getGenealogyLayout(): GenealogyLayout | null {
   })
 
   const width = Math.min(maxRowLen * COL_W, 2400)
-  const height = maxGen * ROW_H + ROW_H
-  layoutCache = { nodes, edges, posByIdx, width, height, maxGen }
+  const height = rowY[maxGen] + ROW_H
+  layoutCache = { nodes, edges, posByIdx, width, height, maxGen, rowY, yearAtGen }
   return layoutCache
 }
 

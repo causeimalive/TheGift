@@ -15305,3 +15305,24 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
   gap: 0.5rem;
   color: var(--text-muted);
 }
+
+.people-timeline { margin: 10px 0 4px; }
+.people-timeline svg { width: 100%; height: 44px; display: block; }
+.pt-axis { stroke: var(--muted, #999); stroke-width: 0.5; opacity: 0.5; }
+.pt-event { fill: var(--muted, #999); opacity: 0.55; }
+.pt-life { fill: var(--accent, #7a9b5a); opacity: 0.9; }
+.people-timeline-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted, #999); margin-top: 2px; }
+.people-timeline-now { font-weight: 600; }
+.people-context { margin-top: 8px; }
+.people-context > small, .people-peers > small { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #999); display: block; margin-bottom: 4px; }
+.people-context-row { display: flex; gap: 8px; font-size: 12px; padding: 2px 0; }
+.people-context-year { color: var(--muted, #999); min-width: 58px; font-variant-numeric: tabular-nums; }
+.people-peers { margin-top: 10px; }
+.people-chip-peer { font-size: 11px; }
+.people-curated { margin-top: 10px; border-top: 1px solid var(--edge, rgba(128,128,128,0.25)); padding-top: 8px; }
+.people-curated-era { font-size: 11px; font-weight: 600; color: var(--muted, #999); margin-bottom: 4px; }
+.people-curated-summary { font-size: 12.5px; line-height: 1.5; margin: 0 0 8px; }
+.people-curated-events { display: flex; flex-direction: column; gap: 6px; }
+.people-curated-event { display: flex; gap: 8px; font-size: 12px; align-items: flex-start; }
+.people-curated-event small { color: var(--muted, #999); display: block; }
+.people-curated-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #7a9b5a); margin-top: 5px; flex: none; }

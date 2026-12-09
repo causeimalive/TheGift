@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fetchCachedJson } from './indexedStorage'
 import { GitBranch, Loader2, Maximize2, Pause, Play, Search, Sparkles, Users, X } from 'lucide-react'
 const GenealogySkyLazy = lazy(() => import('./GenealogySky').then((m) => ({ default: m.GenealogySky })))
 
@@ -55,6 +56,54 @@ function nodeRadius(v: number, jc: boolean): number {
   return 3.5 + importance(v) * 6 + (jc ? 1.5 : 0)
 }
 
+// Major biblical-world events (traditional approximate dates) — the
+// historical-context spine of the detail panel timeline.
+const WORLD_EVENTS: [number, string][] = [
+  [-4000, 'Creation'],
+  [-2400, 'The Flood'],
+  [-2200, 'Tower of Babel'],
+  [-1921, 'Call of Abraham'],
+  [-1446, 'The Exodus'],
+  [-1406, 'Conquest of Canaan'],
+  [-1050, 'Saul crowned'],
+  [-1010, 'David crowned'],
+  [-960, 'Solomon builds the temple'],
+  [-931, 'Kingdom divides'],
+  [-722, 'Israel falls to Assyria'],
+  [-586, 'Jerusalem falls'],
+  [-538, 'Return from exile'],
+  [-515, 'Second temple finished'],
+  [-445, 'Nehemiah rebuilds the walls'],
+  [-4, 'Jesus born'],
+  [30, 'Crucifixion'],
+  [70, 'Temple destroyed'],
+]
+
+// Best-guess life window: birth/death years win; the activity window fills in
+// for people whose own dates were never recorded.
+function lifeWindow(p: { b: number | null; d: number | null; minY?: number | null; maxY?: number | null }): [number, number] | null {
+  if (p.b !== null && p.b !== undefined && p.d !== null && p.d !== undefined) return [Math.min(p.b, p.d), Math.max(p.b, p.d)]
+  if (p.b !== null && p.b !== undefined) return [p.b, p.b + 70]
+  if (p.d !== null && p.d !== undefined) return [p.d - 70, p.d]
+  if (p.minY != null && p.maxY != null && p.maxY > p.minY) {
+    // activity windows in the source can run long — cap at a plausible lifetime
+    const span = Math.min(90, p.maxY - p.minY)
+    return [p.minY, p.minY + span]
+  }
+  if (p.minY != null) return [p.minY, p.minY + 60]
+  return null
+}
+
+type CuratedCharacter = {
+  id: string
+  name: string
+  aliases?: string[]
+  era?: string
+  approxDateRange?: string
+  summary?: string
+  events?: { order: number; placeId?: string; passages?: { book: string; startChapter: number; endChapter?: number }[]; label: string }[]
+}
+
 export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (name: string) => void; theme?: 'light' | 'dark' }) {
   const [viewMode, setViewMode] = useState<'tree' | 'sky'>('tree')
   const [data, setData] = useState<GenealogyData | null>(null)
@@ -64,14 +113,20 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
   const [query, setQuery] = useState('')
   const [lineOnly, setLineOnly] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  const [curated, setCurated] = useState<CuratedCharacter[] | null>(null)
+  useEffect(() => {
+    fetchCachedJson<CuratedCharacter[]>('/data/characters.json', 'characters')
+      .then(setCurated)
+      .catch(() => setCurated(null))
+  }, [])
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
-  const [fullTree, setFullTree] = useState(true)
+  const [fullTree, setFullTree] = useState(false)
   const [playing, setPlaying] = useState(false)
   const expandedRef = useRef<Set<number>>(new Set())
   const expandVersionRef = useRef(0)
   const visCacheRef = useRef<{ version: number; set: Set<number> } | null>(null)
   const playingRef = useRef(false)
-  const fullTreeRef = useRef(true)
+  const fullTreeRef = useRef(false)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -252,6 +307,17 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         for (const node of layout.nodes) {
           if (data.people[node.idx].jc) vis.add(node.idx)
         }
+        // texture ring: children of the golden line — siblings of the chain,
+        // the twelve tribes, Cain and Abel, David's sons… visible as boxes,
+        // their own descendants waiting behind +N badges
+        for (const node of layout.nodes) {
+          if (!data.people[node.idx].jc) continue
+          for (const c of data.people[node.idx].c ?? []) vis.add(c)
+        }
+        // notable figures off the line — major prophets, kings, apostles
+        for (const node of layout.nodes) {
+          if (importance(data.people[node.idx].v) >= 0.32) vis.add(node.idx)
+        }
         // single pass in gen order covers parents (they always sit in earlier
         // generations); a second pass catches the rare era-anchored inversion
         for (let pass = 0; pass < 2; pass++) {
@@ -323,8 +389,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         ]
         ctx.font = '600 10px system-ui, sans-serif'
         for (const [label, g0, g1] of eras) {
-          const [, y0s] = toScreen(0, g0 * 150)
-          const [, y1s] = toScreen(0, g1 * 150)
+          const [, y0s] = toScreen(0, layout.rowY[g0] ?? g0 * 150)
+          const [, y1s] = toScreen(0, layout.rowY[Math.min(g1, layout.rowY.length - 1)] ?? g1 * 150)
           const top = Math.max(0, y0s)
           const bottom = Math.min(h, y1s)
           if (bottom <= 0 || top >= h || bottom - top < 14) continue
@@ -345,13 +411,47 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         }
       }
 
+      // timeline sync: the selected person's generation band glows
+      if (sel !== null) {
+        const selNode = layout.posByIdx.get(sel)
+        if (selNode) {
+          const gy = layout.rowY[selNode.gen] ?? selNode.gen * 150
+          const gh = (layout.rowY[selNode.gen + 1] ?? gy + 150) - gy
+          const [, by0] = toScreen(0, gy)
+          const [, by1] = toScreen(0, gy + gh)
+          ctx.fillStyle = pal.accent
+          ctx.globalAlpha = 0.055
+          ctx.fillRect(0, by0, w, by1 - by0)
+          ctx.globalAlpha = 1
+        }
+      }
+
+      // year rail — estimated dates marching down beside the era strip
+      {
+        ctx.font = '9px system-ui, sans-serif'
+        ctx.fillStyle = pal.muted
+        let lastLabelY = -Infinity
+        for (let g = 0; g <= layout.maxGen; g += 2) {
+          const yr = layout.yearAtGen(g)
+          if (yr === null) continue
+          const [, sy] = toScreen(0, layout.rowY[g] ?? g * 150)
+          if (sy < 10 || sy > h - 10 || sy - lastLabelY < 46) continue
+          lastLabelY = sy
+          const txt = yr < 0 ? (Math.round(-yr / 10) * 10) + ' BC' : yr < 5 ? 'AD' : 'AD ' + (Math.round(yr / 10) * 10)
+          ctx.globalAlpha = 0.8
+          ctx.fillText(txt, 18, sy + 3)
+          ctx.globalAlpha = 1
+        }
+      }
+
       // generation row separators + era labels (every 10 generations)
       ctx.strokeStyle = pal.edgeFaded
       ctx.lineWidth = 1
       ctx.font = '10px system-ui, sans-serif'
       ctx.fillStyle = pal.muted
       for (let g = 0; g <= layout.maxGen; g += 10) {
-        const [, sy] = toScreen(0, g * 150 - 75)
+        const gy = layout.rowY[g] ?? g * 150
+        const [, sy] = toScreen(0, gy - 75)
         if (sy < -20 || sy > h + 20) continue
         ctx.beginPath()
         ctx.moveTo(0, sy)
@@ -929,7 +1029,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           onClick={() => setFullTree((v) => !v)}
           title="Toggle the full family fabric vs the clean golden spine"
         >
-          <GitBranch size={14} /> {fullTree ? 'Full tree' : 'Spine only'}
+          <GitBranch size={14} /> {fullTree ? 'Full tree' : 'Curated'}
         </button>
         <button type="button" className="people-toggle" onClick={fitLine} title="Fit the golden line in view">
           <Maximize2 size={14} /> Fit line
@@ -996,7 +1096,121 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
               {selectedPerson.v > 0 && <span>mentioned in {selectedPerson.v} verses</span>}
               {selectedPerson.g && <span>{selectedPerson.g === 'F' ? 'female' : 'male'}</span>}
             </div>
-            {relChips && relChips.length > 0 && (
+            {(() => {
+              const win = lifeWindow(selectedPerson)
+              if (!win) return null
+              const [y0, y1] = win
+              const AXIS0 = -4100
+              const AXIS1 = 120
+              const px = (yr: number) => ((yr - AXIS0) / (AXIS1 - AXIS0)) * 100
+              const during = WORLD_EVENTS.filter(([yr]) => yr >= y0 - 30 && yr <= y1 + 10)
+              return (
+                <div className="people-timeline">
+                  <svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                    <line x1="0" y1="20" x2="100" y2="20" className="pt-axis" vectorEffect="non-scaling-stroke" />
+                    {WORLD_EVENTS.map(([yr]) => (
+                      <circle key={yr} cx={px(yr)} cy="20" r="0.9" className="pt-event" vectorEffect="non-scaling-stroke" />
+                    ))}
+                    <rect
+                      x={px(y0)}
+                      y="17.2"
+                      width={Math.max(0.8, px(y1) - px(y0))}
+                      height="5.6"
+                      rx="2.8"
+                      className="pt-life"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </svg>
+                  <div className="people-timeline-labels">
+                    <span>{y0 < 0 ? `${-y0} BC` : `AD ${y0}`}</span>
+                    <span className="people-timeline-now">{y1 - y0 > 0 ? `${y1 - y0} years` : ''}</span>
+                    <span>{y1 < 0 ? `${-y1} BC` : `AD ${y1}`}</span>
+                  </div>
+                  {during.length > 0 && (
+                    <div className="people-context">
+                      <small>during their lifetime</small>
+                      {during.map(([yr, label]) => (
+                        <div key={label} className="people-context-row">
+                          <span className="people-context-year">{yr < 0 ? `${-yr} BC` : `AD ${yr}`}</span>
+                          <span>{label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+            {(() => {
+              const win = lifeWindow(selectedPerson)
+              if (!win || !data) return null
+              const [y0, y1] = win
+              const peers: { idx: number; n: string; v: number }[] = []
+              data.people.forEach((q, qi) => {
+                if (qi === selected) return
+                const qw = lifeWindow(q)
+                if (!qw) return
+                if (qw[0] <= y1 && qw[1] >= y0 && q.v > 8) peers.push({ idx: qi, n: q.n, v: q.v })
+              })
+              peers.sort((a, b) => b.v - a.v)
+              const top = peers.slice(0, 8)
+              if (!top.length) return null
+              return (
+                <div className="people-peers">
+                  <small>contemporaries</small>
+                  <div className="people-rel">
+                    {top.map((c) => (
+                      <button key={c.idx} type="button" className="people-chip people-chip-peer" onClick={() => pickPerson(c.idx)}>
+                        {c.n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
+            {(() => {
+              if (!curated) return null
+              const bare = selectedPerson.n.replace(/ \(\d+\)$/, '').toLowerCase()
+              const hit = curated.find(
+                (c) => c.name.toLowerCase() === bare || c.name.toLowerCase().startsWith(bare) || (c.aliases ?? []).some((a) => a.toLowerCase() === bare),
+              )
+              if (!hit) return null
+              return (
+                <div className="people-curated">
+                  {hit.era && (
+                    <div className="people-curated-era">
+                      {hit.era}
+                      {hit.approxDateRange ? ` · ${hit.approxDateRange}` : ''}
+                    </div>
+                  )}
+                  {hit.summary && <p className="people-curated-summary">{hit.summary}</p>}
+                  {hit.events && hit.events.length > 0 && (
+                    <div className="people-curated-events">
+                      {hit.events
+                        .slice()
+                        .sort((a, b) => a.order - b.order)
+                        .slice(0, 8)
+                        .map((ev) => (
+                          <div key={ev.order} className="people-curated-event">
+                            <span className="people-curated-dot" />
+                            <div>
+                              <div>{ev.label}</div>
+                              {ev.passages && ev.passages.length > 0 && (
+                                <small>
+                                  {ev.passages
+                                    .map((pp) => `${pp.book} ${pp.startChapter}${pp.endChapter && pp.endChapter !== pp.startChapter ? '–' + pp.endChapter : ''}`)
+                                    .join(', ')}
+                                </small>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+            {relChips && relChips.length > 0 && (
+
               <div className="people-rel">
                 {relChips.map((c, i) => (
                   <button
