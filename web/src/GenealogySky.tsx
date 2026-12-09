@@ -28,20 +28,36 @@ import { probeWebGL } from './skyMode'
 // world mapping — the 2D layout is very wide (±4500), compress x hard so the
 // tree reads as a river valley rather than a wall; generations step into the
 // screen along -z.
-const X_SCALE = 0.2
 const Z_STEP = 38
-const Y_JITTER = 24
 
 function hash01(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
   return x - Math.floor(x)
 }
 
-function nodePos(layX: number, gen: number, idx: number, spread: number): [number, number, number] {
-  const jx = (hash01(idx * 3 + 1) - 0.5) * 16
-  const jy = (hash01(idx * 5 + 2) - 0.5) * spread
-  const jz = (hash01(idx * 7 + 4) - 0.5) * 20
-  return [layX * X_SCALE + jx, jy, -gen * Z_STEP + jz]
+// 3D-native river-canyon layout: the messianic chain IS the spine — pinned near
+// the axis with a gentle meander instead of inheriting the 2D zigzag. Everyone
+// else orbits the spine in their generation plane; children inherit their
+// parent angle so families form coherent spiral streams around the river.
+function nodePos(
+  layX: number,
+  gen: number,
+  idx: number,
+  theta: number,
+  radiusScale: number,
+  onChain: boolean,
+): [number, number, number] {
+  const z = -gen * Z_STEP
+  if (onChain) {
+    // the spine: smooth, slow meander — flyable, readable, no zigzag
+    return [Math.sin(gen * 0.3) * 9, Math.cos(gen * 0.23) * 7, z]
+  }
+  const proximity = Math.sqrt(Math.abs(layX))
+  const r = (30 + proximity * 2.1 + hash01(idx * 13 + 6) * 22) * radiusScale
+  const x = Math.cos(theta) * r + Math.sin(gen * 0.3) * 9
+  const y = Math.sin(theta) * r * 0.72 + Math.cos(gen * 0.23) * 7
+  const jz = (hash01(idx * 7 + 4) - 0.5) * 18
+  return [x, y, z + jz]
 }
 
 type SkyNode = {
@@ -66,16 +82,32 @@ function buildScene(data: GenealogyData, layout: GenealogyLayout, light: boolean
   const genCounts = new Map<number, number>()
   for (const n of layout.nodes) genCounts.set(n.gen, (genCounts.get(n.gen) ?? 0) + 1)
 
+  const chainSet = new Set(messianicLine())
+  const angleByIdx = new Map<number, number>()
+  const TWO_PI = Math.PI * 2
+
+  // place generation by generation so children can inherit parent angles
+  const ordered = layout.nodes.slice().sort((a, b) => a.gen - b.gen)
   const nodes: SkyNode[] = []
-  for (const n of layout.nodes) {
+  for (const n of ordered) {
     const p = data.people[n.idx]
-    const jc = !!p.jc
+    const jc = !!p.jc || chainSet.has(n.idx)
     const importance = Math.min(1, Math.sqrt(Math.max(0, p.v)) / 22)
     const count = genCounts.get(n.gen) ?? 1
-    const spread = Math.min(130, Y_JITTER + count * 0.55)
+    const radiusScale = 1 + Math.min(1.1, count / 420)
+
+    // angle: inherit from a placed parent when possible — families stream together
+    let theta = hash01(n.idx * 11 + 5) * TWO_PI
+    const parentAngle =
+      (p.f != null ? angleByIdx.get(p.f) : undefined) ?? (p.m != null ? angleByIdx.get(p.m) : undefined)
+    if (parentAngle !== undefined) {
+      theta = parentAngle + (hash01(n.idx * 17 + 8) - 0.5) * 0.85
+    }
+    angleByIdx.set(n.idx, theta)
+
     nodes.push({
       idx: n.idx,
-      pos: nodePos(n.x, n.gen, n.idx, spread),
+      pos: nodePos(n.x, n.gen, n.idx, theta, radiusScale, chainSet.has(n.idx)),
       size: 0.85 + importance * 2.1 + (jc ? 0.7 : 0),
       color: jc ? gold : p.g === 'F' ? female : male,
       jc,
@@ -349,10 +381,10 @@ function FlightController({
     const ahead = curve.getPointAt(Math.min(1, t + 0.012))
 
     // camera floats beside and slightly above the river, drifting across it
-    const side = Math.sin(t * Math.PI * 5) * 42
+    const side = Math.sin(t * Math.PI * 5) * 20
     camera.position.x += (p.x + side - camera.position.x) * Math.min(1, delta * 2.2)
-    camera.position.y += (p.y + 34 - camera.position.y) * Math.min(1, delta * 2.2)
-    camera.position.z += (p.z + 92 - camera.position.z) * Math.min(1, delta * 2.2)
+    camera.position.y += (p.y + 22 - camera.position.y) * Math.min(1, delta * 2.2)
+    camera.position.z += (p.z + 58 - camera.position.z) * Math.min(1, delta * 2.2)
     camera.lookAt(ahead.x, ahead.y, ahead.z)
 
     // caption: nearest chain figure to the camera focus
