@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Maximize2, Search, Users, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2, Maximize2, Search, Sparkles, Users, X } from 'lucide-react'
+const GenealogySkyLazy = lazy(() => import('./GenealogySky').then((m) => ({ default: m.GenealogySky })))
+
 import {
   familyOf,
   formatYears,
@@ -51,7 +53,8 @@ function nodeRadius(v: number, jc: boolean): number {
   return 3.5 + importance(v) * 6 + (jc ? 1.5 : 0)
 }
 
-export function PeopleTab({ onSearchName }: { onSearchName?: (name: string) => void }) {
+export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (name: string) => void; theme?: 'light' | 'dark' }) {
+  const [viewMode, setViewMode] = useState<'tree' | 'sky'>('tree')
   const [data, setData] = useState<GenealogyData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [layout, setLayout] = useState<GenealogyLayout | null>(null)
@@ -611,11 +614,32 @@ export function PeopleTab({ onSearchName }: { onSearchName?: (name: string) => v
         <button type="button" className="people-toggle" onClick={fitLine} title="Fit the golden line in view">
           <Maximize2 size={14} /> Fit line
         </button>
+        <button
+          type="button"
+          className={`people-toggle ${viewMode === 'sky' ? 'active' : ''}`}
+          onClick={() => setViewMode((v) => (v === 'sky' ? 'tree' : 'sky'))}
+          title="Fly the family tree in 3D"
+        >
+          <Sparkles size={14} /> {viewMode === 'sky' ? '2D tree' : 'Sky'}
+        </button>
       </div>
 
       <div className="people-body">
         <div className="people-canvas-host" ref={hostRef}>
-          <canvas ref={canvasRef} className="people-canvas" />
+          {viewMode === 'sky' ? (
+            <Suspense fallback={<div className="people-sky-loading"><Loader2 className="spin" size={18} /> Entering the sky…</div>}>
+              <GenealogySkyLazy
+                data={data}
+                theme={theme}
+                selected={selected}
+                onSelect={(idx) => {
+                  setSelected(idx)
+                  setPanelOpen(idx !== null)
+                }}
+              />
+            </Suspense>
+          ) : null}
+          <canvas ref={canvasRef} className="people-canvas" style={{ display: viewMode === 'sky' ? 'none' : 'block' }} />
           <div className="people-legend">
             <span><i className="dot gold" /> line of Jesus</span>
             <span><i className="dot male" /> male</span>

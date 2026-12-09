@@ -2190,6 +2190,7 @@ export default function App() {
           )}
           {tab === 'people' && (
             <PeopleTab
+              theme={uiTheme}
               onSearchName={(name) => {
                 setQuery(name)
                 setHeaderQuery(name)
