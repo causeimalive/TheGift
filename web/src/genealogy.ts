@@ -141,15 +141,64 @@ export function getGenealogyLayout(): GenealogyLayout | null {
     }
   }
 
+  // Woven-fabric positioning: continuous barycenter relaxation pulls every node
+  // toward its family, so clans clump into organic lumps with gaps between them
+  // instead of barcode-even rows. Chain members are hard-pinned to x=0 after
+  // every sweep — the golden thread runs dead straight, families braid around it.
+  const MAX_ROW_W = 1500
+  const MIN_DX = 9
   const nodes: LayoutNode[] = []
   const posByIdx = new Map<number, LayoutNode>()
+  const xOf = new Map<number, number>()
   let maxRowLen = 0
   rows.forEach((row) => { maxRowLen = Math.max(maxRowLen, row.length) })
+
+  // seed: even positions from the crossing-minimized order, centered per row
+  rows.forEach((row) => {
+    row.forEach((i, pos) => xOf.set(i, (pos - (row.length - 1) / 2) * COL_W))
+  })
+  // continuous relaxation toward family barycenter
+  for (let sweep = 0; sweep < 24; sweep++) {
+    rows.forEach((row) => {
+      row.forEach((i) => {
+        if (people[i].jc) { xOf.set(i, 0); return }
+        const neighbors = neighborsOf(i)
+        if (!neighbors.length) return
+        const mean = neighbors.reduce((acc, n) => acc + (xOf.get(n) ?? 0), 0) / neighbors.length
+        xOf.set(i, (xOf.get(i) ?? 0) * 0.45 + mean * 0.55)
+      })
+    })
+    // overlap resolution per row: sort by x, push apart to minimum spacing
+    rows.forEach((row) => {
+      const sorted = row.slice().sort((a, b) => (xOf.get(a) ?? 0) - (xOf.get(b) ?? 0))
+      for (let k = 1; k < sorted.length; k++) {
+        const prev = xOf.get(sorted[k - 1]) ?? 0
+        const cur = xOf.get(sorted[k]) ?? 0
+        if (cur - prev < MIN_DX) xOf.set(sorted[k], prev + MIN_DX)
+      }
+    })
+  }
+  // compress each row toward the spine so dense generations read as fabric bands,
+  // then commit nodes — with a small vertical weave so rows are not ruler-flat
   rows.forEach((row, g) => {
-    row.forEach((i, pos) => {
-      // center shorter rows under the widest row
-      const x = (pos - (row.length - 1) / 2) * COL_W
-      const node: LayoutNode = { idx: i, x, y: g * ROW_H, gen: g }
+    let minX = Infinity
+    let maxX = -Infinity
+    row.forEach((i) => {
+      const x = xOf.get(i) ?? 0
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+    })
+    const span = maxX - minX
+    const scale = span > MAX_ROW_W ? MAX_ROW_W / span : 1
+    row.forEach((i) => {
+      const h1 = ((i * 2654435761) % 1000) / 1000
+      const h2 = ((i * 1597334677) % 1000) / 1000
+      // kinless era-anchored people can't clump through relaxation — scatter them
+      // as dust across the band instead of leaving them in barcode strips
+      const kinless = neighborsOf(i).length === 0
+      const rawX = people[i].jc ? 0 : kinless ? (h2 - 0.5) * Math.min(span, MAX_ROW_W) : (xOf.get(i) ?? 0) * scale
+      const weave = people[i].jc ? 0 : (h1 - 0.5) * (kinless ? 34 : 22)
+      const node: LayoutNode = { idx: i, x: rawX, y: g * ROW_H + weave, gen: g }
       nodes.push(node)
       posByIdx.set(i, node)
     })
@@ -176,7 +225,7 @@ export function getGenealogyLayout(): GenealogyLayout | null {
     }
   })
 
-  const width = maxRowLen * COL_W
+  const width = Math.min(maxRowLen * COL_W, 2400)
   const height = maxGen * ROW_H + ROW_H
   layoutCache = { nodes, edges, posByIdx, width, height, maxGen }
   return layoutCache
