@@ -108,6 +108,7 @@ import WikiMediaCard from './WikiMediaCard'
 import { LexiconPage } from './LexiconTab'
 import { ArcingTab } from './ArcingTab'
 import { PeopleTab } from './PeopleTab'
+import { verseIdFor } from './verseRef'
 import type { ArcSeed } from './arcs'
 import SermonPicker from './SermonPicker'
 import { addStopToSermon, createSermon } from './sermons'
@@ -2196,6 +2197,13 @@ export default function App() {
                 setHeaderQuery(name)
                 setTab('search')
                 runSearch(name)
+              }}
+              onOpenPassage={(book, chapter) => {
+                const id = verseIdFor(book, chapter, 1)
+                if (id) {
+                  setSelectedId(id)
+                  setTab('search')
+                }
               }}
             />
           )}

@@ -90,8 +90,15 @@ function inTree(p: GenealogyPerson): boolean {
 
 // Layered generation layout: rows are generations, ordering within each row
 // is refined with barycenter sweeps to reduce edge crossings.
-export function getGenealogyLayout(): GenealogyLayout | null {
-  if (layoutCache) return layoutCache
+let restrictedCache: { sig: string; layout: GenealogyLayout } | null = null
+
+export function getGenealogyLayout(restrict?: Set<number> | null): GenealogyLayout | null {
+  if (!restrict) {
+    if (layoutCache) return layoutCache
+  } else {
+    const sig = Array.from(restrict).sort((a, b) => a - b).join(',')
+    if (restrictedCache && restrictedCache.sig === sig) return restrictedCache.layout
+  }
   if (!data) return null
   const people = data.people
 
@@ -101,6 +108,10 @@ export function getGenealogyLayout(): GenealogyLayout | null {
     // spouse-only nodes join when their partner is in the tree
     return p.p.some((q) => inTree(people[q]))
   })
+
+  if (restrict) {
+    for (let i = 0; i < include.length; i++) if (include[i] && !restrict.has(i)) include[i] = false
+  }
 
   const gen = people.map((p) => p.gen)
   // spouse-only nodes adopt their partner's generation
@@ -370,8 +381,13 @@ export function getGenealogyLayout(): GenealogyLayout | null {
 
   const width = Math.min(maxRowLen * COL_W, 2400)
   const height = rowY[maxGen] + ROW_H
-  layoutCache = { nodes, edges, posByIdx, width, height, maxGen, rowY, yearAtGen }
-  return layoutCache
+  const result: GenealogyLayout = { nodes, edges, posByIdx, width, height, maxGen, rowY, yearAtGen }
+  if (!restrict) layoutCache = result
+  else {
+    const sig = Array.from(restrict).sort((a, b) => a - b).join(',')
+    restrictedCache = { sig, layout: result }
+  }
+  return result
 }
 
 // The golden chain: members of the genealogy of Jesus, ordered by generation.

@@ -15326,3 +15326,6 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
 .people-curated-event { display: flex; gap: 8px; font-size: 12px; align-items: flex-start; }
 .people-curated-event small { color: var(--muted, #999); display: block; }
 .people-curated-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #7a9b5a); margin-top: 5px; flex: none; }
+
+.people-passage-link { background: none; border: none; padding: 0 2px; font-size: inherit; color: var(--accent, #7a9b5a); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.people-passage-link:hover { filter: brightness(1.2); }

@@ -104,11 +104,11 @@ type CuratedCharacter = {
   events?: { order: number; placeId?: string; passages?: { book: string; startChapter: number; endChapter?: number }[]; label: string }[]
 }
 
-export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (name: string) => void; theme?: 'light' | 'dark' }) {
+export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onSearchName?: (name: string) => void; onOpenPassage?: (book: string, chapter: number) => void; theme?: 'light' | 'dark' }) {
   const [viewMode, setViewMode] = useState<'tree' | 'sky'>('tree')
   const [data, setData] = useState<GenealogyData | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [layout, setLayout] = useState<GenealogyLayout | null>(null)
+
   const [selected, setSelected] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [lineOnly, setLineOnly] = useState(false)
@@ -161,7 +161,6 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       .then((d) => {
         if (cancelled) return
         setData(d)
-        setLayout(getGenealogyLayout())
       })
       .catch((e) => {
         console.error('genealogy load failed', e)
@@ -174,9 +173,51 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
 
   const lineMembers = useMemo(() => new Set(messianicLine()), [data])
 
+  // the structural visible set: golden line, their children, notable figures,
+  // plus anything inside branches the user expanded. In full-tree mode the
+  // layout is unrestricted and this is null.
+  const structureSet = useMemo(() => {
+    if (!data || fullTree) return null
+    const vis = new Set<number>()
+    data.people.forEach((p, i) => {
+      if (p.jc) vis.add(i)
+    })
+    data.people.forEach((p, i) => {
+      if (p.jc) for (const c of p.c ?? []) vis.add(c)
+    })
+    data.people.forEach((p, i) => {
+      if (importance(p.v) >= 0.32) vis.add(i)
+    })
+    for (let pass = 0; pass < 4; pass++) {
+      data.people.forEach((p, i) => {
+        if (vis.has(i)) return
+        for (const parent of [p.f, p.m]) {
+          if (parent >= 0 && vis.has(parent) && expanded.has(parent)) {
+            vis.add(i)
+            break
+          }
+        }
+      })
+    }
+    // spouses join their visible partners — a couple reads as one unit
+    data.people.forEach((p, i) => {
+      if (vis.has(i)) for (const q of p.p) vis.add(q)
+    })
+    return vis
+  }, [data, expanded, fullTree])
+
+  // layout re-flows over exactly the visible people — expanding a branch
+  // makes room for it right there instead of revealing a distant pre-laid gap
+  const layout = useMemo(
+    () => (data ? getGenealogyLayout(structureSet) : null),
+    [data, structureSet],
+  )
+  const structureRef = useRef<Set<number> | null>(null)
+  structureRef.current = structureSet
+
   const centerOn = useCallback(
     (idx: number, scale?: number) => {
-      const lay = getGenealogyLayout()
+      const lay = getGenealogyLayout(structureRef.current)
       if (!lay) return
       const node = lay.posByIdx.get(idx)
       if (!node) return
@@ -192,7 +233,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
   )
 
   const fitLine = useCallback(() => {
-    const lay = getGenealogyLayout()
+    const lay = getGenealogyLayout(structureRef.current)
     const host = hostRef.current
     if (!lay || !host) return
     const members = messianicLine()
@@ -297,57 +338,16 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const wy0 = cam.y - h / 2 / cam.scale - margin
       const wy1 = cam.y + h / 2 / cam.scale + margin
 
-      // branch visibility: golden-line members and their partners form the
-      // always-on spine view; everyone else appears only inside branches the
-      // user expanded, or (for kinless era-anchored people) when zoomed deep.
-      // Cached per expansion version — recomputed only when a branch toggles.
-      if (!visCacheRef.current || visCacheRef.current.version !== expandVersionRef.current) {
-        const exp = expandedRef.current
-        const vis = new Set<number>()
-        for (const node of layout.nodes) {
-          if (data.people[node.idx].jc) vis.add(node.idx)
-        }
-        // texture ring: children of the golden line — siblings of the chain,
-        // the twelve tribes, Cain and Abel, David's sons… visible as boxes,
-        // their own descendants waiting behind +N badges
-        for (const node of layout.nodes) {
-          if (!data.people[node.idx].jc) continue
-          for (const c of data.people[node.idx].c ?? []) vis.add(c)
-        }
-        // notable figures off the line — major prophets, kings, apostles
-        for (const node of layout.nodes) {
-          if (importance(data.people[node.idx].v) >= 0.32) vis.add(node.idx)
-        }
-        // single pass in gen order covers parents (they always sit in earlier
-        // generations); a second pass catches the rare era-anchored inversion
-        for (let pass = 0; pass < 2; pass++) {
-          for (const node of layout.nodes) {
-            if (vis.has(node.idx)) continue
-            const p = data.people[node.idx]
-            for (const parent of [p.f, p.m]) {
-              if (parent >= 0 && vis.has(parent) && exp.has(parent)) {
-                vis.add(node.idx)
-                break
-              }
-            }
-          }
-        }
-        // spouses join their visible partners — a couple reads as one unit
-        for (const node of layout.nodes) {
-          if (!vis.has(node.idx)) continue
-          for (const q of data.people[node.idx].p) vis.add(q)
-        }
-        visCacheRef.current = { version: expandVersionRef.current, set: vis }
-      }
-      const branchVis = visCacheRef.current.set
+      // visibility is layout membership — the layout itself was computed over
+      // exactly the people who should appear, so branches re-flow compactly
+      const branchVis = layout.posByIdx
 
       // zoom-filtered density for kinless era people: they are unreachable
       // through branches, so they fade in as the camera goes deep instead
       const kinlessImpMin = cam.scale > 2.2 ? 0.12 : cam.scale > 1.2 ? 0.3 : cam.scale > 0.7 ? 0.52 : 0.75
 
       const nodeVisible = (idx: number): boolean => {
-        const node = layout.posByIdx.get(idx)
-        if (!node) return false
+        if (!layout.posByIdx.has(idx)) return false
         if (lineMode && !lineMembers.has(idx)) return false
         if (idx === sel || idx === hoverRef.current) return true
         if (fullTreeRef.current) {
@@ -358,11 +358,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           if (!kinless) return true
           return importance(p.v) >= kinlessImpMin
         }
-        if (branchVis.has(idx)) return true
-        const p = data.people[idx]
-        const kinless = p.f < 0 && p.m < 0 && !(p.c && p.c.length)
-        if (kinless && importance(p.v) >= kinlessImpMin) return true
-        return false
+        return true
       }
 
       // era rail — biblical time down the left edge, anchored to key figures
@@ -426,22 +422,26 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         }
       }
 
-      // year rail — estimated dates marching down beside the era strip
+      // year rail — world-anchored just left of the golden spine, so the dates
+      // travel with the tree and sit close to the people they describe
       {
-        ctx.font = '9px system-ui, sans-serif'
+        ctx.font = '600 11px system-ui, sans-serif'
         ctx.fillStyle = pal.muted
+        ctx.textAlign = 'right'
         let lastLabelY = -Infinity
         for (let g = 0; g <= layout.maxGen; g += 2) {
           const yr = layout.yearAtGen(g)
           if (yr === null) continue
-          const [, sy] = toScreen(0, layout.rowY[g] ?? g * 150)
-          if (sy < 10 || sy > h - 10 || sy - lastLabelY < 46) continue
+          const [sx2, sy] = toScreen(-150, layout.rowY[g] ?? g * 150)
+          if (sy < 10 || sy > h - 10 || sy - lastLabelY < 42) continue
+          if (sx2 < -80 || sx2 > w + 80) continue
           lastLabelY = sy
           const txt = yr < 0 ? (Math.round(-yr / 10) * 10) + ' BC' : yr < 5 ? 'AD' : 'AD ' + (Math.round(yr / 10) * 10)
-          ctx.globalAlpha = 0.8
-          ctx.fillText(txt, 18, sy + 3)
+          ctx.globalAlpha = 0.65
+          ctx.fillText(txt, sx2, sy + 4)
           ctx.globalAlpha = 1
         }
+        ctx.textAlign = 'start'
       }
 
       // generation row separators + era labels (every 10 generations)
@@ -714,17 +714,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const [wx, wy] = screenToWorld(sx, sy)
       let best: number | null = null
       let bestD = 16 / cameraRef.current.scale + 6
-      const vis = visCacheRef.current?.set
       for (const node of layout.nodes) {
         if (lineOnlyRef.current && !lineMembers.has(node.idx)) continue
-        if (!fullTreeRef.current && vis && !vis.has(node.idx)) {
-          // hidden branch nodes are dead to the pointer; kinless era-anchored
-          // people stay tappable since zoom is the only way to reach them
-          const d = getGenealogy()
-          const p = d?.people[node.idx]
-          const kinless = p && p.f < 0 && p.m < 0 && !(p.c && p.c.length)
-          if (!kinless) continue
-        }
         const p2 = getGenealogy()?.people[node.idx]
         const halfW = boxWidth(p2?.n ?? '') / 2 + 4
         const dx = Math.abs(node.x - wx) - halfW
@@ -858,7 +849,8 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
 
     const onDblClick = (e: MouseEvent) => {
       const hit = hitTest(e.clientX, e.clientY)
-      if (hit !== null) toggleExpand(hit)
+      const target = hit ?? selectedRef.current
+      if (target !== null) toggleExpand(target)
     }
 
     canvas.addEventListener('wheel', onWheel, { passive: false })
@@ -1096,120 +1088,132 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
               {selectedPerson.v > 0 && <span>mentioned in {selectedPerson.v} verses</span>}
               {selectedPerson.g && <span>{selectedPerson.g === 'F' ? 'female' : 'male'}</span>}
             </div>
-            {(() => {
-              const win = lifeWindow(selectedPerson)
-              if (!win) return null
-              const [y0, y1] = win
-              const AXIS0 = -4100
-              const AXIS1 = 120
-              const px = (yr: number) => ((yr - AXIS0) / (AXIS1 - AXIS0)) * 100
-              const during = WORLD_EVENTS.filter(([yr]) => yr >= y0 - 30 && yr <= y1 + 10)
-              return (
-                <div className="people-timeline">
-                  <svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
-                    <line x1="0" y1="20" x2="100" y2="20" className="pt-axis" vectorEffect="non-scaling-stroke" />
-                    {WORLD_EVENTS.map(([yr]) => (
-                      <circle key={yr} cx={px(yr)} cy="20" r="0.9" className="pt-event" vectorEffect="non-scaling-stroke" />
-                    ))}
-                    <rect
-                      x={px(y0)}
-                      y="17.2"
-                      width={Math.max(0.8, px(y1) - px(y0))}
-                      height="5.6"
-                      rx="2.8"
-                      className="pt-life"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </svg>
-                  <div className="people-timeline-labels">
-                    <span>{y0 < 0 ? `${-y0} BC` : `AD ${y0}`}</span>
-                    <span className="people-timeline-now">{y1 - y0 > 0 ? `${y1 - y0} years` : ''}</span>
-                    <span>{y1 < 0 ? `${-y1} BC` : `AD ${y1}`}</span>
-                  </div>
-                  {during.length > 0 && (
-                    <div className="people-context">
-                      <small>during their lifetime</small>
-                      {during.map(([yr, label]) => (
-                        <div key={label} className="people-context-row">
-                          <span className="people-context-year">{yr < 0 ? `${-yr} BC` : `AD ${yr}`}</span>
-                          <span>{label}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })()}
-            {(() => {
-              const win = lifeWindow(selectedPerson)
-              if (!win || !data) return null
-              const [y0, y1] = win
-              const peers: { idx: number; n: string; v: number }[] = []
-              data.people.forEach((q, qi) => {
-                if (qi === selected) return
-                const qw = lifeWindow(q)
-                if (!qw) return
-                if (qw[0] <= y1 && qw[1] >= y0 && q.v > 8) peers.push({ idx: qi, n: q.n, v: q.v })
-              })
-              peers.sort((a, b) => b.v - a.v)
-              const top = peers.slice(0, 8)
-              if (!top.length) return null
-              return (
-                <div className="people-peers">
-                  <small>contemporaries</small>
-                  <div className="people-rel">
-                    {top.map((c) => (
-                      <button key={c.idx} type="button" className="people-chip people-chip-peer" onClick={() => pickPerson(c.idx)}>
-                        {c.n}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )
-            })()}
-            {(() => {
-              if (!curated) return null
-              const bare = selectedPerson.n.replace(/ \(\d+\)$/, '').toLowerCase()
-              const hit = curated.find(
-                (c) => c.name.toLowerCase() === bare || c.name.toLowerCase().startsWith(bare) || (c.aliases ?? []).some((a) => a.toLowerCase() === bare),
-              )
-              if (!hit) return null
-              return (
-                <div className="people-curated">
-                  {hit.era && (
-                    <div className="people-curated-era">
-                      {hit.era}
-                      {hit.approxDateRange ? ` · ${hit.approxDateRange}` : ''}
-                    </div>
-                  )}
-                  {hit.summary && <p className="people-curated-summary">{hit.summary}</p>}
-                  {hit.events && hit.events.length > 0 && (
-                    <div className="people-curated-events">
-                      {hit.events
-                        .slice()
-                        .sort((a, b) => a.order - b.order)
-                        .slice(0, 8)
-                        .map((ev) => (
-                          <div key={ev.order} className="people-curated-event">
-                            <span className="people-curated-dot" />
-                            <div>
-                              <div>{ev.label}</div>
-                              {ev.passages && ev.passages.length > 0 && (
-                                <small>
-                                  {ev.passages
-                                    .map((pp) => `${pp.book} ${pp.startChapter}${pp.endChapter && pp.endChapter !== pp.startChapter ? '–' + pp.endChapter : ''}`)
-                                    .join(', ')}
-                                </small>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })()}
-            {relChips && relChips.length > 0 && (
+            {(() => {
+              const win = lifeWindow(selectedPerson)
+              if (!win) return null
+              const [y0, y1] = win
+              const AXIS0 = -4100
+              const AXIS1 = 120
+              const px = (yr: number) => ((yr - AXIS0) / (AXIS1 - AXIS0)) * 100
+              const during = WORLD_EVENTS.filter(([yr]) => yr >= y0 - 30 && yr <= y1 + 10)
+              return (
+                <div className="people-timeline">
+                  <svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                    <line x1="0" y1="20" x2="100" y2="20" className="pt-axis" vectorEffect="non-scaling-stroke" />
+                    {WORLD_EVENTS.map(([yr]) => (
+                      <circle key={yr} cx={px(yr)} cy="20" r="0.9" className="pt-event" vectorEffect="non-scaling-stroke" />
+                    ))}
+                    <rect
+                      x={px(y0)}
+                      y="17.2"
+                      width={Math.max(0.8, px(y1) - px(y0))}
+                      height="5.6"
+                      rx="2.8"
+                      className="pt-life"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </svg>
+                  <div className="people-timeline-labels">
+                    <span>{y0 < 0 ? `${-y0} BC` : `AD ${y0}`}</span>
+                    <span className="people-timeline-now">{y1 - y0 > 0 ? `${y1 - y0} years` : ''}</span>
+                    <span>{y1 < 0 ? `${-y1} BC` : `AD ${y1}`}</span>
+                  </div>
+                  {during.length > 0 && (
+                    <div className="people-context">
+                      <small>during their lifetime</small>
+                      {during.map(([yr, label]) => (
+                        <div key={label} className="people-context-row">
+                          <span className="people-context-year">{yr < 0 ? `${-yr} BC` : `AD ${yr}`}</span>
+                          <span>{label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+            {(() => {
+              const win = lifeWindow(selectedPerson)
+              if (!win || !data) return null
+              const [y0, y1] = win
+              const peers: { idx: number; n: string; v: number }[] = []
+              data.people.forEach((q, qi) => {
+                if (qi === selected) return
+                const qw = lifeWindow(q)
+                if (!qw) return
+                if (qw[0] <= y1 && qw[1] >= y0 && q.v > 8) peers.push({ idx: qi, n: q.n, v: q.v })
+              })
+              peers.sort((a, b) => b.v - a.v)
+              const top = peers.slice(0, 8)
+              if (!top.length) return null
+              return (
+                <div className="people-peers">
+                  <small>contemporaries</small>
+                  <div className="people-rel">
+                    {top.map((c) => (
+                      <button key={c.idx} type="button" className="people-chip people-chip-peer" onClick={() => pickPerson(c.idx)}>
+                        {c.n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
+            {(() => {
+              if (!curated) return null
+              const bare = selectedPerson.n.replace(/ \(\d+\)$/, '').toLowerCase()
+              const hit = curated.find(
+                (c) => c.name.toLowerCase() === bare || c.name.toLowerCase().startsWith(bare) || (c.aliases ?? []).some((a) => a.toLowerCase() === bare),
+              )
+              if (!hit) return null
+              return (
+                <div className="people-curated">
+                  {hit.era && (
+                    <div className="people-curated-era">
+                      {hit.era}
+                      {hit.approxDateRange ? ` · ${hit.approxDateRange}` : ''}
+                    </div>
+                  )}
+                  {hit.summary && <p className="people-curated-summary">{hit.summary}</p>}
+                  {hit.events && hit.events.length > 0 && (
+                    <div className="people-curated-events">
+                      {hit.events
+                        .slice()
+                        .sort((a, b) => a.order - b.order)
+                        .slice(0, 8)
+                        .map((ev) => (
+                          <div key={ev.order} className="people-curated-event">
+                            <span className="people-curated-dot" />
+                            <div>
+                              <div>{ev.label}</div>
+                              {ev.passages && ev.passages.length > 0 && (
+                                <small>
+                                  {ev.passages.map((pp, pi) => {
+                                    const label = `${pp.book} ${pp.startChapter}${pp.endChapter && pp.endChapter !== pp.startChapter ? '–' + pp.endChapter : ''}`
+                                    return onOpenPassage ? (
+                                      <button
+                                        key={pi}
+                                        type="button"
+                                        className="people-passage-link"
+                                        onClick={() => onOpenPassage(pp.book, pp.startChapter)}
+                                      >
+                                        {label}
+                                      </button>
+                                    ) : (
+                                      <span key={pi}>{label} </span>
+                                    )
+                                  })}
+                                </small>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+            {relChips && relChips.length > 0 && (
 
               <div className="people-rel">
                 {relChips.map((c, i) => (
