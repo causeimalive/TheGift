@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Maximize2, Pause, Play, Search, Sparkles, Users, X } from 'lucide-react'
+import { GitBranch, Loader2, Maximize2, Pause, Play, Search, Sparkles, Users, X } from 'lucide-react'
 const GenealogySkyLazy = lazy(() => import('./GenealogySky').then((m) => ({ default: m.GenealogySky })))
 
 import {
@@ -64,11 +64,13 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
   const [lineOnly, setLineOnly] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const [fullTree, setFullTree] = useState(true)
   const [playing, setPlaying] = useState(false)
   const expandedRef = useRef<Set<number>>(new Set())
   const expandVersionRef = useRef(0)
   const visCacheRef = useRef<{ version: number; set: Set<number> } | null>(null)
   const playingRef = useRef(false)
+  const fullTreeRef = useRef(true)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -93,6 +95,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
   lineOnlyRef.current = lineOnly
   expandedRef.current = expanded
   playingRef.current = playing
+  fullTreeRef.current = fullTree
 
   useEffect(() => {
     let cancelled = false
@@ -278,6 +281,14 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
         if (!node) return false
         if (lineMode && !lineMembers.has(idx)) return false
         if (idx === sel || idx === hoverRef.current) return true
+        if (fullTreeRef.current) {
+          // the full fabric — but kinless era dust still fades in with depth,
+          // otherwise dense eras drown every other signal
+          const p = data.people[idx]
+          const kinless = p.f < 0 && p.m < 0 && !(p.c && p.c.length)
+          if (!kinless) return true
+          return importance(p.v) >= kinlessImpMin
+        }
         if (branchVis.has(idx)) return true
         const p = data.people[idx]
         const kinless = p.f < 0 && p.m < 0 && !(p.c && p.c.length)
@@ -496,7 +507,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
       const vis = visCacheRef.current?.set
       for (const node of layout.nodes) {
         if (lineOnlyRef.current && !lineMembers.has(node.idx)) continue
-        if (vis && !vis.has(node.idx)) {
+        if (!fullTreeRef.current && vis && !vis.has(node.idx)) {
           // hidden branch nodes are dead to the pointer; kinless era-anchored
           // people stay tappable since zoom is the only way to reach them
           const d = getGenealogy()
@@ -646,7 +657,7 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
 
   useEffect(() => {
     needsDrawRef.current = true
-  }, [selected, lineOnly, expanded])
+  }, [selected, lineOnly, expanded, fullTree])
 
   // cinematic autoplay: glide down the golden spine, dwell on each figure,
   // trace-highlight following the camera. Any manual interaction stops it.
@@ -776,6 +787,14 @@ export function PeopleTab({ onSearchName, theme = 'dark' }: { onSearchName?: (na
           title="Show only the line from Adam to Jesus"
         >
           <Users size={14} /> Line of Jesus
+        </button>
+        <button
+          type="button"
+          className={`people-toggle ${fullTree ? 'active' : ''}`}
+          onClick={() => setFullTree((v) => !v)}
+          title="Toggle the full family fabric vs the clean golden spine"
+        >
+          <GitBranch size={14} /> {fullTree ? 'Full tree' : 'Spine only'}
         </button>
         <button type="button" className="people-toggle" onClick={fitLine} title="Fit the golden line in view">
           <Maximize2 size={14} /> Fit line
