@@ -15074,6 +15074,10 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
   border-top: 2px dashed var(--text-muted);
   display: inline-block;
 }
+.people-sky-hint {
+  color: var(--accent);
+  font-weight: 700;
+}
 .people-detail {
   flex: 0 0 320px;
   max-width: 320px;
@@ -15211,6 +15215,11 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
   }
   .people-legend { bottom: auto; top: 10px; }
+  .people-legend-sky {
+    top: auto;
+    bottom: 72px;
+    max-width: calc(100% - 20px);
+  }
 }
 
 /* People tab owns its search — the global header search would overlap it */
@@ -15276,6 +15285,47 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
 .sky-fly-btn.active {
   background: var(--accent);
   color: var(--text-on-accent);
+}
+.sky-stepper {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  color: var(--accent);
+  backdrop-filter: blur(7px);
+  user-select: none;
+}
+.sky-stepper button {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+}
+.sky-stepper button:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.sky-stepper span {
+  min-width: 132px;
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 .sky-caption {
   position: absolute;
@@ -15355,6 +15405,18 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
   .sky-fly-btn {
     padding: 0.38rem 0.65rem;
     font-size: 0.72rem;
+  }
+  .sky-stepper {
+    top: 8px;
+    gap: 0.2rem;
+  }
+  .sky-stepper button {
+    width: 25px;
+    height: 25px;
+  }
+  .sky-stepper span {
+    min-width: 104px;
+    font-size: 0.6rem;
   }
   .sky-caption {
     bottom: 13%;

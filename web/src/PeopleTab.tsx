@@ -122,6 +122,7 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [fullTree, setFullTree] = useState(false)
   const [playing, setPlaying] = useState(false)
+  const [skyFitSignal, setSkyFitSignal] = useState(0)
   const expandedRef = useRef<Set<number>>(new Set())
   const expandVersionRef = useRef(0)
   const visCacheRef = useRef<{ version: number; set: Set<number> } | null>(null)
@@ -188,12 +189,15 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
     data.people.forEach((p, i) => {
       if (importance(p.v) >= 0.32) vis.add(i)
     })
-    for (let pass = 0; pass < 4; pass++) {
+    let changed = true
+    for (let pass = 0; changed && pass < 140; pass++) {
+      changed = false
       data.people.forEach((p, i) => {
         if (vis.has(i)) return
         for (const parent of [p.f, p.m]) {
           if (parent >= 0 && vis.has(parent) && expanded.has(parent)) {
             vis.add(i)
+            changed = true
             break
           }
         }
@@ -233,6 +237,11 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
   )
 
   const fitLine = useCallback(() => {
+    if (viewMode === 'sky') {
+      setPlaying(false)
+      setSkyFitSignal((v) => v + 1)
+      return
+    }
     const lay = getGenealogyLayout(structureRef.current)
     const host = hostRef.current
     if (!lay || !host) return
@@ -261,7 +270,7 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
       scale,
     }
     needsDrawRef.current = true
-  }, [])
+  }, [viewMode])
 
   // initial camera: center on the golden line once layout is ready
   useEffect(() => {
@@ -889,7 +898,7 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
   // cinematic autoplay: glide down the golden spine, dwell on each figure,
   // trace-highlight following the camera. Any manual interaction stops it.
   useEffect(() => {
-    if (!playing || !layout) return
+    if (!playing || !layout || viewMode === 'sky') return
     const chain = messianicLine()
     if (!chain.length) return
     let i = 0
@@ -906,11 +915,11 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
     step()
     const timer = window.setInterval(step, 1600)
     return () => window.clearInterval(timer)
-  }, [playing, layout])
+  }, [playing, layout, viewMode])
 
   // any manual camera interaction halts the flight
   useEffect(() => {
-    if (!playing) return
+    if (!playing || viewMode === 'sky') return
     const canvas = canvasRef.current
     if (!canvas) return
     const stop = () => setPlaying(false)
@@ -920,11 +929,12 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
       canvas.removeEventListener('wheel', stop)
       canvas.removeEventListener('pointerdown', stop)
     }
-  }, [playing])
+  }, [playing, viewMode])
 
   const results = useMemo(() => searchGenealogy(query), [query, data])
 
   const pickPerson = (idx: number) => {
+    setPlaying(false)
     setSelected(idx)
     setPanelOpen(true)
     setQuery('')
@@ -1053,6 +1063,14 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
                 layout={layout}
                 theme={theme}
                 selected={selected}
+                lineOnly={lineOnly}
+                fullTree={fullTree}
+                expanded={expanded}
+                playing={playing}
+                fitSignal={skyFitSignal}
+                onPlayingChange={setPlaying}
+                onToggleExpand={toggleExpand}
+                onNavigate={(idx) => setSelected(idx)}
                 onSelect={(idx) => {
                   setSelected(idx)
                   setPanelOpen(idx !== null)
@@ -1061,11 +1079,12 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
             </Suspense>
           ) : null}
           <canvas ref={canvasRef} className="people-canvas" style={{ display: viewMode === 'sky' ? 'none' : 'block' }} />
-          <div className="people-legend">
+          <div className={`people-legend ${viewMode === 'sky' ? 'people-legend-sky' : ''}`}>
             <span><i className="dot gold" /> line of Jesus</span>
             <span><i className="dot male" /> male</span>
             <span><i className="dot female" /> female</span>
             <span><i className="dash" /> marriage</span>
+            {viewMode === 'sky' && <span className="people-sky-hint">tap selects · double-tap/± toggles branches</span>}
           </div>
         </div>
 
