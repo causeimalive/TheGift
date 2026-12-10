@@ -1050,6 +1050,7 @@ export function PeopleTab({ onSearchName, onOpenPassage, theme = 'dark' }: { onS
             <Suspense fallback={<div className="people-sky-loading"><Loader2 className="spin" size={18} /> Entering the sky…</div>}>
               <GenealogySkyLazy
                 data={data}
+                layout={layout}
                 theme={theme}
                 selected={selected}
                 onSelect={(idx) => {

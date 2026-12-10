@@ -15247,10 +15247,17 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
   text-shadow: 0 0 6px var(--bg), 0 0 12px var(--bg);
   white-space: nowrap;
 }
-.sky-fly-btn {
+.sky-actions {
   position: absolute;
   right: 14px;
   bottom: 14px;
+  z-index: 15;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.sky-fly-btn {
+  position: relative;
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -15296,6 +15303,16 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
   font-size: 0.8rem;
   font-weight: 500;
 }
+.sky-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-muted);
+}
 .people-sky-loading {
   position: absolute;
   inset: 0;
@@ -15329,3 +15346,23 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
 
 .people-passage-link { background: none; border: none; padding: 0 2px; font-size: inherit; color: var(--accent, #7a9b5a); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .people-passage-link:hover { filter: brightness(1.2); }
+@media (max-width: 720px) {
+  .sky-actions {
+    right: 8px;
+    bottom: 8px;
+    gap: 0.35rem;
+  }
+  .sky-fly-btn {
+    padding: 0.38rem 0.65rem;
+    font-size: 0.72rem;
+  }
+  .sky-caption {
+    bottom: 13%;
+    max-width: calc(100vw - 1rem);
+  }
+  .sky-caption span {
+    font-size: 0.95rem;
+    padding: 0.34rem 0.75rem;
+    white-space: nowrap;
+  }
+}
