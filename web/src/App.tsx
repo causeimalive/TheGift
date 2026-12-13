@@ -527,13 +527,9 @@ function SettingsMenu({
 
   useEffect(() => {
     const stored = normalizeReadingFontId(getUserPreference(userId, READING_FONT_KEY))
-    if (stored !== readingFont) {
-      setReadingFont(stored)
-      return
-    }
+    setReadingFont(stored)
     applyReadingFont(stored)
-    setUserPreference(userId, READING_FONT_KEY, stored)
-  }, [readingFont, userId])
+  }, [userId])
 
   useEffect(() => {
     if (!isOpen) return
@@ -547,6 +543,16 @@ function SettingsMenu({
   const updateUiScale = useCallback((next: number) => {
     setUiScale(Math.min(Math.max(next, 0.85), 1.35))
   }, [])
+
+  const handleReadingFontChange = useCallback(
+    (value: string) => {
+      const next = normalizeReadingFontId(value)
+      setReadingFont(next)
+      setUserPreference(userId, READING_FONT_KEY, next)
+      applyReadingFont(next)
+    },
+    [userId],
+  )
 
   const updateTabZoom = useCallback(
     (id: Tab, next: number) => {
@@ -686,7 +692,7 @@ function SettingsMenu({
                       <select
                         className="settings-select"
                         value={readingFont}
-                        onChange={(event) => setReadingFont(event.target.value)}
+                        onChange={(event) => handleReadingFontChange(event.target.value)}
                         aria-label="Reading font"
                       >
                         {READING_FONT_OPTIONS.map((option) => (

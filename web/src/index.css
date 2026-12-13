@@ -678,8 +678,12 @@ main {
 
 .entity-dock {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-3xl);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .entity-dock .dock-tabs {
