@@ -42,6 +42,10 @@
           "function": "analyzeBibleGraph"
         },
         {
+          "source": "/api/ai/study",
+          "function": "aiStudy"
+        },
+        {
           "source": "**",
           "destination": "/index.html"
         }
@@ -129,6 +133,10 @@
         {
           "source": "/api/graph/analyze",
           "function": "analyzeBibleGraph"
+        },
+        {
+          "source": "/api/ai/study",
+          "function": "aiStudy"
         },
         {
           "source": "**",

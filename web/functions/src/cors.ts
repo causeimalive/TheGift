@@ -9,6 +9,8 @@ export const ALLOWED_ORIGINS = new Set([
   'https://rootedinchrist-faith.firebaseapp.com',
   'https://rootedinchrist-faith-2026.firebaseapp.com',
   'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1',
   'http://localhost',
   'https://localhost',
   'capacitor://localhost',

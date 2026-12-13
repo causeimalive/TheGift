@@ -83,3 +83,11 @@ commit) but loaded fine once their stored data was bypassed/cleared.
 - `VITE_GOOGLE_MAPS_API_KEY` lives only in the ignored `web/.env`; do not commit its value. The previous copied key was invalid/deleted and caused the embedded Google Maps `Oops! Something went wrong` surface (`InvalidKeyMapError`).
 - The current browser key is project-owned in `rootedinchrist-faith-2026`, restricted to `maps-backend.googleapis.com` and the production Firebase/custom domains plus localhost/127.0.0.1 for development. `maps-backend.googleapis.com` must remain enabled for the JavaScript map to render.
 - The auto-created Firebase browser key cannot substitute for the Maps key because it is restricted to Firebase services.
+
+## AI Study Companion (added 2026-12-13)
+
+- Passage-aware AI lives in `web/src/AiStudyCompanion.tsx` and calls the authenticated server endpoint `/api/ai/study`; the Firebase Function implementation is `web/functions/src/aiStudy.ts`.
+- The endpoint uses the Gemini Developer API (`gemini-3.5-flash-lite`) with `GEMINI_API_KEY` stored in Google Secret Manager. Never expose or commit that key. Firebase Functions grants the compute service account secret access during deployment.
+- Vertex AI publisher models currently return 404 for this project despite correct billing, IAM, region, API enablement, and catalog visibility; this appears to be project-level publisher-model provisioning. Do not switch back to Vertex without a successful live `generateContent` probe.
+- Responses are structured JSON with clickable citations, grounded only in selected passage/context data. Private notes are intentionally not sent.
+- Non-custom preset responses are cached in Firestore `aiStudyCache`; per-user hourly throttling uses `aiUsage`. Admin SDK bypasses Firestore rules for both collections.

@@ -15428,3 +15428,169 @@ dialog.header-settings-dialog.pulse-peek::backdrop {
     white-space: nowrap;
   }
 }
+
+/* AI Study Companion — passage-grounded assistant inside the verse dock. */
+.ai-study-card {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--muted));
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 10%, transparent), transparent 42%),
+    var(--bg);
+}
+.ai-study-intro {
+  margin: calc(-1 * var(--space-sm)) 0 var(--space-lg);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.ai-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-md);
+}
+.ai-action-btn,
+.ai-followup,
+.ai-citation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--muted));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  padding: 0.34rem 0.62rem;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.ai-action-btn:hover,
+.ai-followup:hover,
+.ai-citation-link:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--muted));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.ai-action-btn:disabled,
+.ai-followup:disabled {
+  cursor: wait;
+  opacity: 0.68;
+}
+.ai-question-form {
+  display: flex;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+}
+.ai-question-form input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--muted));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--text);
+  padding: 0.62rem 0.75rem;
+  font-size: var(--fs-sm);
+}
+.ai-question-form input:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 46%, transparent);
+  outline-offset: 1px;
+}
+.ai-question-form button {
+  width: 2.45rem;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ai-question-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.ai-loading,
+.ai-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  font-size: var(--fs-sm);
+}
+.ai-loading {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+.ai-error {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  margin-bottom: var(--space-sm);
+}
+.ai-response {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.ai-summary {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  font-weight: 620;
+}
+.ai-response-block {
+  border-top: 1px solid color-mix(in srgb, var(--accent) 16%, var(--muted));
+  padding-top: var(--space-sm);
+}
+.ai-response-block > strong {
+  display: block;
+  margin-bottom: var(--space-xs);
+  color: var(--accent-2);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ai-response-block p,
+.ai-response-block li {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.ai-response-block p {
+  margin: 0;
+}
+.ai-response-block ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.ai-insight + .ai-insight {
+  margin-top: var(--space-sm);
+}
+.ai-citation-row,
+.ai-followup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-top: var(--space-xs);
+}
+.ai-citation {
+  display: inline-flex;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--muted));
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  padding: 0.14rem 0.45rem;
+}
+.ai-citation-link {
+  color: var(--accent);
+  padding: 0.14rem 0.45rem;
+}
+.ai-cautions > strong {
+  color: color-mix(in srgb, var(--danger) 78%, var(--accent));
+}
+.ai-disclaimer {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}

@@ -157,6 +157,7 @@ import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as
 import type { Character } from './types'
 import { useI18n } from './i18n'
 import ErrorBoundary from './ErrorBoundary'
+import { AiStudyCompanion } from './AiStudyCompanion'
 import { NoteEditor } from './NoteEditor'
 import { NoteBody } from './NoteBody'
 import { getNoteBacklinks, noteBodyText, type ResolvedNoteLink } from './noteLinks'
@@ -2332,6 +2333,20 @@ export default function App() {
                         <p>{wordStudyMatch.entry.modernMeaning}{wordStudyMatch.entry.historicalContext ? ` . ${wordStudyMatch.entry.historicalContext}` : ''}</p>
                       </div>
                     </section>
+                  )}
+
+                  {dockTab === 'study' && detailVerse && (
+                    <AiStudyCompanion
+                      verse={detailVerse}
+                      versionAbbr={detailVersionAbbr || detailVerse.translation.toUpperCase()}
+                      relatedMatches={detailRelatedMatches}
+                      verseLemmas={detailVerseLemmas}
+                      commentary={detailCommentary}
+                      viewpoint={detailViewpoint}
+                      characters={detailCharacters}
+                      places={detailPlaces}
+                      onOpenVerse={setSelectedId}
+                    />
                   )}
 
                   {dockTab === 'study' && (
