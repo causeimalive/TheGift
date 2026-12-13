@@ -17,15 +17,17 @@ export default function EntityDock({
   activeTab,
   onTabChange,
   children,
+  seamless = false,
 }: {
   hero: ReactNode
   tabs: EntityDockTab[]
   activeTab: string
   onTabChange: (id: string) => void
   children: ReactNode
+  seamless?: boolean
 }) {
   return (
-    <>
+    <div className={`entity-dock ${seamless ? 'entity-dock-seamless' : ''} entity-dock-tab-${activeTab}`}>
       {hero}
       {tabs.length > 1 && (
         <div className="dock-tabs" role="tablist" aria-label="Detail sections">
@@ -44,6 +46,6 @@ export default function EntityDock({
         </div>
       )}
       {children}
-    </>
+    </div>
   )
 }

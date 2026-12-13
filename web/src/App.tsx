@@ -177,6 +177,7 @@ import {
   AMBIENCE_CHANGED_EVENT,
   AMBIENCE_PREVIEW_EVENT,
 } from './userProfile'
+import { applyReadingFont, READING_FONT_KEY, READING_FONT_OPTIONS, normalizeReadingFontId } from './readingFonts'
 import type { CometMode } from './NetworkThreeScene'
 // Single source of truth for the settings row — ids mirror CometMode in
 // NetworkThreeScene; kept local so the 3D chunk stays lazy.
@@ -364,6 +365,7 @@ function SettingsMenu({
     const saved = Number(getUserPreference(userId, UI_SCALE_KEY))
     return Number.isFinite(saved) && saved > 0 ? saved : 1
   })
+  const [readingFont, setReadingFont] = useState(() => normalizeReadingFontId(getUserPreference(userId, READING_FONT_KEY)))
   const [tabZooms, setTabZooms] = useState<Record<Tab, number>>(
     () =>
       Object.fromEntries(
@@ -566,6 +568,16 @@ function SettingsMenu({
   }, [uiScale, userId])
 
   useEffect(() => {
+    const stored = normalizeReadingFontId(getUserPreference(userId, READING_FONT_KEY))
+    if (stored !== readingFont) {
+      setReadingFont(stored)
+      return
+    }
+    applyReadingFont(stored)
+    setUserPreference(userId, READING_FONT_KEY, stored)
+  }, [readingFont, userId])
+
+  useEffect(() => {
     if (!isOpen) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsOpen(false)
@@ -719,6 +731,28 @@ function SettingsMenu({
                           aria-pressed={theme === id}
                         >
                           {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="header-settings-card reading-font-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <span style={{ marginBottom: '0.15rem' }}>Reading font</span>
+                    <small style={{ color: 'var(--text-muted)' }}>
+                      Applies to Scripture and study reading text only. Web fonts download only after you select them.
+                    </small>
+                    <div className="reading-font-grid" role="radiogroup" aria-label="Reading font" style={{ marginTop: '0.45rem' }}>
+                      {READING_FONT_OPTIONS.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={readingFont === option.id}
+                          className={`reading-font-option ${readingFont === option.id ? 'active' : ''}`}
+                          onClick={() => setReadingFont(option.id)}
+                        >
+                          <span className="reading-font-sample" style={{ fontFamily: option.stack }}>Aa</span>
+                          <span className="reading-font-label">{option.label}</span>
+                          <small>{option.source === 'google' ? 'Web font' : 'Built in'}</small>
                         </button>
                       ))}
                     </div>
@@ -2319,20 +2353,8 @@ export default function App() {
                     ]}
                     activeTab={dockTab}
                     onTabChange={(id) => setDockTab(id as typeof dockTab)}
+                    seamless
                   >
-
-                  {dockTab === 'study' && wordStudyMatch && (
-                    <section className="detail-card">
-                      <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('words')}</h4>
-                      <div className="meaning-box meaning-box-word-study">
-                        <p className="word-study-word">{wordStudyMatch.entry.word}</p>
-                        {wordStudyMatch.entry.kjvMeaning && (
-                          <p className="word-study-kjv">{wordStudyMatch.entry.kjvMeaning}</p>
-                        )}
-                        <p>{wordStudyMatch.entry.modernMeaning}{wordStudyMatch.entry.historicalContext ? ` . ${wordStudyMatch.entry.historicalContext}` : ''}</p>
-                      </div>
-                    </section>
-                  )}
 
                   {dockTab === 'study' && detailVerse && (
                     <AiStudyCompanion
@@ -2346,6 +2368,19 @@ export default function App() {
                       places={detailPlaces}
                       onOpenVerse={setSelectedId}
                     />
+                  )}
+
+                  {dockTab === 'study' && wordStudyMatch && (
+                    <section className="detail-card">
+                      <h4 className="section-title detail-section-title"><BookOpen size={14} /> {t('words')}</h4>
+                      <div className="meaning-box meaning-box-word-study">
+                        <p className="word-study-word">{wordStudyMatch.entry.word}</p>
+                        {wordStudyMatch.entry.kjvMeaning && (
+                          <p className="word-study-kjv">{wordStudyMatch.entry.kjvMeaning}</p>
+                        )}
+                        <p>{wordStudyMatch.entry.modernMeaning}{wordStudyMatch.entry.historicalContext ? ` . ${wordStudyMatch.entry.historicalContext}` : ''}</p>
+                      </div>
+                    </section>
                   )}
 
                   {dockTab === 'study' && detailCommentary && (

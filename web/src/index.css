@@ -676,6 +676,44 @@ main {
   box-shadow: var(--shadow-md);
 }
 
+.entity-dock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xl);
+}
+
+.entity-dock .dock-tabs {
+  margin-bottom: 0;
+}
+
+.entity-dock-seamless {
+  gap: 0;
+}
+
+.entity-dock-seamless .detail-card-hero {
+  border-bottom: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.entity-dock-seamless .dock-tabs {
+  margin: 0;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 18%, var(--muted));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, var(--muted));
+  border-left: 1px solid color-mix(in srgb, var(--accent) 18%, var(--muted));
+  border-radius: 0;
+  background: color-mix(in srgb, var(--bg) 82%, var(--surface));
+}
+
+.entity-dock-seamless .dock-tabs ~ .detail-card {
+  margin-top: var(--space-3xl);
+}
+
+.entity-dock-seamless .dock-tabs + .detail-card {
+  margin-top: 0;
+  border-top: none;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
 .detail-card-hero {
   padding: var(--space-3xl);
   border-color: rgba(154, 170, 87, 0.35);
@@ -8516,6 +8554,53 @@ dialog.header-settings-dialog::backdrop {
   margin-top: var(--space-xs);
   font-size: var(--fs-sm);
   color: var(--text-muted);
+}
+
+.reading-font-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: var(--space-lg);
+}
+
+.reading-font-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2xs);
+  min-height: 5.8rem;
+  padding: var(--space-lg);
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 82%, var(--bg));
+  color: var(--text);
+  text-align: left;
+  font-weight: 500;
+}
+
+.reading-font-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+}
+
+.reading-font-option.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.reading-font-sample {
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+.reading-font-label {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+.reading-font-option small {
+  margin-top: 0;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
 .yv-card {
