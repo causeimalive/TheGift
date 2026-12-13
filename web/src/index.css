@@ -8875,6 +8875,9 @@ dialog.header-settings-dialog::backdrop {
   z-index: var(--z-sheet);
   width: min(22rem, calc(100vw - 1rem));
   min-width: 11rem;
+  max-height: min(74vh, 42rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .yv-mark-sheet-backdrop {
@@ -8984,10 +8987,6 @@ dialog.header-settings-dialog::backdrop {
   line-height: 1.58;
   letter-spacing: 0.005em;
   white-space: pre-line;
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .yv-mark-scripture-preview::before {
@@ -9002,7 +9001,6 @@ dialog.header-settings-dialog::backdrop {
 }
 
 .yv-mark-sheet-preview {
-  -webkit-line-clamp: 5;
   font-size: var(--fs-xl);
 }
 

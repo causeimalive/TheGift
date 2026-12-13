@@ -57,7 +57,6 @@ import { YouVersionProvider } from '@youversion/platform-react-ui'
 import {
   findVerse,
   extractNetworkThemes as deriveNetworkThemes,
-  generateInsight,
   getAllVerses,
   getCrossReferences,
   getCrossReferenceMatches,
@@ -2347,15 +2346,6 @@ export default function App() {
                       places={detailPlaces}
                       onOpenVerse={setSelectedId}
                     />
-                  )}
-
-                  {dockTab === 'study' && (
-                  <section className="detail-card">
-                    <h4 className="section-title detail-section-title"><Sparkles size={14} /> {t('aiInsight')}</h4>
-                    <div className="meaning-box meaning-box-highlight">
-                      <p>{generateInsight(detailVerse, detailRelatedMatches.map((match) => match.verse))}</p>
-                    </div>
-                  </section>
                   )}
 
                   {dockTab === 'study' && detailCommentary && (
