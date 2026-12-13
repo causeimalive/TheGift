@@ -8873,6 +8873,7 @@ dialog.header-settings-dialog::backdrop {
   /* Rendered through a body portal — must clear .app-header (--z-header), which
      also contains the bottom tab bar. */
   z-index: var(--z-sheet);
+  width: min(22rem, calc(100vw - 1rem));
   min-width: 11rem;
 }
 
@@ -8967,23 +8968,48 @@ dialog.header-settings-dialog::backdrop {
   color: var(--accent);
 }
 
-.yv-mark-sheet-preview,
-.yv-mark-verse-preview {
+.yv-mark-scripture-preview {
+  position: relative;
   margin: 0;
+  padding: 0.78rem 0.9rem 0.78rem 2.15rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--muted));
+  border-left: 3px solid color-mix(in srgb, var(--accent) 72%, var(--text));
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 62%),
+    color-mix(in srgb, var(--bg) 42%, var(--surface));
+  color: var(--text);
+  font-family: var(--font-reading);
   font-size: var(--fs-lg);
-  line-height: 1.5;
-  color: var(--text-muted);
+  line-height: 1.58;
+  letter-spacing: 0.005em;
+  white-space: pre-line;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.yv-mark-scripture-preview::before {
+  content: '“';
+  position: absolute;
+  left: 0.62rem;
+  top: 0.18rem;
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-muted));
+  font-family: var(--font-reading);
+  font-size: 2.15rem;
+  line-height: 1;
+}
+
+.yv-mark-sheet-preview {
+  -webkit-line-clamp: 5;
+  font-size: var(--fs-xl);
 }
 
 /* The portal-style popover is used at every width — give it a comfortable
    measure and keep its targets touch-sized on coarse pointers. */
 .yv-mark-verse-preview {
-  max-width: 17rem;
-  font-style: italic;
+  max-width: none;
 }
 
 @media (pointer: coarse) {

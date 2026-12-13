@@ -42,6 +42,19 @@ type MarkMenuProps = {
   style?: CSSProperties
 }
 
+function cleanVersePreview(text: string): string {
+  return text
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line
+      .replace(/[\t ]+/g, ' ')
+      .replace(/ +([,.;:!?])/g, '$1')
+      .replace(/([\u201c\u2018(]) +/g, '$1')
+      .trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
 const vibrate = () => {
   try {
     navigator.vibrate?.(6)
@@ -188,7 +201,7 @@ export function MarkMenu({
               <X size={18} />
             </button>
           </div>
-          {verseText && <p className='yv-mark-sheet-preview'>{verseText}</p>}
+          {verseText && <blockquote className='yv-mark-sheet-preview yv-mark-scripture-preview'>{cleanVersePreview(verseText)}</blockquote>}
           {swatches}
           {actionRows}
         </div>
@@ -213,7 +226,7 @@ export function MarkMenu({
           {subtitle && <span>{subtitle}</span>}
         </div>
       )}
-      {verseText && <p className='yv-mark-verse-preview'>{verseText}</p>}
+      {verseText && <blockquote className='yv-mark-verse-preview yv-mark-scripture-preview'>{cleanVersePreview(verseText)}</blockquote>}
       {swatches}
       {actionRows}
     </div>,
