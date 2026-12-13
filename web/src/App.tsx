@@ -177,7 +177,7 @@ import {
   AMBIENCE_CHANGED_EVENT,
   AMBIENCE_PREVIEW_EVENT,
 } from './userProfile'
-import { applyReadingFont, READING_FONT_KEY, READING_FONT_OPTIONS, normalizeReadingFontId } from './readingFonts'
+import { applyReadingFont, getReadingFontOption, READING_FONT_KEY, READING_FONT_OPTIONS, normalizeReadingFontId } from './readingFonts'
 import type { CometMode } from './NetworkThreeScene'
 // Single source of truth for the settings row — ids mirror CometMode in
 // NetworkThreeScene; kept local so the 3D chunk stays lazy.
@@ -382,53 +382,13 @@ function SettingsMenu({
     const saved = getUserPreference(userId, TRAIL_PULSE_KEY)
     return TRAIL_PULSE_OPTIONS.some((o) => o.id === saved) ? (saved as CometMode) : 'sprites'
   })
-  // While the pointer is on the pulse row — and for a couple of seconds
-  // after each tap — the dialog ghosts back so the picked style shows on
-  // the real Wayfinder behind it. The scene is the preview.
-  const [pulsePeek, setPulsePeek] = useState(false)
-  // Which Look & feel card is being used — tracked in JS because touch
-  // taps don't reliably produce :hover/:focus-within (esp. iOS), and the
-  // pseudo-class exemption was letting the active card ghost + die.
-  const [peekCard, setPeekCard] = useState<string | null>(null)
-  const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const peek = useCallback((on: boolean) => {
-    if (peekTimer.current) {
-      clearTimeout(peekTimer.current)
-      peekTimer.current = null
-    }
-    setPulsePeek(on)
-  }, [])
-  const peekBrief = useCallback(() => {
-    setPulsePeek(true)
-    if (peekTimer.current) clearTimeout(peekTimer.current)
-    peekTimer.current = setTimeout(() => setPulsePeek(false), 2600)
-  }, [])
-  // Look & feel: any press (slider drag, +/- tap) ghosts the menu so the
-  // change shows on the app behind it, restoring shortly after release.
-  const peekWhileHeld = useCallback(() => {
-    peek(true)
-    const end = () => {
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-      peekBrief()
-    }
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
-  }, [peek, peekBrief])
-  useEffect(
-    () => () => {
-      if (peekTimer.current) clearTimeout(peekTimer.current)
-    },
-    [],
-  )
   const handleTrailPulse = useCallback(
     (mode: CometMode) => {
       setTrailPulse(mode)
       setUserPreference(userId, TRAIL_PULSE_KEY, mode)
       window.dispatchEvent(new CustomEvent(TRAIL_PULSE_CHANGED_EVENT))
-      peekBrief()
     },
-    [userId, peekBrief],
+    [userId],
   )
   // Trail speed — how fast the pulse travels those trails.
   const [trailSpeed, setTrailSpeed] = useState<string>(() => {
@@ -440,9 +400,8 @@ function SettingsMenu({
       setTrailSpeed(id)
       setUserPreference(userId, TRAIL_SPEED_KEY, id)
       window.dispatchEvent(new CustomEvent(TRAIL_SPEED_CHANGED_EVENT))
-      peekBrief()
     },
-    [userId, peekBrief],
+    [userId],
   )
   // Wayfinder ambience — how alive the constellation's rare atmospheric
   // events are. Off silences them, Subtle keeps only the quiet ones.
@@ -458,9 +417,8 @@ function SettingsMenu({
       // Fire one sample event so the mode is visible on the live scene —
       // real ambience is minutes apart, too rare to preview by watching.
       window.dispatchEvent(new CustomEvent(AMBIENCE_PREVIEW_EVENT, { detail: { mode } }))
-      peekBrief()
     },
-    [userId, peekBrief],
+    [userId],
   )
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
@@ -543,9 +501,9 @@ function SettingsMenu({
 
   const CATEGORIES: { id: 'look-feel' | 'youversion' | 'sources' | 'data'; label: string; icon: typeof Cog }[] = [
     { id: 'look-feel', label: 'Look & feel', icon: Palette },
-    { id: 'youversion', label: 'YouVersion', icon: BookOpen },
+    { id: 'youversion', label: 'Bible & sync', icon: BookOpen },
     { id: 'sources', label: 'Sources', icon: Library },
-    { id: 'data', label: 'Data', icon: Database },
+    { id: 'data', label: 'Advanced', icon: Database },
   ]
 
   useEffect(() => {
@@ -651,7 +609,7 @@ function SettingsMenu({
         <Cog size={18} />
       </button>
       <dialog
-        className={`header-settings-dialog ${pulsePeek ? 'pulse-peek' : ''}`}
+        className="header-settings-dialog"
         ref={dialogRef}
         onClose={() => setIsOpen(false)}
         onClick={(e) => {
@@ -687,225 +645,180 @@ function SettingsMenu({
                 )
               })}
             </div>
-            <div
-              className="header-settings-content"
-              onPointerDown={(e) => {
-                if (category !== 'look-feel') return
-                const card = (e.target as HTMLElement).closest?.('[data-peek-card]')
-                if (card) setPeekCard(card.getAttribute('data-peek-card'))
-                peekWhileHeld()
-              }}
-              onKeyDown={(e) => {
-                if (category !== 'look-feel') return
-                const card = (e.target as HTMLElement).closest?.('[data-peek-card]')
-                if (card) setPeekCard(card.getAttribute('data-peek-card'))
-                if (/^(Arrow|Home|End|Page|Enter| |\+|-)/.test(e.key)) peekBrief()
-              }}
-            >
+            <div className="header-settings-content">
               {category === 'look-feel' && (
                 <>
                   <h3 className="header-settings-content-title">Look & feel</h3>
-                  <div className="header-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span style={{ marginBottom: '0.15rem' }}>Theme</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      Pitch black is a true-black variant for OLED screens — same palette, deepest background.
-                    </small>
-                    <div
-                      className="header-settings-language-buttons"
-                      role="group"
-                      aria-label="Theme"
-                      style={{ marginTop: '0.45rem' }}
-                    >
-                      {([
-                        { id: 'dark', label: 'Dark' },
-                        { id: 'black', label: 'Pitch black' },
-                        { id: 'light', label: 'Light' },
-                      ] as const).map(({ id, label }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`secondary ${theme === id ? 'active' : ''}`}
-                          onClick={() => onThemeChange?.(id)}
-                          title={label}
-                          aria-label={`Theme: ${label}`}
-                          aria-pressed={theme === id}
-                        >
-                          {label}
-                        </button>
-                      ))}
+
+                  <section className="settings-section">
+                    <div className="settings-section-heading">
+                      <h4>Appearance</h4>
+                      <p>Theme and Scripture reading text.</p>
                     </div>
-                  </div>
-                  <div className="header-settings-card reading-font-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span style={{ marginBottom: '0.15rem' }}>Reading font</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      Applies to Scripture and study reading text only. Web fonts download only after you select them.
-                    </small>
-                    <div className="reading-font-grid" role="radiogroup" aria-label="Reading font" style={{ marginTop: '0.45rem' }}>
-                      {READING_FONT_OPTIONS.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={readingFont === option.id}
-                          className={`reading-font-option ${readingFont === option.id ? 'active' : ''}`}
-                          onClick={() => setReadingFont(option.id)}
-                        >
-                          <span className="reading-font-sample" style={{ fontFamily: option.stack }}>Aa</span>
-                          <span className="reading-font-label">{option.label}</span>
-                          <small>{option.source === 'google' ? 'Web font' : 'Built in'}</small>
-                        </button>
-                      ))}
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Theme</span>
+                        <small>Pitch black uses a true-black background for OLED screens.</small>
+                      </div>
+                      <div className="settings-segmented" role="group" aria-label="Theme">
+                        {([
+                          { id: 'dark', label: 'Dark' },
+                          { id: 'black', label: 'Black' },
+                          { id: 'light', label: 'Light' },
+                        ] as const).map(({ id, label }) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={theme === id ? 'active' : ''}
+                            onClick={() => onThemeChange?.(id)}
+                            aria-pressed={theme === id}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <div className={`header-settings-card ${peekCard === 'ui-scale' ? 'peek-live' : ''}`} data-peek-card="ui-scale">
-                    <span>UI scale</span>
-                    <div className="header-settings-range">
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => updateUiScale(uiScale - 0.05)}
-                        aria-label="Decrease UI scale"
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Reading font</span>
+                        <small>Scripture only. Web fonts load after selection.</small>
+                      </div>
+                      <select
+                        className="settings-select"
+                        value={readingFont}
+                        onChange={(event) => setReadingFont(event.target.value)}
+                        aria-label="Reading font"
                       >
-                        -
-                      </button>
-                      <input
-                        type="range"
-                        min={0.85}
-                        max={1.35}
-                        step={0.05}
-                        value={uiScale}
-                        onChange={(e) => updateUiScale(Number(e.target.value))}
-                      />
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => updateUiScale(uiScale + 0.05)}
-                        aria-label="Increase UI scale"
-                      >
-                        +
-                      </button>
+                        {READING_FONT_OPTIONS.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}{option.source === 'google' ? ' · web font' : ''}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  </div>
-                  <div className={`header-settings-card ${peekCard === 'tab-size' ? 'peek-live' : ''}`} data-peek-card="tab-size" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span style={{ marginBottom: '0.15rem' }}>Tab size — scale each tab on its own</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      Current tab: {Math.round(tabZooms[activeTab] * 100)}% — changes apply immediately
-                    </small>
-                    {TAB_ZOOM_TABS.map(({ id, label }) => (
-                      <div key={id} className="header-settings-range" style={{ marginTop: '0.45rem' }}>
-                        <span style={{ width: '5.5rem', fontSize: '0.8rem', flex: 'none' }}>{label}</span>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => updateTabZoom(id, tabZooms[id] - 0.05)}
-                          aria-label={`Decrease ${label} size`}
-                        >
-                          -
-                        </button>
+                    <div className="reading-font-preview" style={{ fontFamily: getReadingFontOption(readingFont).stack }}>
+                      <span>The grass withers, the flower fades, but the word of our God will stand forever.</span>
+                      <small>Isaiah 40:8 · {getReadingFontOption(readingFont).label}</small>
+                    </div>
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-heading">
+                      <h4>Size</h4>
+                      <p>Start with the general scale; tune individual tabs only if needed.</p>
+                    </div>
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Interface scale</span>
+                        <small>Scales the whole app.</small>
+                      </div>
+                      <div className="settings-range-control">
+                        <input
+                          type="range"
+                          min={0.85}
+                          max={1.35}
+                          step={0.05}
+                          value={uiScale}
+                          onChange={(event) => updateUiScale(Number(event.target.value))}
+                          aria-label="Interface scale"
+                        />
+                        <output>{Math.round(uiScale * 100)}%</output>
+                      </div>
+                    </div>
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Current tab size</span>
+                        <small>{TAB_ZOOM_TABS.find(({ id }) => id === activeTab)?.label ?? activeTab} only.</small>
+                      </div>
+                      <div className="settings-range-control">
                         <input
                           type="range"
                           min={0.8}
                           max={1.5}
                           step={0.05}
-                          value={tabZooms[id]}
-                          onChange={(e) => updateTabZoom(id, Number(e.target.value))}
-                          aria-label={`${label} size`}
+                          value={tabZooms[activeTab]}
+                          onChange={(event) => updateTabZoom(activeTab, Number(event.target.value))}
+                          aria-label="Current tab size"
                         />
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => updateTabZoom(id, tabZooms[id] + 0.05)}
-                          aria-label={`Increase ${label} size`}
-                        >
-                          +
-                        </button>
+                        <output>{Math.round(tabZooms[activeTab] * 100)}%</output>
                       </div>
-                    ))}
-                  </div>
-                  <div className={`header-settings-card trail-pulse-card ${peekCard === 'pulse' ? 'peek-live' : ''}`} data-peek-card="pulse" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span style={{ marginBottom: '0.15rem' }}>Wayfinder trail pulse</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      The light that travels your constellation trails — or turn it off. Hover or tap an icon to see it live on Wayfinder.
-                    </small>
-                    <div
-                      className="header-settings-language-buttons trail-pulse-row"
-                      role="group"
-                      aria-label="Trail pulse style"
-                      style={{ marginTop: '0.45rem' }}
-                      onPointerEnter={() => { setPeekCard('pulse'); peek(true) }}
-                      onPointerLeave={() => peek(false)}
-                    >
-                      {TRAIL_PULSE_OPTIONS.map(({ id, label, icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`secondary trail-pulse-icon ${trailPulse === id ? 'active' : ''}`}
-                          onClick={() => handleTrailPulse(id)}
-                          title={label}
-                          aria-label={`Trail pulse: ${label}`}
-                          aria-pressed={trailPulse === id}
-                        >
-                          {icon}
-                        </button>
-                      ))}
                     </div>
-                    <small style={{ color: 'var(--text-muted)', marginTop: '0.55rem' }}>Trail speed</small>
-                    <div
-                      className="header-settings-language-buttons trail-pulse-row"
-                      role="group"
-                      aria-label="Trail speed"
-                      style={{ marginTop: '0.3rem' }}
-                      onPointerEnter={() => { setPeekCard('pulse'); peek(true) }}
-                      onPointerLeave={() => peek(false)}
-                    >
-                      {TRAIL_SPEED_OPTIONS.map(({ id, label, icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`secondary trail-pulse-icon ${trailSpeed === id ? 'active' : ''}`}
-                          onClick={() => handleTrailSpeed(id)}
-                          title={label}
-                          aria-label={`Trail speed: ${label}`}
-                          aria-pressed={trailSpeed === id}
-                        >
-                          {icon}
-                        </button>
-                      ))}
+                    <details className="settings-advanced">
+                      <summary>Adjust every tab individually</summary>
+                      <div className="settings-advanced-body">
+                        {TAB_ZOOM_TABS.map(({ id, label }) => (
+                          <div key={id} className="settings-inline-range">
+                            <span>{label}</span>
+                            <input
+                              type="range"
+                              min={0.8}
+                              max={1.5}
+                              step={0.05}
+                              value={tabZooms[id]}
+                              onChange={(event) => updateTabZoom(id, Number(event.target.value))}
+                              aria-label={label + ' size'}
+                            />
+                            <output>{Math.round(tabZooms[id] * 100)}%</output>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-heading">
+                      <h4>Wayfinder atmosphere</h4>
+                      <p>Motion and rare ambient moments in the constellation.</p>
                     </div>
-                  </div>
-                  <div className={`header-settings-card ${peekCard === 'ambience' ? 'peek-live' : ''}`} data-peek-card="ambience" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <span style={{ marginBottom: '0.15rem' }}>Wayfinder ambience</span>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      The rare atmospheric moments in the constellation — passing glory, kindled stars, drifting tides, whispered verses.
-                    </small>
-                    <div
-                      className="header-settings-language-buttons"
-                      role="group"
-                      aria-label="Wayfinder ambience"
-                      style={{ marginTop: '0.45rem' }}
-                      onPointerEnter={() => { setPeekCard('ambience'); peek(true) }}
-                      onPointerLeave={() => peek(false)}
-                    >
-                      {AMBIENCE_OPTIONS.map(({ id, label, icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`secondary ${ambience === id ? 'active' : ''}`}
-                          onClick={() => handleAmbience(id)}
-                          title={label}
-                          aria-label={`Wayfinder ambience: ${label}`}
-                          aria-pressed={ambience === id}
-                        >
-                          {icon} {label}
-                        </button>
-                      ))}
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Trail pulse</span>
+                        <small>The light traveling saved paths.</small>
+                      </div>
+                      <select
+                        className="settings-select"
+                        value={trailPulse}
+                        onChange={(event) => handleTrailPulse(event.target.value as CometMode)}
+                        aria-label="Trail pulse"
+                      >
+                        {TRAIL_PULSE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
                     </div>
-                  </div>
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Trail speed</span>
+                        <small>How quickly pulses move.</small>
+                      </div>
+                      <select
+                        className="settings-select"
+                        value={trailSpeed}
+                        onChange={(event) => handleTrailSpeed(event.target.value)}
+                        aria-label="Trail speed"
+                      >
+                        {TRAIL_SPEED_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </div>
+                    <div className="settings-row">
+                      <div className="settings-row-copy">
+                        <span>Ambience</span>
+                        <small>Rare atmospheric moments.</small>
+                      </div>
+                      <select
+                        className="settings-select"
+                        value={ambience}
+                        onChange={(event) => handleAmbience(event.target.value as AmbienceMode)}
+                        aria-label="Wayfinder ambience"
+                      >
+                        {AMBIENCE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </div>
+                  </section>
                 </>
               )}
+
               {category === 'youversion' && (
                 <>
-                  <h3 className="header-settings-content-title">YouVersion</h3>
+                  <h3 className="header-settings-content-title">Bible & sync</h3>
                   <div className="header-settings-card yv-card">
                     <div className="yv-card-header">
                       <span className="yv-card-icon">
@@ -1064,7 +977,7 @@ function SettingsMenu({
               )}
               {category === 'data' && (
                 <>
-                  <h3 className="header-settings-content-title">Data</h3>
+                  <h3 className="header-settings-content-title">Advanced</h3>
                   <div className="header-settings-card header-settings-toggle">
                     <div>
                       <span>Reset cached app data</span>
@@ -2296,26 +2209,46 @@ export default function App() {
                     hero={
                   <section className="detail-card detail-card-hero">
                     <div className="detail-hero-ref">
-                      <strong>{detailVerse.bookName} {detailVerse.chapter}:{detailVerse.verse}</strong>
-                      <span className="verse-meta-pill">{detailVersionAbbr || detailVerse.translation.toUpperCase()}</span>
-                      {detailMark?.color && (
-                        <span className="highlight-swatch" style={{ backgroundColor: detailMark.color }} aria-label={detailMark.label || detailMark.color} title={detailMark.label || detailMark.color} />
-                      )}
-                      {detailNoteBody && <span className="verse-meta-pill detail-note-pill"><PenLine size={14} /> Note</span>}
+                      <div className="detail-hero-ref-main">
+                        <strong>{detailVerse.bookName} {detailVerse.chapter}:{detailVerse.verse}</strong>
+                        <span className="verse-meta-pill">{detailVersionAbbr || detailVerse.translation.toUpperCase()}</span>
+                        {detailMark?.color && (
+                          <span className="highlight-swatch" style={{ backgroundColor: detailMark.color }} aria-label={detailMark.label || detailMark.color} title={detailMark.label || detailMark.color} />
+                        )}
+                        {detailNoteBody && <span className="verse-meta-pill detail-note-pill"><PenLine size={14} /> Note</span>}
+                      </div>
+                      <div className="detail-hero-utilities" role="group" aria-label="Verse utilities">
+                        <button className="detail-action detail-action-icon" onClick={copyDetailVerse} aria-label="Copy verse" title="Copy verse">
+                          <Copy size={15} />
+                        </button>
+                        <button className="detail-action detail-action-icon" onClick={shareDetailVerse} aria-label="Share verse" title="Share verse">
+                          <Share2 size={15} />
+                        </button>
+                        <button
+                          className="detail-action detail-action-icon"
+                          onClick={() => { setArcSeed({ verseIds: [detailVerse.id], ts: Date.now() }); setTab('arcing') }}
+                          aria-label={t('arcSendToArc')}
+                          title={t('arcSendToArc')}
+                        >
+                          <GitBranch size={15} />
+                        </button>
+                      </div>
                     </div>
                     <div className="verse-text detail-hero-text">{detailVerse.text}</div>
-                    <div className="detail-actions">
+                    <div className="detail-actions detail-actions-primary">
                       <button
                         className="detail-action detail-action-primary"
                         onClick={() => recordSearchSelection(detailVerse.id, `${detailVerse.bookName} ${detailVerse.chapter}:${detailVerse.verse}`, detailVersionId, detailVersionAbbr)}
                       >
-                        <BookOpen size={16} /> Read
+                        <BookOpen size={16} /> <span className="detail-action-label">Read</span>
                       </button>
                       <button
                         className={`detail-action ${detailMarked ? 'active' : ''}`}
                         onClick={() => handleBookmark(detailVerse.id, detailVersionId, detailVersionAbbr)}
+                        aria-label={detailMarked ? t('unbookmark') : t('bookmark')}
+                        title={detailMarked ? t('unbookmark') : t('bookmark')}
                       >
-                        <Bookmark size={16} /> {detailMarked ? t('unbookmark') : t('bookmark')}
+                        <Bookmark size={16} /> <span className="detail-action-label">{detailMarked ? t('unbookmark') : t('bookmark')}</span>
                       </button>
                       <button
                         className="detail-action"
@@ -2325,22 +2258,10 @@ export default function App() {
                           verseText: detailVerse.text,
                           body: detailNoteBody,
                         })}
+                        aria-label={detailNoteBody ? 'Edit note' : 'Add note'}
+                        title={detailNoteBody ? 'Edit note' : 'Add note'}
                       >
-                        <PenLine size={16} /> {detailNoteBody ? 'Edit note' : 'Note'}
-                      </button>
-                      <button className="detail-action detail-action-icon" onClick={copyDetailVerse} aria-label="Copy verse" title="Copy verse">
-                        <Copy size={16} />
-                      </button>
-                      <button className="detail-action detail-action-icon" onClick={shareDetailVerse} aria-label="Share verse" title="Share verse">
-                        <Share2 size={16} />
-                      </button>
-                      <button
-                        className="detail-action detail-action-icon"
-                        onClick={() => { setArcSeed({ verseIds: [detailVerse.id], ts: Date.now() }); setTab('arcing') }}
-                        aria-label={t('arcSendToArc')}
-                        title={t('arcSendToArc')}
-                      >
-                        <GitBranch size={16} />
+                        <PenLine size={16} /> <span className="detail-action-label">{detailNoteBody ? 'Edit note' : 'Note'}</span>
                       </button>
                     </div>
                   </section>

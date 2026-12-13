@@ -142,7 +142,7 @@ export function AiStudyCompanion({
   return (
     <section className="detail-card ai-study-card">
       <h4 className="section-title detail-section-title"><Sparkles size={14} /> AI Study Companion</h4>
-      <p className="ai-study-intro">Grounded in this passage, nearby verses, cross-references, original words, places, people, and curated study data. Private notes are not sent.</p>
+      <p className="ai-study-intro">Uses this passage, nearby verses, and curated study data. Private notes stay local.</p>
 
       <div className="ai-action-row" aria-label="AI study actions">
         {ACTIONS.map((action) => (
