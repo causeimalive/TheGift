@@ -8979,7 +8979,7 @@ dialog.header-settings-dialog::backdrop {
     linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 62%),
     color-mix(in srgb, var(--bg) 42%, var(--surface));
   color: var(--text);
-  font-family: var(--font-reading);
+  font-family: var(--font-ui);
   font-size: var(--fs-lg);
   line-height: 1.58;
   letter-spacing: 0.005em;

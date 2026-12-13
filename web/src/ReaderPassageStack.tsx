@@ -181,6 +181,13 @@ function ReaderPassageStack({
     div.innerHTML = html
     return div.textContent?.trim() ?? ''
   }
+
+  const stripLeadingVerseNumber = (text: string, verse: string) => {
+    const trimmed = text.trim()
+    if (!trimmed.startsWith(verse)) return trimmed
+    const rest = trimmed.slice(verse.length)
+    return (/^\s/.test(rest) || /^[\p{L}]/u.test(rest)) ? rest.trim() : trimmed
+  }
   const touchTimerRef = useRef<number | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const longPressFiredRef = useRef(false)
@@ -199,11 +206,11 @@ function ReaderPassageStack({
       const chapter = Number(article?.getAttribute('data-chapter'))
       if (!verse || !bookId || Number.isNaN(chapter)) return null
       const clone = verseEl.cloneNode(true) as HTMLElement
-      clone.querySelectorAll('.yv-vlbl, .vn').forEach((n) => n.remove())
+      clone.querySelectorAll('.yv-vlbl, .vn, .yv-v-num').forEach((n) => n.remove())
       return {
         verseId: `${bookId}.${chapter}.${verse}`,
         yvPassageId: `${bookId}.${chapter}.${verse}`,
-        text: clone.textContent?.trim() ?? '',
+        text: stripLeadingVerseNumber(clone.textContent ?? '', verse),
       }
     }
     const card = target.closest('article[data-verse]') as HTMLElement | null
@@ -217,7 +224,7 @@ function ReaderPassageStack({
       return {
         verseId: `${bookId}.${chapter}.${verse}`,
         yvPassageId: `${bookId}.${chapter}.${verse}`,
-        text: content?.textContent?.trim() ?? '',
+        text: stripLeadingVerseNumber(content?.textContent ?? '', verse),
       }
     }
     return null

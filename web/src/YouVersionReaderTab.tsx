@@ -3641,6 +3641,13 @@ export default function YouVersionReaderTab({
   const compareScrollSettleTimerRef = useRef<number | null>(null)
   const compareGestureFromScrollRef = useRef(false)
 
+  const stripLeadingVerseNumber = (text: string, verse: string) => {
+    const trimmed = text.trim()
+    if (!trimmed.startsWith(verse)) return trimmed
+    const rest = trimmed.slice(verse.length)
+    return (/^\s/.test(rest) || /^[\p{L}]/u.test(rest)) ? rest.trim() : trimmed
+  }
+
   const resolveCompareVerseFromNode = (node: EventTarget | HTMLElement | null) => {
     const target = node as HTMLElement | null
     if (!target?.closest) return null
@@ -3653,7 +3660,9 @@ export default function YouVersionReaderTab({
       const section = compareSections.find((s) => s.key === sectionKey)
       if (!section) return null
       const yvPassageId = `${section.bookId}.${section.chapter}.${verse}`
-      return { verseId: yvPassageId, yvPassageId, text: verseEl.textContent?.trim() || undefined }
+      const clone = verseEl.cloneNode(true) as HTMLElement
+      clone.querySelectorAll('.yv-vlbl, .vn, .yv-v-num').forEach((n) => n.remove())
+      return { verseId: yvPassageId, yvPassageId, text: stripLeadingVerseNumber(clone.textContent ?? '', verse) || undefined }
     }
     const card = target.closest('article[data-verse][data-section]') as HTMLElement | null
     if (card) {
@@ -3663,7 +3672,8 @@ export default function YouVersionReaderTab({
       const section = compareSections.find((s) => s.key === sectionKey)
       if (!section) return null
       const yvPassageId = `${section.bookId}.${section.chapter}.${verse}`
-      const text = card.querySelector('.yv-reader-compare-verse-content')?.textContent?.trim() || card.textContent?.trim() || undefined
+      const rawText = card.querySelector('.yv-reader-compare-verse-content')?.textContent ?? card.textContent ?? ''
+      const text = stripLeadingVerseNumber(rawText, verse) || undefined
       return { verseId: yvPassageId, yvPassageId, text }
     }
     return null
