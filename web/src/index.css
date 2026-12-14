@@ -15884,3 +15884,25 @@ dialog.header-settings-dialog::backdrop {
   font-size: var(--fs-xs);
   line-height: 1.4;
 }
+
+/* ── Fixed-height dock shell ─────────────────────────────────────────────
+   The sidebar never scrolls and never changes size with content. The dock
+   fills the shell exactly and is the one scrollable container. This block
+   lives at the end of the file so it wins over the media-query overflow
+   rules above at equal specificity. */
+.verse-sidebar {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.verse-sidebar .entity-dock {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.verse-sidebar-back {
+  flex: none;
+}
