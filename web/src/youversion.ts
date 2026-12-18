@@ -100,7 +100,7 @@ function getAppKey(): string {
 }
 
 function buildUrl(path: string, query?: Record<string, string | number | boolean | undefined>): string {
-  const url = new URL(path, YOUVERSION_API_BASE)
+  const url = new URL(`${YOUVERSION_API_BASE}${path}`)
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === '') continue
@@ -275,12 +275,19 @@ export interface YouVersionAudioDownloadUrls {
   format_aac_128k?: string
 }
 
+export interface YouVersionAudioTiming {
+  usfm?: string
+  start?: number
+  end?: number
+}
+
 export interface YouVersionAudioEntry {
   id: number
   version_id: number
   title?: string
   default?: boolean
   download_urls?: YouVersionAudioDownloadUrls
+  timing?: YouVersionAudioTiming[]
 }
 
 export interface YouVersionAudioChapter {

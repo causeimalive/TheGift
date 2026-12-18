@@ -238,7 +238,7 @@ export default function JourneyTab({
     >
       {/* ── Section nav ─────────────────────────────────────────────────── */}
       {stops.length > 0 && (
-        <nav style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', position: 'sticky', top: 0, zIndex: 5, background: 'var(--bg)', padding: '0.2rem 0' }}>
+        <nav style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', padding: '0.2rem 0' }}>
           {NAV_TARGETS.map((t) => (
             <button
               key={t.id}

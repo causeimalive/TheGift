@@ -120,6 +120,7 @@ const ABBR_CANON: Record<string, string> = {
   enggnv: 'gnv',
   tojb2011: 'tojb',
   engwebus: 'webu',
+  webus: 'webu',
 }
 
 export function canonVersionAbbr(abbr: string | undefined | null): string {

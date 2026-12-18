@@ -1,6 +1,10 @@
 import { Component, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { GitBranch } from 'lucide-react'
 import { findVerse, getAllVerses, searchBible } from './bible'
+import { ARCS_CHANGED_EVENT, arcDocAroundVerse, arcDocId, getArc, getArcs, saveArc, type ArcSeed } from './arcs'
+import { ArcingTab } from './ArcingTab'
+import { importArcIntoSermon } from './arcForge'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, getCachedData } from './indexedStorage'
 import { loadVersionCatalog } from './youversion'
 import { loadSavedPaths, type SavedPath } from './paths'
@@ -29,6 +33,8 @@ type SermonTabProps = {
   // as a playable journey, so the message's scripture can be walked live.
   onFollowTrail: (name: string, verseIds: string[]) => void
   onSelect?: (verseId: string) => void
+  arcSeed?: ArcSeed | null
+  onArcSeedConsumed?: () => void
 }
 
 const fmtDate = (iso?: string) =>
@@ -49,21 +55,28 @@ const addDays = (iso: string, days: number) => {
 const sortSermons = (a: Sermon, b: Sermon) =>
   (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.createdAt - b.createdAt
 
+const FORGE_SECTIONS = ['Introduction', 'Context', 'Main idea', 'Point 1', 'Point 2', 'Point 3', 'Illustration', 'Application', 'Closing', 'Response']
+
 // The Forge — where scripture is shaped into messages, lessons, and studies.
 // A sermon is a named, dated scripture trail with per-stop notes; a series is
 // a timeline of sermons — four Sundays, eight weeks, whatever the plan needs.
-export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTabProps) {
+export default function SermonTab({ userId, onFollowTrail, onSelect, arcSeed = null, onArcSeedConsumed }: SermonTabProps) {
   const [sermons, setSermons] = useState<Sermon[]>(() => loadSermons(userId))
   const [series, setSeries] = useState<SermonSeries[]>(() => loadSeries(userId))
   const [activeId, setActiveId] = useState<string | null>(sermons[0]?.id ?? null)
+  const [libraryOpen, setLibraryOpen] = useState(() => sermons.length === 0)
   const [query, setQuery] = useState('')
   const [savedPaths, setSavedPaths] = useState<SavedPath[]>([])
+  const [arcDocs, setArcDocs] = useState(() => getArcs(userId))
+  const [arcEditorOpen, setArcEditorOpen] = useState(false)
+  const [arcEditorId, setArcEditorId] = useState<string | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
   const [planName, setPlanName] = useState('')
   const [planStart, setPlanStart] = useState(nextDow(0))
   const [planWeeks, setPlanWeeks] = useState(4)
   // Right-click on a rail sermon — rename / delete live here.
   const [railCtx, setRailCtx] = useState<{ x: number; y: number; id: string } | null>(null)
+  const [stopCtx, setStopCtx] = useState<{ x: number; y: number; index: number } | null>(null)
   const [exportMenu, setExportMenu] = useState<{ x: number; y: number } | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   // One-slot deferred deletion — the doomed card stays in the rail with a
@@ -82,9 +95,10 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
   // Notes & Thoughts open as large windows, not inline columns.
   const [logWin, setLogWin] = useState<'notes' | 'thoughts' | null>(null)
   useEffect(() => {
-    if (!railCtx && !newMenuOpen && !sortMenuOpen) return
+    if (!railCtx && !stopCtx && !newMenuOpen && !sortMenuOpen) return
     const close = () => {
       setRailCtx(null)
+      setStopCtx(null)
       setNewMenuOpen(false)
       setSortMenuOpen(false)
     }
@@ -97,7 +111,7 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
       window.removeEventListener('pointerdown', close)
       window.removeEventListener('keydown', onKey)
     }
-  }, [railCtx, newMenuOpen, sortMenuOpen])
+  }, [railCtx, stopCtx, newMenuOpen, sortMenuOpen])
   useEffect(() => {
     if (!undo) return
     const ms = Math.max(0, undo.deadline - Date.now())
@@ -138,8 +152,20 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
     return () => window.removeEventListener(SERMONS_CHANGED_EVENT, reload)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
+  useEffect(() => {
+    const reloadArcs = () => setArcDocs(getArcs(userId))
+    reloadArcs()
+    window.addEventListener(ARCS_CHANGED_EVENT, reloadArcs)
+    return () => window.removeEventListener(ARCS_CHANGED_EVENT, reloadArcs)
+  }, [userId])
+  useEffect(() => {
+    if (!arcSeed) return
+    setArcEditorId(arcSeed.arcId ?? null)
+    setArcEditorOpen(true)
+  }, [arcSeed])
 
   const sermon = sermons.find((s) => s.id === activeId) ?? null
+  const libraryVisible = libraryOpen
   const results = useMemo(() => (query.trim() ? searchBible(query).slice(0, 8) : []), [query])
   const trailVerses = useMemo(
     () => (sermon ? sermon.stops.map((st) => (st.verseId ? findVerse(st.verseId) ?? null : null)) : []),
@@ -189,6 +215,7 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
     const s = createSermon(userId, patch)
     reload()
     setActiveId(s.id)
+    setLibraryOpen(false)
     return s
   }
 
@@ -255,6 +282,58 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
     if (!sermon) return
     updateActive({ stops: sermon.stops.filter((_, j) => j !== i) })
   }
+
+  const openStopArc = (i: number) => {
+    if (!sermon) return
+    const stop = sermon.stops[i]
+    const verse = stop?.verseId ? trailVerses[i] ?? findVerse(stop.verseId) : null
+    if (!stop?.verseId || !verse) return
+
+    let arcId = stop.arcId
+    if (!arcId || !getArc(userId, arcId)) {
+      const existing = getArcs(userId).find((arc) => arc.verseIds.includes(stop.verseId!))
+      const linkedElsewhere = existing
+        ? sermons.some((item) => item.stops.some((candidate) => candidate.arcId === existing.id))
+        : false
+      const now = new Date().toISOString()
+      const newDoc = existing && !linkedElsewhere
+        ? existing
+        : existing
+          ? {
+              ...existing,
+              id: arcDocId(),
+              nodes: existing.nodes.map((node) => ({ ...node })),
+              createdAt: now,
+              updatedAt: now,
+            }
+          : arcDocAroundVerse(verse, getAllVerses())
+      if (!existing || linkedElsewhere) saveArc(userId, newDoc)
+      arcId = newDoc.id
+      updateActive({
+        stops: sermon.stops.map((st, j) => (j === i ? { ...st, arcId } : st)),
+      })
+    }
+    if (arcId) {
+      setArcEditorId(arcId)
+      setArcEditorOpen(true)
+    }
+  }
+
+  const importStopArcOutline = (i: number) => {
+    if (!sermon) return
+    const sourceStop = sermon.stops[i]
+    const arc = sourceStop?.arcId ? getArc(userId, sourceStop.arcId) : null
+    if (!sourceStop?.verseId) return
+    if (!arc) {
+      showArcImportNotice('The linked passage analysis could not be found.')
+      return
+    }
+    const count = importArcIntoSermon(userId, sermon.id, i, arc)
+    if (!count) {
+      showArcImportNotice('Shape the passage analysis first — indent a phrase, assign a relation, split a phrase, or add an annotation.')
+    }
+  }
+
   // Drag & drop reordering — the ↑↓ buttons stay as a keyboard/touch
   // fallback, but grabbing a stop is the primary gesture.
   const dragStopRef = useRef<number | null>(null)
@@ -297,6 +376,12 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
     updateActive({ stops: [...sermon.stops, { text: '', addedAt: Date.now() }] })
     setExpandedNote(sermon.stops.length)
   }
+  const insertTextStopAfter = (i: number) => {
+    if (!sermon) return
+    const next = [...sermon.stops]
+    next.splice(i + 1, 0, { text: '', addedAt: Date.now() })
+    updateActive({ stops: next })
+  }
   const setStopText = (i: number, text: string) => {
     if (!sermon) return
     updateActive({ stops: sermon.stops.map((st, j) => (j === i ? { ...st, text } : st)) })
@@ -308,6 +393,11 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
   // button looked dead. Fall back to the legacy textarea copy and always
   // confirm with a toast so the tap visibly did something.
   const [outlineCopied, setOutlineCopied] = useState(false)
+  const [arcImportNotice, setArcImportNotice] = useState<string | null>(null)
+  const showArcImportNotice = (message: string) => {
+    setArcImportNotice(message)
+    window.setTimeout(() => setArcImportNotice((cur) => (cur === message ? null : cur)), 2400)
+  }
   const copyOutlineToClipboard = (text: string) => {
     const done = () => {
       setOutlineCopied(true)
@@ -568,9 +658,15 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
         role="button"
         tabIndex={0}
         className={`forge-item${s.id === activeId ? ' active' : ''}`}
-        onClick={() => setActiveId(s.id)}
+        onClick={() => {
+          setActiveId(s.id)
+          setLibraryOpen(false)
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') setActiveId(s.id)
+          if (e.key === 'Enter') {
+            setActiveId(s.id)
+            setLibraryOpen(false)
+          }
         }}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -602,9 +698,17 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
       <div className="forge-head">
         <h2>The Forge</h2>
         <p>Shape scripture into messages — build trails, date them, lay out a season.</p>
+        <button
+          type="button"
+          className="forge-library-toggle"
+          aria-expanded={libraryVisible}
+          onClick={() => setLibraryOpen((open) => !open)}
+        >
+          {libraryVisible ? 'Hide library' : 'Library'}
+        </button>
       </div>
       <div className="forge-body">
-        <aside className="forge-list">
+        <aside className={`forge-list${libraryVisible ? ' mobile-open' : ''}`}>
           <div className="forge-list-actions">
             <div className="forge-new-wrap">
               <button
@@ -638,6 +742,18 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                   >
                     <strong>Series</strong>
                     <small>A dated run — lays out 4 Sundays, 8 weeks…</small>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewMenuOpen(false)
+                      setArcEditorId(null)
+                      setArcEditorOpen(true)
+                      setLibraryOpen(false)
+                    }}
+                  >
+                    <strong>Passage study</strong>
+                    <small>Analyze structure and annotations without attaching it to a sermon yet</small>
                   </button>
                 </div>
               )}
@@ -699,6 +815,29 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
           {grouped.loose.length > 0 && <div className="forge-series-head forge-loose-head">Sermons</div>}
           {grouped.loose.map(sermonRow)}
           {sermons.length === 0 && <p className="forge-empty">No sermons yet — strike the first spark.</p>}
+          {arcDocs.length > 0 && (
+            <div className="forge-arcstudies">
+              <div className="forge-series-head forge-loose-head">Passage studies</div>
+              {arcDocs.map((arc) => (
+                <button
+                  key={arc.id}
+                  type="button"
+                  className="forge-arcstudy"
+                  onClick={() => {
+                    setArcEditorId(arc.id)
+                    setArcEditorOpen(true)
+                    setLibraryOpen(false)
+                  }}
+                >
+                  <GitBranch size={13} />
+                  <span>
+                    <strong>{arc.reference}</strong>
+                    <small>{arc.nodes.length} phrases · {arc.translation.toUpperCase()}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </aside>
 
         <section className="forge-editor">
@@ -939,6 +1078,10 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                           key={`${st.verseId ?? 'note'}-${i}`}
                           className={`forge-stop${showCap ? ' section-start' : ''}${dropAt === i ? ' drop-hint' : ''}`}
                           draggable
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            setStopCtx({ x: e.clientX, y: e.clientY, index: i })
+                          }}
                           onDragStart={(e) => {
                             dragStopRef.current = i
                             e.dataTransfer.effectAllowed = 'move'
@@ -983,6 +1126,28 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                               </span>
                             )}
                             <span className="forge-stop-actions">
+                              {st.verseId && (
+                                <button
+                                  type="button"
+                                  aria-label={st.arcId ? 'Open linked passage analysis' : 'Analyze passage logic'}
+                                  title={st.arcId ? 'Open linked passage analysis' : 'Analyze passage logic'}
+                                  className={`forge-arc-btn${st.arcId ? ' on' : ''}`}
+                                  onClick={() => openStopArc(i)}
+                                >
+                                  <GitBranch size={13} /> <span>Analyze</span>
+                                </button>
+                              )}
+                              {st.verseId && st.arcId && (
+                                <button
+                                  type="button"
+                                  aria-label="Insert or refresh the linked arc in the sermon outline"
+                                  title="Insert or refresh the linked arc in the sermon outline"
+                                  className="forge-arcimport-btn"
+                                  onClick={() => importStopArcOutline(i)}
+                                >
+                                  <span>Use in outline</span>
+                                </button>
+                              )}
                               {st.verseId && (
                                 <button
                                   type="button"
@@ -1079,6 +1244,7 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                 <datalist id="forge-section-tags">
                   <option value="Introduction" />
                   <option value="Context" />
+                  <option value="Main idea" />
                   <option value="Point 1" />
                   <option value="Point 2" />
                   <option value="Point 3" />
@@ -1165,8 +1331,30 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
           </aside>
         )}
       </div>
+      {arcEditorOpen && (
+        <div className="forge-arc-modal" role="dialog" aria-modal="true" aria-label="Passage study">
+          <div className="forge-arc-backdrop" />
+          <div className="forge-arc-dialog" onPointerDown={(e) => e.stopPropagation()}>
+            <ArcingTab
+              userId={userId}
+              seed={arcSeed}
+              activeArcId={arcEditorId}
+              embedded
+              onSeedConsumed={() => onArcSeedConsumed?.()}
+              onSelectVerse={(id) => {
+                setArcEditorOpen(false)
+                onSelect?.(id)
+              }}
+              onUseInForge={() => setArcEditorOpen(false)}
+              onClose={() => setArcEditorOpen(false)}
+            />
+          </div>
+        </div>
+      )}
       {outlineCopied &&
         createPortal(<div className="yv-copied-toast">Outline copied to clipboard</div>, document.body)}
+      {arcImportNotice &&
+        createPortal(<div className="yv-copied-toast">{arcImportNotice}</div>, document.body)}
       {exportMenu && sermon && (
         <>
           <div className="forge-log-move-backdrop" onPointerDown={() => setExportMenu(null)} />
@@ -1207,6 +1395,15 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
               <button
                 type="button"
                 onClick={() => {
+                  setActiveId(s.id)
+                  setRailCtx(null)
+                }}
+              >
+                Open sermon
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setRenamingId(s.id)
                   setActiveId(s.id)
                   setRailCtx(null)
@@ -1217,6 +1414,36 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
               <button
                 type="button"
                 onClick={() => {
+                  duplicateSermon(userId, s.id)
+                  reload()
+                  setRailCtx(null)
+                }}
+              >
+                Duplicate
+              </button>
+              <div className="wf-ctx-ref">Export</div>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadSermon(s, series, 'html')
+                  setRailCtx(null)
+                }}
+              >
+                Download HTML
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadSermon(s, series, 'md')
+                  setRailCtx(null)
+                }}
+              >
+                Download Markdown
+              </button>
+              <button
+                type="button"
+                className="wf-ctx-danger"
+                onClick={() => {
                   deleteSermonById(s.id)
                   setRailCtx(null)
                 }}
@@ -1224,6 +1451,159 @@ export default function SermonTab({ userId, onFollowTrail, onSelect }: SermonTab
                 Delete
               </button>
             </div>
+          )
+        })()}
+      {stopCtx && sermon?.stops[stopCtx.index] &&
+        (() => {
+          const i = stopCtx.index
+          const st = sermon.stops[i]
+          const v = st.verseId ? trailVerses[i] ?? findVerse(st.verseId) : null
+          const isVerse = Boolean(st.verseId)
+          const title = v ? `${v.bookName} ${v.chapter}:${v.verse}` : st.section || 'Text note'
+          const targets = sermons.filter((s) => s.id !== sermon.id)
+          const mx = Math.min(stopCtx.x, window.innerWidth - 250)
+          const my = Math.min(stopCtx.y, window.innerHeight - 360)
+          const close = () => setStopCtx(null)
+          return (
+            <>
+              <div className="forge-log-move-backdrop" onPointerDown={close} />
+              <div
+                className="wf-ctx-menu forge-stop-ctx"
+                style={{ top: Math.max(8, my), left: Math.max(8, mx) }}
+                role="menu"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div className="wf-ctx-ref">Stop {i + 1} · {title}</div>
+                {v && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      onSelect?.(v.id)
+                    }}
+                  >
+                    Open verse
+                  </button>
+                )}
+                {isVerse && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      openStopArc(i)
+                    }}
+                  >
+                    {st.arcId ? 'Open passage analysis' : 'Analyze passage'}
+                    <small>Trace the clause logic for this stop</small>
+                  </button>
+                )}
+                {isVerse && st.arcId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      importStopArcOutline(i)
+                    }}
+                  >
+                    Insert or refresh arc outline
+                    <small>Turn root propositions into sermon points and nest their support</small>
+                  </button>
+                )}
+                {isVerse && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedNote((cur) => (cur === i ? null : i))
+                      close()
+                    }}
+                  >
+                    {expandedNote === i ? 'Collapse full note editor' : 'Open full note editor'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    insertTextStopAfter(i)
+                    close()
+                  }}
+                >
+                  Insert text note after
+                </button>
+                <div className="wf-ctx-ref">Section</div>
+                {FORGE_SECTIONS.map((section) => (
+                  <button
+                    key={section}
+                    type="button"
+                    className={st.section === section ? 'forge-ctx-active' : undefined}
+                    onClick={() => {
+                      setStopSection(i, section)
+                      close()
+                    }}
+                  >
+                    {section}
+                  </button>
+                ))}
+                {st.section && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStopSection(i, '')
+                      close()
+                    }}
+                  >
+                    Clear section
+                  </button>
+                )}
+                <div className="wf-ctx-ref">Arrange</div>
+                <button
+                  type="button"
+                  disabled={i === 0}
+                  onClick={() => {
+                    moveStop(i, -1)
+                    close()
+                  }}
+                >
+                  Move up
+                </button>
+                <button
+                  type="button"
+                  disabled={i === sermon.stops.length - 1}
+                  onClick={() => {
+                    moveStop(i, 1)
+                    close()
+                  }}
+                >
+                  Move down
+                </button>
+                {targets.length > 0 && (
+                  <>
+                    <div className="wf-ctx-ref">Move to…</div>
+                    {targets.map((target) => (
+                      <button
+                        key={target.id}
+                        type="button"
+                        onClick={() => {
+                          sendStopTo(i, target.id)
+                          close()
+                        }}
+                      >
+                        → {target.title}
+                      </button>
+                    ))}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="wf-ctx-danger"
+                  onClick={() => {
+                    removeStop(i)
+                    close()
+                  }}
+                >
+                  Remove stop
+                </button>
+              </div>
+            </>
           )
         })()}
       {noteCtx &&

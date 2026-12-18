@@ -53,6 +53,8 @@ function MobileReaderNav({
   const activeBook = bookOptions.find((book) => book.value === activeBookId)
   const activeVersion = versionOptions.find((version) => version.value === activeVersionId)
   const activeCompareVersion = compareVersionOptions?.find((version) => version.value === activeCompareVersionId)
+  const compactVersionLabel = activeVersion?.subtitle?.split('·')[0]?.trim() || activeVersion?.label || 'Version'
+  const compactCompareLabel = activeCompareVersion?.subtitle?.split('·')[0]?.trim() || activeCompareVersion?.label || 'Compare'
   const audioDisabled = !onToggleAudio || audioLoading || !audioAvailable
   const audioLabel = audioLoading ? 'Loading audio' : audioPlaying ? 'Pause audio' : 'Play audio'
   const audioIcon = audioLoading ? <Loader2 size={16} className="spin" /> : audioPlaying ? <Pause size={16} /> : <Volume2 size={16} />
@@ -60,9 +62,9 @@ function MobileReaderNav({
 
   return (
     <div className={`mobile-reader-nav ${showCompare ? 'mobile-reader-nav--compare-open' : ''}`}>
-      <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('version')}>
+      <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('version')} title={activeVersion?.label || 'Version'} aria-label={`Version: ${activeVersion?.label || 'Version'}`}>
         <span className="mobile-reader-nav-label">Version</span>
-        <span className="mobile-reader-nav-value">{activeVersion?.label || 'Version'}</span>
+        <span className="mobile-reader-nav-value">{compactVersionLabel}</span>
       </button>
       <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('book')}>
         <span className="mobile-reader-nav-label">Book</span>
@@ -84,7 +86,7 @@ function MobileReaderNav({
       {showCompare ? (
         <button type="button" className="mobile-reader-nav-pill" onClick={() => setOpen('compare')}>
           <span className="mobile-reader-nav-label">Compare</span>
-          <span className="mobile-reader-nav-value">{activeCompareVersion?.label || 'Compare'}</span>
+          <span className="mobile-reader-nav-value">{compactCompareLabel}</span>
         </button>
       ) : null}
 

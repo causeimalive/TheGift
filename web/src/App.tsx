@@ -106,7 +106,6 @@ import {
 import { BASE_LAYERS, getMapOptions, type MapBaseLayer } from './mapTileLayers'
 import WikiMediaCard from './WikiMediaCard'
 import { LexiconPage } from './LexiconTab'
-import { ArcingTab } from './ArcingTab'
 import { PeopleTab } from './PeopleTab'
 import { verseIdFor } from './verseRef'
 import type { ArcSeed } from './arcs'
@@ -2375,7 +2374,7 @@ export default function App() {
                         </button>
                         <button
                           className="detail-action detail-action-icon"
-                          onClick={() => { setArcSeed({ verseIds: [detailVerse.id], ts: Date.now() }); setTab('arcing') }}
+                          onClick={() => { setForgeArcSeed({ verseIds: [detailVerse.id], ts: Date.now() }); setTab('forge') }}
                           aria-label={t('arcSendToArc')}
                           title={t('arcSendToArc')}
                         >

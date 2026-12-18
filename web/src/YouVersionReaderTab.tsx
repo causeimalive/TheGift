@@ -4191,7 +4191,7 @@ export default function YouVersionReaderTab({
             )}
 
             {isNltVersion(selectedVersion) && (
-              <div className="yv-reader-attribution" style={{ padding: '0.5rem 1rem', fontSize: '0.75rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+              <div className="yv-reader-attribution">
                 {NLT_ATTRIBUTION}
               </div>
             )}
