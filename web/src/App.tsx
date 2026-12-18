@@ -1472,12 +1472,80 @@ export default function App() {
       })
   }, [])
 
+  // Global navigation history — tab switches and verse selections become
+  // real browser history entries, so Back/Forward (and the Android back
+  // gesture) retrace a study session: Search → verse → character → Reader.
+  // Query text is snapshotted into entries but typing itself is not a
+  // history event.
+  const navRestoreRef = useRef(false)
+  const navInitialRef = useRef(true)
+
   useEffect(() => {
     const next = serializeHash(selectedId)
-    if (window.location.hash.replace(/^#/, '') !== next) {
-      window.history.replaceState(null, '', next ? `#${next}` : window.location.pathname)
+    const url = next ? `#${next}` : window.location.pathname
+    const state = { ricNav: true, tab, selectedId, query }
+    if (navRestoreRef.current) {
+      navRestoreRef.current = false
+      window.history.replaceState(state, '', url)
+      return
     }
-  }, [selectedId])
+    if (navInitialRef.current) {
+      navInitialRef.current = false
+      window.history.replaceState(state, '', url)
+      return
+    }
+    // No-op navigation (tapping the active tab, reselecting the same verse)
+    // refreshes the current entry instead of stacking duplicates.
+    const cur = window.history.state
+    if (cur?.ricNav && cur.tab === tab && cur.selectedId === selectedId) {
+      window.history.replaceState(state, '', url)
+      return
+    }
+    window.history.pushState(state, '', url)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedId])
+
+  // Per-tab scroll preservation — switching tabs (or retracing one via
+  // Back/Forward) returns each tab's main pane to the scroll position you
+  // left it at instead of resetting to the top.
+  const appMainRef = useRef<HTMLElement | null>(null)
+  const tabScrollRef = useRef(new Map<string, number>())
+
+  useEffect(() => {
+    const el = appMainRef.current
+    if (!el) return
+    const saved = tabScrollRef.current.get(tab) ?? 0
+    const frame = requestAnimationFrame(() => el.scrollTo({ top: saved, behavior: 'auto' }))
+    const onScroll = () => tabScrollRef.current.set(tab, el.scrollTop)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      el.removeEventListener('scroll', onScroll)
+    }
+  }, [tab])
+
+  // Keep the current entry's query snapshot fresh as the user types, so
+  // navigating away and back restores the search they actually had.
+  useEffect(() => {
+    const s = window.history.state
+    if (s?.ricNav && s.query !== query) {
+      window.history.replaceState({ ...s, query }, '', window.location.href)
+    }
+  }, [query])
+
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const s = e.state
+      if (!s?.ricNav) return
+      navRestoreRef.current = true
+      if (typeof s.query === 'string') setQuery(s.query)
+      setSelectedId(s.selectedId ?? null)
+      setTab(s.tab ?? 'search')
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     if (!selectedId) return
@@ -1984,7 +2052,7 @@ export default function App() {
           )}
         </h1>
         <div className="tabs">
-          <button className={`tab ${tab === 'search' ? 'active' : ''}`} onClick={() => { setQuery(''); setResults([]); setHeaderQuery(''); setTab('search') }}>
+          <button className={`tab ${tab === 'search' ? 'active' : ''}`} onClick={() => setTab('search')}>
             <Search size={16} /> {t('search')}
           </button>
           <button className={`tab ${tab === 'reader' ? 'active' : ''}`} onClick={() => setTab('reader')}>
@@ -2157,7 +2225,7 @@ export default function App() {
       ) : error ? (
         <div className="panel empty">{error}</div>
       ) : (
-        <main className="app-main">
+        <main className="app-main" ref={appMainRef}>
           {tab === 'search' && (
             <SearchTab
               query={query}

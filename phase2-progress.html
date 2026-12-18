@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rooted in Christ — Phase 2 Progress Report</title>
+<style>
+  body { font-family: 'Segoe UI', system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1.5rem; color: #222; line-height: 1.5; }
+  h1 { font-size: 1.6rem; border-bottom: 3px solid #6b4fbb; padding-bottom: .4rem; }
+  h2 { font-size: 1.2rem; color: #6b4fbb; margin-top: 2rem; }
+  h3 { font-size: 1rem; margin-bottom: .3rem; }
+  .meta { color: #666; font-size: .9rem; }
+  .done { border-left: 4px solid #2e9e5b; padding-left: .8rem; margin: 1rem 0; }
+  .done h3::before { content: '✔ DONE — '; color: #2e9e5b; }
+  .note { border-left: 4px solid #d8a012; padding-left: .8rem; margin: 1rem 0; }
+  code { background: #f1eefb; padding: .1rem .3rem; border-radius: 3px; font-size: .85em; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .9rem; }
+  th, td { border: 1px solid #ccc; padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f1eefb; }
+  ul { margin: .3rem 0 .8rem; }
+</style>
+</head>
+<body>
+<h1>Rooted in Christ — Phase 2 Progress Report</h1>
+<p class="meta">Updated 2026-12-18 · Performance Foundation (from Codebase Review roadmap) · Companion to Rooted-in-Christ-Codebase-Review-2026-12-17.pdf and Rooted-in-Christ-Phase1-Progress-2026-12-17.pdf</p>
+
+<h2>Executive Summary</h2>
+<p>Phase 2 performance work is implemented, compiled, tested, deployed to production, and live on the Pixel Fold (the phone app loads the live site — no APK rebuild was needed since no native shell code changed). The flagship win is the search path: the per-keystroke cost dropped from <strong>~150–245&nbsp;ms to single-digit milliseconds</strong>. The ship script now runs the automated test suite before every deploy, so a failing test blocks release. Committed and pushed to <code>main</code> (commit <code>2fd6cdf</code>). 17/17 tests passing, tsc clean.</p>
+
+<h2>Completed — Phase 2 Items</h2>
+
+<div class="done">
+<h3>1. Search bottleneck eliminated (was: ~213–245 ms per keystroke)</h3>
+<ul>
+<li>File: <code>web/src/bible.ts</code>, <code>web/src/App.tsx</code></li>
+<li>Typo tolerance now runs against the <strong>~12,847-word vocabulary index</strong> instead of fuzzy-scanning all 31,102 verse texts. Local benchmark: verse-level Fuse search costs <strong>~150 ms per query</strong>; vocabulary-level costs <strong>~8.5 ms</strong> — and most real queries resolve through the exact inverted index in under a millisecond.</li>
+<li>Multi-word queries rank by query-word coverage, then by match cost; exact phrase matches still surface first, unchanged.</li>
+<li>The verse-level Fuse index build (~160 ms) is gone from startup entirely.</li>
+<li>The search input now debounces (150 ms) so fast typing no longer pays a full search per keystroke.</li>
+</ul>
+</div>
+
+<div class="done">
+<h3>2. Startup loading chain parallelized</h3>
+<ul>
+<li>File: <code>web/src/bible.ts</code> — the nine auxiliary datasets (lexicon, cross-references, lemmas, viewpoints, commentary, dictionary, places, characters, pleiades) previously had to <em>all</em> resolve before the main corpus fetch even <em>started</em>. They now stream in parallel with the corpus; first paint no longer waits on the slowest auxiliary dataset plus the corpus in series.</li>
+</ul>
+</div>
+
+<div class="done">
+<h3>3. Forge autosave optimized</h3>
+<ul>
+<li>File: <code>web/src/sermons.ts</code> — typing previously triggered, per keystroke: a full parse of every sermon, a full re-serialization, a full diff, and a cloud push. Cloud pushes now batch trailing-edge (1.5&nbsp;s) and the diff reuses the warm in-memory baseline instead of re-parsing.</li>
+<li>Durability is unchanged: localStorage writes remain synchronous, and pending cloud pushes flush into the persistent outbox on page hide/unload, so a closed tab cannot lose work.</li>
+<li>Same batching applied to sermon series.</li>
+</ul>
+</div>
+
+<div class="done">
+<h3>4. Firebase write amplification removed</h3>
+<ul>
+<li>File: <code>web/src/storage.ts</code> — every sync previously re-uploaded <strong>every</strong> bookmark, friend, highlight, note, recent search, and memory on every sign-in, even when unchanged. Push-back is now incremental: only records the merge actually changed (local newer than the cloud copy, or missing there) are uploaded.</li>
+<li>Concurrent <code>syncUserData</code> runs (firebase auth-state, YouVersion id effect, manual sync button can all fire together) now deduplicate into a single sync instead of doubling all cloud reads.</li>
+</ul>
+</div>
+
+<div class="done">
+<h3>5. Test suite wired into deployment</h3>
+<ul>
+<li><code>scripts/ship_portal_to_production.ps1</code> now runs <code>npm test</code> first — a failing test blocks the build and deploy. This deploy ran with the gate active: 17/17 passed before the build proceeded.</li>
+</ul>
+</div>
+
+<h2>Wayfinder GPU/Battery — Assessment</h2>
+<div class="note">
+<p><strong>Mostly already built.</strong> Audit of <code>NetworkThreeScene.tsx</code> (5,538 lines) and <code>skyMode.ts</code> found the review's key recommendations already implemented: adaptive FPS governor with quality step-downs, frame limiter for the low tier, <code>prefers-reduced-motion</code> respected throughout, software-rasterizer detection, low-power GPU preference, 2D fallback, and per-tier DPR caps. The Wayfinder tab unmounts when you leave it (no hidden in-app rendering), and browsers natively pause animation frames in backgrounded tabs. Demand-driven rendering when stationary remains the one significant open item — it is a careful architectural change to a working scene and is better scheduled deliberately than rushed (see below).</p>
+</div>
+
+<h2>Git / Deployment Status</h2>
+<ul>
+<li>Committed and pushed to <code>main</code> — commit <code>2fd6cdf</code>.</li>
+<li>Production build + Firebase deploy complete on both hosting targets (portal + webpage).</li>
+<li>Phone apps pick the update up automatically (Capacitor loads the live site); no native shell changes, so no APK rebuild required.</li>
+</ul>
+
+<h2>Remaining Work</h2>
+<h3>Phase 2 leftovers</h3>
+<ul>
+<li><strong>Demand-driven Wayfinder rendering</strong> when the scene is stationary (the last substantive GPU/battery item; needs careful frame-invalidation work across the scene's animation callbacks).</li>
+<li>Optional: move search into a Web Worker — no longer necessary for the bottleneck itself, since the hot path is now sub-10 ms, but would isolate worst-case multi-word fuzzy bursts on low-end hardware.</li>
+<li>On-device verification pass on the Pixel Fold (search feel, startup time) — the previous caveat about the phone's network path still applies.</li>
+</ul>
+<h3>Phase 3 — Unified UI/UX (next major phase)</h3>
+<ul>
+<li>Consolidate shared styles; device-specific layout policies.</li>
+<li><strong>Global navigation history</strong> — flagged in the review as one of the largest UX opportunities; preserve per-tab state.</li>
+<li>Accessibility pass; unfolding/resizing behavior; visual regression testing.</li>
+</ul>
+<h3>Phase 4+ — per the roadmap in the full review PDF</h3>
+<ul>
+<li>Reader &amp; Search depth (translation-aware results, parallel comparison, audio verse tracking), Forge expansion, personal study ecosystem.</li>
+</ul>
+
+<h2>Files Changed in Phase 2</h2>
+<table>
+<tr><th>File</th><th>Change</th></tr>
+<tr><td><code>web/src/bible.ts</code></td><td>Vocabulary-level typo tolerance replacing verse-level fuzzy scan; parallel auxiliary loading; dropped verse-level Fuse build</td></tr>
+<tr><td><code>web/src/App.tsx</code></td><td>Search input debounce (150 ms)</td></tr>
+<tr><td><code>web/src/sermons.ts</code></td><td>Batched trailing-edge cloud pushes, warm diff baseline, flush on page hide — sermons and series</td></tr>
+<tr><td><code>web/src/storage.ts</code></td><td>Incremental sync push-back (changed records only); concurrent sync deduplication</td></tr>
+<tr><td><code>scripts/ship_portal_to_production.ps1</code></td><td>Test suite gates deployment</td></tr>
+</table>
+
+<p class="meta">End of report · Rooted in Christ · updated 2026-12-18</p>
+</body>
+</html>
