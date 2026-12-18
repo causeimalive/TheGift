@@ -5,6 +5,7 @@ import { Bookmark, Comment, Friend, Highlight, Memory, Note, PublicMemory, React
 // cycle with sermons.ts/paths.ts (which call back into this module).
 import type { Sermon, SermonSeries } from './sermons'
 import type { SavedPath } from './paths'
+import type { ArcDoc } from './arcs'
 
 // READ side of cloud sync. Every WRITE goes through syncOutbox.ts — queued,
 // retried, never silently dropped.
@@ -62,6 +63,10 @@ export function getUserSavedPaths(userId: string): Promise<SavedPath[]> {
   return getCollection<SavedPath>(userId, 'savedPaths')
 }
 
+export function getUserArcs(userId: string): Promise<ArcDoc[]> {
+  return getCollection<ArcDoc>(userId, 'arcs')
+}
+
 // Every doc shared to this viewer — their own shared memories plus anything a
 // friend wrote with them in the audience. Firestore rules mirror this check,
 // so the query is provable: every returned doc passes `uid in audience`.
@@ -76,6 +81,21 @@ export async function getSharedMemories(viewerUserId: string): Promise<PublicMem
 
 export function getUserFriends(userId: string): Promise<Friend[]> {
   return getCollection<Friend>(userId, 'friends')
+}
+
+// Deletion tombstones — one doc per deleted item, keyed `<store>:<itemId>`.
+// They let sync distinguish "absent because deleted" from "absent because
+// never uploaded", so a stale local copy on another device can't resurrect
+// something the user deliberately removed.
+export type CloudTombstone = {
+  id: string
+  store: string
+  itemId: string
+  deletedAt: string
+}
+
+export function getUserTombstones(userId: string): Promise<CloudTombstone[]> {
+  return getCollection<CloudTombstone>(userId, 'tombstones')
 }
 
 export function getMemoryComments(memoryId: string): Promise<Comment[]> {

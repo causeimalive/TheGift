@@ -81,6 +81,7 @@ import {
   YOUVERSION_API_HOST,
   type YouVersionAudioChapter,
   type YouVersionAudioEntry,
+  type YouVersionAudioTiming,
   type YouVersionBook,
   type YouVersionPassage,
 } from './youversion'
@@ -110,6 +111,7 @@ import { PeopleTab } from './PeopleTab'
 import { verseIdFor } from './verseRef'
 import type { ArcSeed } from './arcs'
 import SermonPicker from './SermonPicker'
+
 import { addStopToSermon, createSermon } from './sermons'
 import { LOCAL_FALLBACK_VERSION_COUNT } from './versionMeta'
 import { ALL_VERSIONS_CACHE_KEY, ALL_VERSIONS_CACHE_UPDATED_EVENT, clearDataCache, getCachedData } from './indexedStorage'
@@ -151,6 +153,7 @@ import {
 } from './storage'
 import { linkYouVersionToFirebase } from './youversionFirebaseBridge'
 import { getSharedMemories } from './cloudStorage'
+import { OUTBOX_CHANGED_EVENT, outboxStatus, retryDeadOps } from './syncOutbox'
 import { auth } from './firebase'
 import { Bookmark as BookmarkType, type Highlight as HighlightType, type Note as NoteType, Memory, PublicMemory, Verse, type LexiconEntry, type Place, type RecentSearch, type Friend, type KnowledgeGraphAnchor, type GraphAnalysisSummary } from './types'
 import type { Character } from './types'
@@ -280,9 +283,16 @@ const USFM_BY_UPPER_BOOK: Record<string, string> = Object.fromEntries(
   Object.entries(OSIS_TO_USFM).flatMap(([osis, usfm]) => [[osis.toUpperCase(), usfm], [usfm, usfm]]),
 )
 
-function chapterReferenceForAudio(verse: Verse): string {
-  const usfmBook = OSIS_TO_USFM[verse.book] ?? USFM_BY_UPPER_BOOK[verse.book.toUpperCase()] ?? verse.book.toUpperCase()
-  return `${usfmBook}.${verse.chapter}`
+function audioUsfmBook(book: string): string {
+  return OSIS_TO_USFM[book] ?? USFM_BY_UPPER_BOOK[book.toUpperCase()] ?? book.toUpperCase()
+}
+
+function chapterReferenceForAudio(verse: Pick<Verse, 'book' | 'chapter'>): string {
+  return `${audioUsfmBook(verse.book)}.${verse.chapter}`
+}
+
+function verseReferenceForAudio(verse: Pick<Verse, 'book' | 'chapter' | 'verse'>): string {
+  return `${audioUsfmBook(verse.book)}.${verse.chapter}.${verse.verse}`
 }
 
 function proxyMediaUrl(url: string): string {
@@ -300,7 +310,7 @@ function proxyMediaUrl(url: string): string {
   }
 }
 
-function pickAudioUrl(audio: YouVersionAudioChapter | YouVersionAudioEntry[]): { url: string; title: string } | undefined {
+function pickAudioUrl(audio: YouVersionAudioChapter | YouVersionAudioEntry[]): { url: string; title: string; timing: YouVersionAudioTiming[] } | undefined {
   const entries = Array.isArray(audio) ? audio : audio.audio ?? []
   const entry = entries.find((e) => e.default) ?? entries[0]
   if (!entry) return undefined
@@ -309,7 +319,7 @@ function pickAudioUrl(audio: YouVersionAudioChapter | YouVersionAudioEntry[]): {
     ?? urls.format_aac_64k ?? urls.format_aac_128k ?? urls.format_aac_32k
   if (!url) return undefined
   const secureUrl = url.startsWith('//') ? `https:${url}` : url.replace(/^http:/, 'https:')
-  return { url: secureUrl, title: entry.title ?? 'Audio Bible' }
+  return { url: secureUrl, title: entry.title ?? 'Audio Bible', timing: entry.timing ?? [] }
 }
 
 const VERSE_PARAM = 'verse'
@@ -422,6 +432,13 @@ function SettingsMenu({
   )
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
+  // Live cloud-outbox status — pending writes, dead letters, flush activity.
+  const [outbox, setOutbox] = useState(() => outboxStatus())
+  useEffect(() => {
+    const refresh = () => setOutbox(outboxStatus())
+    window.addEventListener(OUTBOX_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(OUTBOX_CHANGED_EVENT, refresh)
+  }, [])
   const dialogRef = useRef<HTMLDialogElement | null>(null)
 
   const lastReadVersion = Number(getUserPreference(userId, 'bible-study-yv-version'))
@@ -986,6 +1003,31 @@ function SettingsMenu({
                   <h3 className="header-settings-content-title">Advanced</h3>
                   <div className="header-settings-card header-settings-toggle">
                     <div>
+                      <span>Cloud backup</span>
+                      <small>
+                        {outbox.dead > 0
+                          ? `${outbox.dead} change${outbox.dead === 1 ? '' : 's'} could not be saved to the cloud after repeated attempts. Nothing is deleted — retry when you're back on the right account or connection.`
+                          : outbox.pending > 0
+                            ? `${outbox.pending} change${outbox.pending === 1 ? '' : 's'} waiting to back up${outbox.flushing ? ' — syncing now' : ''}.`
+                            : 'Everything on this device is backed up.'}
+                      </small>
+                    </div>
+                    {outbox.dead > 0 ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => retryDeadOps()}
+                      >
+                        Retry {outbox.dead}
+                      </button>
+                    ) : outbox.pending > 0 ? (
+                      <Loader2 size={16} className={outbox.flushing ? 'spin' : ''} style={{ opacity: 0.7, flex: '0 0 auto' }} />
+                    ) : (
+                      <span style={{ color: 'var(--success)', fontSize: '0.85rem', flex: '0 0 auto' }}>✓</span>
+                    )}
+                  </div>
+                  <div className="header-settings-card header-settings-toggle">
+                    <div>
                       <span>Reset cached app data</span>
                       <small>
                         Clears downloaded Bible data, the version catalog, and cached lookups,
@@ -1097,6 +1139,11 @@ export default function App() {
     })
     let backListener: { remove: () => void } | undefined
     const handleBackButton = () => {
+      const verseSidebarBack = document.querySelector<HTMLElement>('.verse-sidebar.open .verse-sidebar-back')
+      if (verseSidebarBack) {
+        verseSidebarBack.click()
+        return
+      }
       const wheelBackdrop = document.querySelector<HTMLElement>('.mobile-wheel-backdrop')
       if (wheelBackdrop) {
         wheelBackdrop.click()
@@ -1159,13 +1206,49 @@ export default function App() {
     const scale = tab === 'map' ? 1 : Number.isFinite(saved) && saved > 0 ? clampTabZoom(saved) : 1
     document.documentElement.style.setProperty('--app-tab-zoom', String(scale))
   }, [tab, tabZoomTick, yvUserId])
+
+  // Phone content tabs reclaim the bottom navigation while scrolling down
+  // and restore it on any upward scroll. Spatial canvases (Wayfinder/Map)
+  // keep the bar pinned because their gestures are not document scrolling.
+  const [phoneNavCollapsed, setPhoneNavCollapsed] = useState(false)
+  useEffect(() => {
+    const collapsible = tab === 'search' || tab === 'reader' || tab === 'journey' || tab === 'lexicon' || tab === 'forge'
+    setPhoneNavCollapsed(false)
+    if (!isNative || !collapsible) return
+
+    const positions = new WeakMap<Element, number>()
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      if (target.closest('dialog, .wf-ctx-menu, .yv-reader-selector-menu, .mobile-wheel-backdrop')) return
+      const scrollTop = target.scrollTop
+      const previous = positions.get(target)
+      positions.set(target, scrollTop)
+      if (previous === undefined) {
+        if (scrollTop > 80) setPhoneNavCollapsed(true)
+        return
+      }
+      const delta = scrollTop - previous
+      if (Math.abs(delta) < 8) return
+      if (scrollTop < 48 || delta < 0) setPhoneNavCollapsed(false)
+      else if (scrollTop > 80 && delta > 0) setPhoneNavCollapsed(true)
+    }
+
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+  }, [isNative, tab])
+
+  useEffect(() => {
+    document.body.classList.toggle('app-phone-nav-collapsed', phoneNavCollapsed)
+    return () => document.body.classList.remove('app-phone-nav-collapsed')
+  }, [phoneNavCollapsed])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [headerQuery, setHeaderQuery] = useState(query)
   const [mapFocusPlace, setMapFocusPlace] = useState<{ id: string; ts: number } | null>(null)
   const [mapFocusCharacter, setMapFocusCharacter] = useState<{ id: string; ts: number } | null>(null)
-  const [arcSeed, setArcSeed] = useState<ArcSeed | null>(null)
+  const [forgeArcSeed, setForgeArcSeed] = useState<ArcSeed | null>(null)
   // ?map=Jerusalem — open the map focused on a place, shareable like the
   // Wayfinder's constellation links.
   useEffect(() => {
@@ -1193,9 +1276,11 @@ export default function App() {
   const [results, setResults] = useState<{ verse: Verse; score: number }[]>([])
   const [audioUrl, setAudioUrl] = useState('')
   const [audioTitle, setAudioTitle] = useState('')
+  const [audioTiming, setAudioTiming] = useState<YouVersionAudioTiming[]>([])
   const [audioLoading, setAudioLoading] = useState(false)
   const [audioError, setAudioError] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(() => parseHash().verseId ?? null)
+  const verseSidebarRef = useRef<HTMLElement | null>(null)
   const [readerSelectedId, setReaderSelectedId] = useState<string | null>(null)
   const [readerTargetReference, setReaderTargetReference] = useState<{ bookId: string; chapter: number; verse: number } | null>(null)
   const [readerTargetVersionId, setReaderTargetVersionId] = useState<number | null>(null)
@@ -1256,6 +1341,7 @@ export default function App() {
   const handleDeleteFriend = useCallback((id: string) => setFriends(deleteFriend(id)), [])
   const [audioPlaying, setAudioPlaying] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const audioSeekedKeyRef = useRef('')
 
   // Saved marks store the full verse object — when one is clicked it's held
   // here as an override so the dock renders even if corpus lookup misses.
@@ -1268,11 +1354,32 @@ export default function App() {
     if (selectedVerseOverride?.id === selectedId) return selectedVerseOverride
     return findVerse(selectedId)
   }, [selectedId, selectedVerseOverride, loading])
+  const readerAudioVerse = useMemo<Pick<Verse, 'book' | 'chapter' | 'verse'> | undefined>(() => {
+    if (!readerSelectedId) return undefined
+    const direct = findVerse(readerSelectedId)
+    if (direct) return direct
+    const match = readerSelectedId.match(/^([^.]+)\.(\d+)\.(\d+)$/)
+    if (!match) return undefined
+    const chapter = Number(match[2])
+    const verse = Number(match[3])
+    if (!Number.isFinite(chapter) || !Number.isFinite(verse)) return undefined
+    return { book: match[1], chapter, verse }
+  }, [readerSelectedId, loading])
+  const audioStartTiming = useMemo(() => {
+    if (!readerAudioVerse || !lastReadBook || readerAudioVerse.chapter !== lastReadChapter) return undefined
+    if (audioUsfmBook(readerAudioVerse.book) !== audioUsfmBook(lastReadBook)) return undefined
+    const target = verseReferenceForAudio(readerAudioVerse)
+    return audioTiming.find((timing) => timing.usfm?.toUpperCase() === target)
+  }, [audioTiming, readerAudioVerse, lastReadBook, lastReadChapter])
   const hovered = useMemo(() => (hoveredId ? findVerse(hoveredId) : undefined), [hoveredId, loading])
   const recentVerse = useMemo(() => (recentSearches[0] ? findVerse(recentSearches[0].verseId) : undefined), [recentSearches, loading])
   const detailVerse = selected ?? hovered ?? recentVerse
-  const detailVersionId = readerVersion ? String(readerVersion.id) : (detailVerse?.translation ?? '')
-  const detailVersionAbbr = readerVersion ? (readerVersion.abbreviation || readerVersion.name) : (detailVerse?.translation.toUpperCase() ?? '')
+  // The detail panel renders local-corpus text, so its version attribution
+  // must be the corpus translation — never the reader's selected version.
+  // Labelling KJV wording as NIV/CSB would misattribute scripture and file
+  // marks under a version the user never actually saw.
+  const detailVersionId = detailVerse?.translation ?? ''
+  const detailVersionAbbr = detailVerse?.translation.toUpperCase() ?? ''
   const detailMark = useMemo(
     () => (detailVerse ? highlights.find((h) => h.verseId === detailVerse.id) : undefined),
     [detailVerse, highlights],
@@ -1327,6 +1434,18 @@ export default function App() {
     const audio = audioRef.current
     if (!audio || !audioUrl) return
     if (audio.paused) {
+      const targetKey = `${audioUrl}:${readerAudioVerse ? verseReferenceForAudio(readerAudioVerse) : 'chapter-start'}`
+      if (audioSeekedKeyRef.current !== targetKey) {
+        const start = audioStartTiming?.start ?? 0
+        const seekToStart = () => {
+          try {
+            audio.currentTime = start
+          } catch {}
+        }
+        if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) seekToStart()
+        else audio.addEventListener('loadedmetadata', seekToStart, { once: true })
+        audioSeekedKeyRef.current = targetKey
+      }
       void audio.play().then(() => setAudioPlaying(true)).catch((e) => setAudioError(String(e)))
     } else {
       audio.pause()
@@ -1358,6 +1477,18 @@ export default function App() {
     const next = serializeHash(selectedId)
     if (window.location.hash.replace(/^#/, '') !== next) {
       window.history.replaceState(null, '', next ? `#${next}` : window.location.pathname)
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    if (!selectedId) return
+    const reset = () => verseSidebarRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+    reset()
+    const frame = requestAnimationFrame(reset)
+    const timer = window.setTimeout(reset, 160)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
     }
   }, [selectedId])
 
@@ -1477,16 +1608,22 @@ export default function App() {
     setResults(found.slice(0, 100))
   }, [query, searchTranslation])
 
+  const readerAudioBook = readerAudioVerse?.book ?? ''
+  const readerAudioChapter = readerAudioVerse?.chapter ?? 0
+
   useEffect(() => {
-    const bookReference = selected
-      ? chapterReferenceForAudio(selected)
-      : lastReadBook && Number.isFinite(lastReadChapter) && lastReadChapter > 0
-        ? `${USFM_BY_UPPER_BOOK[lastReadBook.toUpperCase()] ?? lastReadBook.toUpperCase()}.${lastReadChapter}`
-        : ''
-    const bookName = selected ? selected.bookName : lastReadBookName || lastReadBook
-    if (!bookReference) {
+    const hasCurrentChapter = lastReadBook && Number.isFinite(lastReadChapter) && lastReadChapter > 0
+    const audioChapter = hasCurrentChapter
+      ? { book: lastReadBook, chapter: lastReadChapter }
+      : readerAudioBook && readerAudioChapter > 0
+        ? { book: readerAudioBook, chapter: readerAudioChapter }
+        : undefined
+    const bookReference = audioChapter ? chapterReferenceForAudio(audioChapter) : ''
+    const bookName = lastReadBookName || lastReadBook || audioChapter?.book || ''
+    if (!bookReference || !audioChapter) {
       setAudioUrl('')
       setAudioTitle('')
+      setAudioTiming([])
       setAudioError('')
       return
     }
@@ -1506,7 +1643,8 @@ export default function App() {
           const picked = pickAudioUrl(audio)
           if (picked) {
             setAudioUrl(proxyMediaUrl(picked.url))
-            setAudioTitle(`${picked.title} — ${bookName} ${selected ? selected.chapter : lastReadChapter}`)
+            setAudioTitle(`${picked.title} — ${bookName} ${audioChapter.chapter}`)
+            setAudioTiming(picked.timing)
             setAudioError('')
             return
           }
@@ -1516,6 +1654,7 @@ export default function App() {
       }
       if (!cancelled) {
         setAudioUrl('')
+        setAudioTiming([])
         setAudioError('No audio available for this chapter.')
       }
     })().finally(() => {
@@ -1525,7 +1664,19 @@ export default function App() {
       cancelled = true
       setAudioLoading(false)
     }
-  }, [selected, readerVersion, lastReadBook, lastReadChapter, lastReadBookName])
+  }, [readerAudioBook, readerAudioChapter, readerVersion, lastReadBook, lastReadChapter, lastReadBookName])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+      try {
+        audio.currentTime = 0
+      } catch {}
+    }
+    audioSeekedKeyRef.current = ''
+    setAudioPlaying(false)
+  }, [audioUrl])
 
   // Audio failures were previously invisible (audioError was never rendered)
   // — surface them as a toast so a failed play button explains itself.
@@ -1850,9 +2001,6 @@ export default function App() {
           <button className={`tab ${tab === 'lexicon' ? 'active' : ''}`} onClick={() => setTab('lexicon')}>
             <Languages size={16} /> {t('lexicon')}
           </button>
-          <button className={`tab ${tab === 'arcing' ? 'active' : ''}`} onClick={() => setTab('arcing')}>
-            <GitBranch size={16} /> {t('arcing')}
-          </button>
           <button className={`tab ${tab === 'forge' ? 'active' : ''}`} onClick={() => setTab('forge')}>
             <Flame size={16} /> {t('forge')}
           </button>
@@ -1888,7 +2036,7 @@ export default function App() {
                     if (e.key === 'Escape') setSugsOpen(false)
                   }}
                 />
-                {headerQuery && (
+                {(tab === 'search' ? query : headerQuery) && (
                   <button
                     type="button"
                     className="header-search-clear"
@@ -1901,7 +2049,7 @@ export default function App() {
                     <X size={14} />
                   </button>
                 )}
-                {tab === 'search' && corpusTranslations.length > 1 && (
+                {tab === 'search' && corpusTranslations.length > 2 && (
                   <select
                     className="header-search-translation"
                     aria-label="Search translation"
@@ -2163,13 +2311,6 @@ export default function App() {
           {tab === 'lexicon' && (
             <LexiconPage query={headerQuery} onQuery={setHeaderQuery} onSelect={(id) => { setSelectedId(id); setTab('search') }} />
           )}
-          {tab === 'arcing' && (
-            <ArcingTab
-              seed={arcSeed}
-              onSeedConsumed={() => setArcSeed(null)}
-              onSelectVerse={(id) => { setSelectedId(id); setTab('search') }}
-            />
-          )}
           {tab === 'forge' && (
             <Suspense fallback={<div className="panel empty">Loading forge…</div>}>
             <SermonTab
@@ -2180,6 +2321,8 @@ export default function App() {
                 setExternalJourney({ id: `sermon-${Date.now()}`, name, verseIds })
                 setTab('wayfinder')
               }}
+              arcSeed={forgeArcSeed}
+              onArcSeedConsumed={() => setForgeArcSeed(null)}
             />
             </Suspense>
           )}
@@ -2201,15 +2344,15 @@ export default function App() {
             />
           )}
           {tab === 'search' && (
-            <aside className={`sidebar verse-sidebar ${(selected ?? hovered) ? 'open' : ''}`}>
+            <aside key={selectedId ?? 'closed'} ref={verseSidebarRef} className={`sidebar verse-sidebar ${selected ? 'open' : ''}`}>
               {detailVerse ? (
                 <>
                   <button
                     className="verse-sidebar-back"
-                    onClick={() => setSelectedId(null)}
+                    onClick={() => { setSelectedId(null); setHoveredId(null) }}
                     aria-label={t('back')}
                   >
-                    <ChevronLeft size={16} /> {t('back')}
+                    <ChevronLeft size={16} /> {t('backToResults')}
                   </button>
                   <EntityDock
                     hero={
@@ -2940,57 +3083,62 @@ function SearchTab({
     () => (showingSaved ? filteredSavedItems.length : query.trim() ? results.length : recentSearchCount),
     [showingSaved, filteredSavedItems.length, query, results.length, recentSearchCount],
   )
+  const modeToggle = (
+    <div className="search-mode-toggle search-primary-mode-toggle">
+      <button
+        className={`search-mode-btn ${mode === 'search' ? 'active' : ''}`}
+        onClick={() => setMode('search')}
+      >
+        <Search size={14} /> {t('search')}
+      </button>
+      <button
+        className={`search-mode-btn ${mode === 'saved' ? 'active' : ''}`}
+        onClick={() => setMode('saved')}
+      >
+        <Bookmark size={14} /> {t('saved')}
+      </button>
+    </div>
+  )
 
   return (
     <div className="panel">
-      <div className="search-header">
-        <div className="search-mode-toggle">
+      <div className="recent-searches-heading search-list-heading">
+        <h4 className="section-title">{showingSaved ? t('saved') : query.trim() ? t('search') : t('recentSearches')}</h4>
+        {modeToggle}
+        {resultCount > 0 ? (
+          <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
+        ) : <span />}
+      </div>
+      {showingSaved && (
+        <div className="search-mode-toggle saved-filter-toggle">
           <button
-            className={`search-mode-btn ${mode === 'search' ? 'active' : ''}`}
-            onClick={() => setMode('search')}
+            className={`search-mode-btn ${savedFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setSavedFilter('all')}
           >
-            <Search size={14} /> {t('search')}
+            {t('all')}
           </button>
           <button
-            className={`search-mode-btn ${mode === 'saved' ? 'active' : ''}`}
-            onClick={() => setMode('saved')}
+            className={`search-mode-btn ${savedFilter === 'marks' ? 'active' : ''}`}
+            onClick={() => setSavedFilter('marks')}
           >
-            <Bookmark size={14} /> {t('saved')}
+            <Bookmark size={13} /> {t('saved')}
+          </button>
+          <button
+            className={`search-mode-btn ${savedFilter === 'notes' ? 'active' : ''}`}
+            onClick={() => setSavedFilter('notes')}
+          >
+            <Highlighter size={13} /> {t('notes')}
+          </button>
+          <button
+            className="search-mode-btn saved-export-btn"
+            onClick={() => downloadStudySessionMarkdown(notes ?? [], highlights, all)}
+            title="Export notes & marks as Markdown"
+            aria-label="Export notes & marks as Markdown"
+          >
+            <FileDown size={13} />
           </button>
         </div>
-        {showingSaved && (
-          <div className="search-mode-toggle saved-filter-toggle">
-            <button
-              className={`search-mode-btn ${savedFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setSavedFilter('all')}
-            >
-              {t('all')}
-            </button>
-            <button
-              className={`search-mode-btn ${savedFilter === 'marks' ? 'active' : ''}`}
-              onClick={() => setSavedFilter('marks')}
-            >
-              <Bookmark size={14} /> Saved
-            </button>
-            <button
-              className={`search-mode-btn ${savedFilter === 'notes' ? 'active' : ''}`}
-              onClick={() => setSavedFilter('notes')}
-            >
-              <Highlighter size={14} /> Notes
-            </button>
-            <button
-              className="search-mode-btn saved-export-btn"
-              onClick={() => downloadStudySessionMarkdown(notes ?? [], highlights, all)}
-              title="Export notes & marks as Markdown"
-            >
-              <FileDown size={14} />
-            </button>
-          </div>
-        )}
-        {(query.trim() || showingSaved) && resultCount > 0 && (
-          <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
-        )}
-      </div>
+      )}
       <div className="verse-list">
           {showingSaved ? (
           filteredSavedItems.length === 0 ? (
@@ -3069,12 +3217,6 @@ function SearchTab({
           )
         ) : !query.trim() ? (
           <div className="recent-searches">
-            <div className="recent-searches-heading">
-              <h4 className="section-title">{t('recentSearches')}</h4>
-              {resultCount > 0 && (
-                <div className="result-count">{t('resultCount', { count: String(resultCount) })}</div>
-              )}
-            </div>
             {recentSearches.length === 0 ? (
               <div className="empty">{t('noRecentSearches')}</div>
             ) : (
@@ -3100,7 +3242,7 @@ function SearchTab({
                         ) : null}
                         <button
                           className="secondary"
-                          onClick={(e) => { e.stopPropagation(); onToggleBookmark(verse.id, readerVersion ? String(readerVersion.id) : verse.translation, readerVersion ? (readerVersion.abbreviation || readerVersion.name) : verse.translation.toUpperCase()) }}
+                          onClick={(e) => { e.stopPropagation(); onToggleBookmark(verse.id, verse.translation, verse.translation.toUpperCase()) }}
                           aria-label={bookmarked.has(verse.id) ? t('unbookmark') : t('bookmark')}
                         >
                           {bookmarked.has(verse.id) ? <Bookmark size={14} fill="currentColor" /> : <Bookmark size={14} />}
@@ -3163,11 +3305,11 @@ function SearchTab({
               <div className="verse-ref">
                 <span>{verse.bookName} {verse.chapter}:{verse.verse}</span>
                 {(readerVersion || verse.translation) && (
-                  <span className="verse-meta-pill" style={{ marginLeft: 'auto' }}>{readerVersion ? (readerVersion.abbreviation || readerVersion.name) : verse.translation.toUpperCase()}</span>
+                  <span className="verse-meta-pill" style={{ marginLeft: 'auto' }}>{verse.translation.toUpperCase()}</span>
                 )}
                 <button
                   className="secondary"
-                  onClick={(e) => { e.stopPropagation(); onToggleBookmark(verse.id, readerVersion ? String(readerVersion.id) : verse.translation, readerVersion ? (readerVersion.abbreviation || readerVersion.name) : verse.translation.toUpperCase()) }}
+                  onClick={(e) => { e.stopPropagation(); onToggleBookmark(verse.id, verse.translation, verse.translation.toUpperCase()) }}
                   aria-label={bookmarked.has(verse.id) ? t('unbookmark') : t('bookmark')}
                 >
                   {bookmarked.has(verse.id) ? <Bookmark size={14} fill="currentColor" /> : <Bookmark size={14} />}
@@ -5323,8 +5465,23 @@ function MapTab({
   const mapCenter = useMemo(() => getFallbackCenter(allPlaces), [allPlaces])
   const isNativePlatform = Capacitor.isNativePlatform()
   const [googleStatus, setGoogleStatus] = useState<{ isLoaded: boolean; loadError?: Error }>({ isLoaded: false })
-  // Google Maps now loads on native too — the WebView runs the same JS API.
-  // If the key is rejected in-app, loadError drops to the fallback map.
+
+  // Google can load its script successfully and only fail afterwards when
+  // the key/referrer is rejected. That path calls window.gm_authFailure
+  // instead of rejecting useJsApiLoader, so treat it as a hard failure and
+  // fall back to the reliable lite map rather than leaving a broken canvas.
+  useEffect(() => {
+    const authWindow = window as typeof window & { gm_authFailure?: () => void }
+    const previous = authWindow.gm_authFailure
+    authWindow.gm_authFailure = () => {
+      setGoogleStatus({ isLoaded: false, loadError: new Error('Google Maps authentication failed') })
+    }
+    return () => {
+      if (previous) authWindow.gm_authFailure = previous
+      else delete authWindow.gm_authFailure
+    }
+  }, [])
+
   const isLoaded = googleStatus.isLoaded
   const loadError = googleStatus.loadError
 
@@ -6043,7 +6200,7 @@ function MapTab({
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEra, eraPlaces, mapReady, focusPlace])
-  // Lite map for low-spec devices: the custom SVG FallbackMapView instead
+  // Lite map for low-spec devices: the custom FallbackMapView instead
   // of Google Maps — and the Google JS bundle is never even downloaded.
   // Users can override either way; the choice persists.
   const [mapMode, setMapMode] = useState<'auto' | 'lite' | 'google'>(() => {

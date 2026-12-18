@@ -1,4 +1,6 @@
 import type { Verse } from './types'
+import { auth } from './firebase'
+import { pullUserDoc, pushTombstone, pushUserDoc } from './syncOutbox'
 
 // Arcing (Biblearc-style clause analysis): a passage is broken into phrases
 // (propositions); each phrase carries an indent expressing subordination and a
@@ -46,6 +48,13 @@ export interface ArcNode {
   indent: number
   relation: string | null
   verse?: number
+  /** Set when this phrase comes from a version other than the study's primary translation. */
+  translation?: string
+  /** Analyst observation attached to the immutable scripture phrase. */
+  annotation?: string
+  /** Marks user-shaped segmentation or legacy customized nodes. Scripture
+   *  wording itself is not editable; annotations belong in `annotation`. */
+  edited?: boolean
 }
 
 export interface ArcDoc {
@@ -64,47 +73,105 @@ export interface ArcDoc {
   updatedAt: string
 }
 
-const ARCS_KEY = 'bible.arcs'
+export const ARCS_CHANGED_EVENT = 'abide-arcs-changed'
+const LEGACY_ARCS_KEY = 'bible.arcs'
+const arcsKey = (userId: string | null | undefined) => `abide-arcs-${userId ?? 'anonymous'}`
 
-function read(): ArcDoc[] {
+function notifyChanged() {
   try {
-    return JSON.parse(localStorage.getItem(ARCS_KEY) || '[]')
+    window.dispatchEvent(new CustomEvent(ARCS_CHANGED_EVENT))
+  } catch {
+    /* non-DOM environment */
+  }
+}
+
+function withoutUndefined<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => withoutUndefined(item)) as T
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [key, withoutUndefined(item)]),
+    ) as T
+  }
+  return value
+}
+
+function read(userId: string | null | undefined): ArcDoc[] {
+  try {
+    const key = arcsKey(userId)
+    let raw = localStorage.getItem(key)
+    if (!raw) {
+      const legacy = localStorage.getItem(LEGACY_ARCS_KEY)
+      if (legacy) {
+        raw = legacy
+        try {
+          localStorage.setItem(key, legacy)
+        } catch {
+          /* storage unavailable */
+        }
+      }
+    }
+    const parsed = JSON.parse(raw || '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (a: unknown): a is ArcDoc =>
+        typeof a === 'object' && a !== null
+        && typeof (a as { id?: unknown }).id === 'string'
+        && typeof (a as { reference?: unknown }).reference === 'string'
+        && Array.isArray((a as { nodes?: unknown }).nodes)
+        && Array.isArray((a as { verseIds?: unknown }).verseIds),
+    )
   } catch {
     return []
   }
 }
 
-export function getArcs(): ArcDoc[] {
-  return read().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+export function persistArcs(userId: string | null | undefined, arcs: ArcDoc[]): void {
+  const prev = read(userId)
+  try {
+    localStorage.setItem(arcsKey(userId), JSON.stringify(arcs))
+  } catch {
+    // Storage can be unavailable (private mode) — arcs become session-only.
+  }
+
+  const uid = auth.currentUser?.uid
+  if (uid) {
+    const prevById = new Map(prev.map((a) => [a.id, a]))
+    const nextIds = new Set(arcs.map((a) => a.id))
+    for (const arc of arcs) {
+      const old = prevById.get(arc.id)
+      if (!old || old.updatedAt !== arc.updatedAt) pushUserDoc(uid, 'arcs', withoutUndefined(arc))
+    }
+    for (const arc of prev) {
+      if (!nextIds.has(arc.id)) { pushTombstone(uid, 'arcs', arc.id); pullUserDoc(uid, 'arcs', arc.id) }
+    }
+  }
+  notifyChanged()
 }
 
-export function getArc(id: string): ArcDoc | undefined {
-  return read().find((a) => a.id === id)
+export function getArcs(userId: string | null | undefined): ArcDoc[] {
+  return read(userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
-export function saveArc(doc: ArcDoc): ArcDoc[] {
-  const next = doc
-  next.updatedAt = new Date().toISOString()
-  const all = read()
+export function getArc(userId: string | null | undefined, id: string): ArcDoc | undefined {
+  return read(userId).find((a) => a.id === id)
+}
+
+export function saveArc(userId: string | null | undefined, doc: ArcDoc): ArcDoc[] {
+  const next = { ...doc, updatedAt: new Date().toISOString() }
+  const all = read(userId)
   const idx = all.findIndex((a) => a.id === next.id)
   if (idx >= 0) all[idx] = next
   else all.push(next)
-  try {
-    localStorage.setItem(ARCS_KEY, JSON.stringify(all))
-  } catch {
-    /* storage unavailable */
-  }
-  return getArcs()
+  persistArcs(userId, all)
+  return getArcs(userId)
 }
 
-export function deleteArc(id: string): ArcDoc[] {
-  const all = read().filter((a) => a.id !== id)
-  try {
-    localStorage.setItem(ARCS_KEY, JSON.stringify(all))
-  } catch {
-    /* storage unavailable */
-  }
-  return getArcs()
+export function deleteArc(userId: string | null | undefined, id: string): ArcDoc[] {
+  const all = read(userId).filter((a) => a.id !== id)
+  persistArcs(userId, all)
+  return getArcs(userId)
 }
 
 export function arcNodeId(): string {
@@ -146,7 +213,8 @@ export function splitVerseText(text: string): string[] {
 }
 
 export interface ArcSeed {
-  verseIds: string[]
+  verseIds?: string[]
+  arcId?: string
   ts: number
 }
 
@@ -180,6 +248,14 @@ export function arcDocFromVerses(verses: Verse[]): ArcDoc {
   }
 }
 
+export function arcDocAroundVerse(seedVerse: Verse, allVerses: Verse[]): ArcDoc {
+  const neighbours = allVerses.filter(
+    (v) => v.book === seedVerse.book && v.chapter === seedVerse.chapter
+      && v.translation === seedVerse.translation && v.verse >= seedVerse.verse - 1 && v.verse <= seedVerse.verse + 1,
+  ).sort((a, b) => a.verse - b.verse)
+  return arcDocFromVerses(neighbours.length ? neighbours : [seedVerse])
+}
+
 export interface ArcTree {
   node: ArcNode
   children: ArcTree[]
@@ -198,4 +274,56 @@ export function treeifyArcNodes(nodes: ArcNode[]): ArcTree[] {
     stack.push(entry)
   }
   return roots
+}
+
+export interface ArcOutlineEntry {
+  text: string
+  section?: string
+}
+
+function arcOutlineNodeText(node: ArcNode): string {
+  const rel = arcRelationDef(node.relation)
+  const verse = node.verse ? ` (v. ${node.verse})` : ''
+  const translation = node.translation ? ` [${node.translation.toUpperCase()}]` : ''
+  return `${rel ? `${rel.name} — ` : ''}${node.text}${verse}${translation}`
+}
+
+function arcOutlineBranchLines(tree: ArcTree, depth: number): string[] {
+  const indent = depth === 0 ? '' : '  '.repeat(depth)
+  const bullet = depth === 0 ? '' : '• '
+  const lines = [`${indent}${bullet}${arcOutlineNodeText(tree.node)}`]
+  const annotation = tree.node.annotation?.trim()
+  if (annotation) lines.push(`${'  '.repeat(depth + 1)}◦ Note — ${annotation}`)
+  return [
+    ...lines,
+    ...tree.children.flatMap((child) => arcOutlineBranchLines(child, depth + 1)),
+  ]
+}
+
+function arcNodeIsShaped(node: ArcNode): boolean {
+  return Boolean(node.text.trim()) && (
+    node.indent > 0 || Boolean(node.relation) || Boolean(node.annotation?.trim()) || node.edited === true
+  )
+}
+
+function pruneUnshapedArcTree(tree: ArcTree): ArcTree | null {
+  const children = tree.children
+    .map((child) => pruneUnshapedArcTree(child))
+    .filter((child): child is ArcTree => Boolean(child))
+  if (!arcNodeIsShaped(tree.node) && children.length === 0) return null
+  return { node: tree.node, children }
+}
+
+/** Convert the user-shaped parts of an arc's logical tree into sermon-outline
+ *  entries. Untouched context phrases are omitted; unedited ancestor phrases
+ *  are retained only when needed to make a shaped descendant understandable.
+ *  Each surviving root proposition becomes one main point. */
+export function arcOutlineEntries(doc: ArcDoc): ArcOutlineEntry[] {
+  const forest = treeifyArcNodes(doc.nodes)
+    .map((tree) => pruneUnshapedArcTree(tree))
+    .filter((tree): tree is ArcTree => Boolean(tree))
+  return forest.map((tree, index) => ({
+    section: forest.length === 1 ? 'Main idea' : `Point ${index + 1}`,
+    text: arcOutlineBranchLines(tree, 0).join('\n'),
+  }))
 }

@@ -44,7 +44,7 @@ export function buildSermonMarkdown(sermon: Sermon, series: SermonSeries[]): str
         lines.push('')
         lines.push(`> ${v.text}`)
       } else if (st.text) {
-        lines.push(`**${i + 1}.** ${st.text}`)
+        lines.push(`**${i + 1}.** ${st.text.replace(/\n/g, '\n   ')}`)
       } else {
         lines.push(`**${i + 1}.**`)
       }
@@ -97,7 +97,7 @@ export function buildSermonPrintHtml(sermon: Sermon, series: SermonSeries[]): st
       const body = v
         ? `<blockquote>${esc(v.text)}</blockquote>`
         : st.text
-          ? `<p class="stop-text">${esc(st.text)}</p>`
+          ? `<p class="stop-text">${esc(st.text).replace(/\n/g, '<br>')}</p>`
           : ''
       const note = st.note ? `<p class="stop-note">${esc(st.note)}</p>` : ''
       return `${section}<div class="stop">${head}${body}${note}</div>`

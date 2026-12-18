@@ -13,7 +13,8 @@
     "build:gazetteer": "node scripts/build-gazetteer.mjs",
     "check:gazetteer": "node scripts/build-gazetteer.mjs --check",
     "spread:duplicate-coordinates": "node scripts/spread-duplicate-coordinates.mjs",
-    "probe:versions": "npx tsx scripts/probe-versions.ts"
+    "probe:versions": "npx tsx scripts/probe-versions.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@capacitor/app": "^8.1.1",
@@ -45,6 +46,7 @@
     "electron-builder": "^26.18.0",
     "sharp": "^0.35.3",
     "typescript": "^5.6.2",
-    "vite": "^5.4.8"
+    "vite": "^5.4.8",
+    "vitest": "^2.1.9"
   }
 }

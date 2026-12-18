@@ -21,6 +21,7 @@ import {
   saveRecentSearchDB,
 } from './indexedStorage'
 import {
+  getUserArcs,
   getUserBookmarks,
   getUserFriends,
   getUserHighlights,
@@ -31,6 +32,8 @@ import {
   getUserSavedPaths,
   getUserSermonSeries,
   getUserSermons,
+  getUserTombstones,
+  type CloudTombstone,
 } from './cloudStorage'
 import {
   clearUserColl,
@@ -53,6 +56,12 @@ import {
   type SermonSeries,
 } from './sermons'
 import { loadSavedPaths, persistSavedPaths, type SavedPath } from './paths'
+import {
+  ARCS_CHANGED_EVENT,
+  getArcs as loadArcs,
+  persistArcs,
+  type ArcDoc,
+} from './arcs'
 
 import { getPinnedVersionIds, setPinnedVersionIds } from './userProfile'
 import { osisToUsfm } from './usfm'
@@ -71,7 +80,169 @@ const MEMORIES_KEY = 'bible.memories'
 const FRIENDS_KEY = 'bible.friends'
 const USER_KEY = 'bible.user'
 const RECENT_SEARCHES_KEY = 'bible.recentSearches'
+const TOMBSTONES_KEY = 'bible.tombstones'
+const KNOWN_ACCOUNTS_KEY = 'bible.knownAccounts'
 const MAX_RECENT_SEARCHES = 25
+
+// User-authored stores are scoped per account so one user's notes/marks can
+// never be merged into another account's cloud backup on a shared device.
+// Signed-out use lives in the `.anon` scope; signing in switches the active
+// scope to `.u.<uid>`. The unscoped legacy keys are migrated into the anon
+// scope once, and anon data is imported into an account only when that
+// account is already known on this device or is the first account ever to
+// sign in here — a never-before-seen account starts clean.
+const SCOPED_BASE_KEYS = new Set([
+  NOTES_KEY,
+  BOOKMARKS_KEY,
+  HIGHLIGHTS_KEY,
+  MEMORIES_KEY,
+  FRIENDS_KEY,
+  RECENT_SEARCHES_KEY,
+  TOMBSTONES_KEY,
+])
+
+// Tombstones record deletions so sync can tell "absent because deleted" from
+// "absent because never uploaded" — without them a stale copy on another
+// device silently resurrects anything the user removes. The registry is
+// scoped per account like every other user store; cloud copies live in
+// users/{uid}/tombstones and the two are union-merged on every sync.
+export function tombstoneId(store: string, itemId: string): string {
+  return `${store}:${itemId}`
+}
+
+export function getTombstones(): CloudTombstone[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(scopedKey(TOMBSTONES_KEY)) || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function setTombstones(tombstones: CloudTombstone[]) {
+  try {
+    localStorage.setItem(scopedKey(TOMBSTONES_KEY), JSON.stringify(tombstones))
+  } catch {
+    // In-memory only this session if storage is unavailable.
+  }
+}
+
+// Record a deletion locally AND enqueue the cloud tombstone. Callers should
+// invoke this immediately BEFORE the delete op itself, so FIFO flush order
+// lands the tombstone first — a landed-delete/landing-tombstone ordering
+// inversion is the one sequence that opens a resurrection window.
+export function recordTombstone(store: string, itemId: string) {
+  const tombstone: CloudTombstone = {
+    id: tombstoneId(store, itemId),
+    store,
+    itemId,
+    deletedAt: new Date().toISOString(),
+  }
+  const existing = getTombstones()
+  if (!existing.some((t) => t.id === tombstone.id)) {
+    setTombstones([...existing, tombstone])
+  }
+  if (currentUserId) {
+    pushDoc(['users', currentUserId, 'tombstones', tombstone.id], tombstone)
+  }
+}
+
+function tombstoneTimestamp(t: CloudTombstone): number {
+  const stamp = new Date(t.deletedAt).getTime()
+  return Number.isFinite(stamp) ? stamp : 0
+}
+
+// Drop any item shadowed by a tombstone. An item strictly NEWER than its
+// tombstone survives — that's the edit-after-delete conflict resolution.
+function filterTombstoned<T extends { id: string; createdAt?: string | number; updatedAt?: string | number }>(
+  store: string,
+  items: T[],
+  tombstones: Map<string, CloudTombstone>,
+): T[] {
+  return items.filter((item) => {
+    const tombstone = tombstones.get(tombstoneId(store, item.id))
+    if (!tombstone) return true
+    return itemTimestamp(item) > tombstoneTimestamp(tombstone)
+  })
+}
+
+function scopedKey(key: string): string {
+  if (!SCOPED_BASE_KEYS.has(key)) return key
+  return currentUserId && currentUserId !== 'anonymous' ? `${key}.u.${currentUserId}` : `${key}.anon`
+}
+
+function getKnownAccounts(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(KNOWN_ACCOUNTS_KEY) || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function rememberAccount(uid: string) {
+  const known = getKnownAccounts()
+  if (!known.includes(uid)) {
+    known.push(uid)
+    try {
+      localStorage.setItem(KNOWN_ACCOUNTS_KEY, JSON.stringify(known))
+    } catch {
+      // Non-critical — worst case the anon import rule is stricter next time.
+    }
+  }
+}
+
+// Move pre-scoping legacy data into the anonymous scope exactly once. The
+// first account to sign in afterwards imports it — which is the correct
+// owner on the single-user devices this data was created on.
+function migrateLegacyScopedKeys() {
+  for (const base of SCOPED_BASE_KEYS) {
+    try {
+      const legacy = localStorage.getItem(base)
+      if (legacy === null) continue
+      const anonKey = `${base}.anon`
+      const existing = localStorage.getItem(anonKey)
+      if (existing === null) {
+        localStorage.setItem(anonKey, legacy)
+      } else {
+        const a = JSON.parse(legacy)
+        const b = JSON.parse(existing)
+        if (Array.isArray(a) && Array.isArray(b) && a.length) {
+          localStorage.setItem(anonKey, JSON.stringify(mergeById(b, a)))
+        }
+      }
+      localStorage.removeItem(base)
+    } catch {
+      // A malformed legacy value should not block app startup.
+    }
+  }
+}
+
+// Fold signed-out data into the account's scope, then clear the anon scope so
+// no other account on this device can inherit it. Only runs for the first
+// account ever seen here or an account that has signed in here before.
+function importAnonymousIntoAccount(uid: string) {
+  for (const base of SCOPED_BASE_KEYS) {
+    try {
+      const raw = localStorage.getItem(`${base}.anon`)
+      if (!raw) continue
+      const anonItems = JSON.parse(raw)
+      if (!Array.isArray(anonItems) || !anonItems.length) {
+        localStorage.removeItem(`${base}.anon`)
+        continue
+      }
+      const accountKey = `${base}.u.${uid}`
+      const existingRaw = localStorage.getItem(accountKey)
+      const existing = existingRaw ? JSON.parse(existingRaw) : []
+      const merged = mergeById(Array.isArray(existing) ? existing : [], anonItems)
+      localStorage.setItem(accountKey, JSON.stringify(merged))
+      localStorage.removeItem(`${base}.anon`)
+    } catch {
+      // A malformed anon value is dropped rather than blocking sign-in.
+      localStorage.removeItem(`${base}.anon`)
+    }
+  }
+}
 
 let currentUserId: string | null = null
 
@@ -178,6 +349,19 @@ export async function syncUserData(userId: string) {
   // call site converges on the tree the rules actually accept.
   const uid = auth.currentUser?.uid ?? userId
   currentUserId = uid
+  // Fold signed-out work into the account — but only for the first account
+  // ever used on this device or one that has signed in here before. A
+  // never-before-seen account on a shared device must not inherit (or re-export)
+  // another person's local data.
+  let importAnon = false
+  if (uid !== 'anonymous') {
+    const known = getKnownAccounts()
+    importAnon = !known.length || known.includes(uid)
+    if (importAnon) {
+      importAnonymousIntoAccount(uid)
+    }
+    rememberAccount(uid)
+  }
   let cloudBookmarks: Bookmark[] = []
   let cloudFriends: Friend[] = []
   let cloudHighlights: Highlight[] = []
@@ -187,7 +371,9 @@ export async function syncUserData(userId: string) {
   let cloudSermons: Sermon[] = []
   let cloudSeries: SermonSeries[] = []
   let cloudPaths: SavedPath[] = []
+  let cloudArcs: ArcDoc[] = []
   let cloudPinnedVersionIds: number[] | null = null
+  let cloudTombstones: CloudTombstone[] = []
   try {
     ;[
       cloudBookmarks,
@@ -199,7 +385,9 @@ export async function syncUserData(userId: string) {
       cloudSermons,
       cloudSeries,
       cloudPaths,
+      cloudArcs,
       cloudPinnedVersionIds,
+      cloudTombstones,
     ] = await Promise.all([
       getUserBookmarks(uid),
       getUserFriends(uid),
@@ -210,39 +398,59 @@ export async function syncUserData(userId: string) {
       getUserSermons(uid),
       getUserSermonSeries(uid),
       getUserSavedPaths(uid),
+      getUserArcs(uid),
       getUserPinnedVersionIds(uid),
+      getUserTombstones(uid),
     ])
   } catch (e) {
     // If cloud access is not permitted, fall back to local-only sync.
     console.warn('Cloud pull failed — staying local for this sync', e)
   }
 
-  const mergedBookmarks = normalizeBookmarks(
+  // Union the local and cloud tombstone registries (newest deletedAt wins per
+  // item) and persist the merged view — it filters every store below, so a
+  // deletion made on any device is honored here even when the stale local
+  // copy is still present.
+  const tombstoneMap = new Map<string, CloudTombstone>()
+  for (const t of [...getTombstones(), ...cloudTombstones]) {
+    const existing = tombstoneMap.get(t.id)
+    if (!existing || tombstoneTimestamp(t) > tombstoneTimestamp(existing)) {
+      tombstoneMap.set(t.id, t)
+    }
+  }
+  setTombstones(Array.from(tombstoneMap.values()))
+
+  const mergedBookmarks = filterTombstoned('bookmarks', normalizeBookmarks(
     mergeById(get<Bookmark>(BOOKMARKS_KEY), cloudBookmarks),
-  )
-  const mergedFriends = mergeById(getFriends(), cloudFriends)
-  const mergedHighlights = normalizeHighlights(
+  ), tombstoneMap)
+  const mergedFriends = filterTombstoned('friends', mergeById(getFriends(), cloudFriends), tombstoneMap)
+  const mergedHighlights = filterTombstoned('highlights', normalizeHighlights(
     mergeById(get<Highlight>(HIGHLIGHTS_KEY), cloudHighlights),
-  )
-  const mergedNotes = mergeById(getNotes(), cloudNotes).sort(
+  ), tombstoneMap)
+  const mergedNotes = filterTombstoned('notes', mergeById(getNotes(), cloudNotes), tombstoneMap).sort(
     (a, b) => itemTimestamp(b) - itemTimestamp(a),
   )
-  const mergedRecent = normalizeRecentSearches(
+  const mergedRecent = filterTombstoned('recentSearches', normalizeRecentSearches(
     mergeById(get<RecentSearch>(RECENT_SEARCHES_KEY), cloudRecent),
-  )
-  const mergedMemories = mergeById(getMemories(), cloudMemories).sort(
+  ), tombstoneMap)
+  const mergedMemories = filterTombstoned('memories', mergeById(getMemories(), cloudMemories), tombstoneMap).sort(
     (a, b) => itemTimestamp(b) - itemTimestamp(a),
   )
-  // Sermon/series/path stores are keyed per login id — fold in whatever the
-  // app has under the synced id AND the signed-out 'anonymous' bucket
-  // (data made before sign-in should follow the account), then write the
-  // merge back under both keys so every view of the app sees it.
-  const localSermons = mergeById(loadSermons(userId), userId === 'anonymous' ? [] : loadSermons('anonymous'))
-  const mergedSermons = mergeById(localSermons, cloudSermons)
-  const localSeries = mergeById(loadSeries(userId), userId === 'anonymous' ? [] : loadSeries('anonymous'))
-  const mergedSeries = mergeById(localSeries, cloudSeries)
-  const localPaths = mergeById(loadSavedPaths(userId), userId === 'anonymous' ? [] : loadSavedPaths('anonymous'))
-  const mergedPaths = mergeById(localPaths, cloudPaths)
+  // Sermon/series/path/arc stores are keyed per login id. The signed-out
+  // 'anonymous' bucket is folded in only under the same import rule as the
+  // scoped stores above — and crucially the merged result is written back
+  // ONLY under the account's own key. Writing it back into the anonymous
+  // bucket (the old behavior) meant any other account signing in on this
+  // device would inherit the first account's sermons.
+  const foldAnonStores = importAnon && userId !== 'anonymous'
+  const localSermons = mergeById(loadSermons(userId), foldAnonStores ? loadSermons('anonymous') : [])
+  const mergedSermons = filterTombstoned('sermons', mergeById(localSermons, cloudSermons), tombstoneMap)
+  const localSeries = mergeById(loadSeries(userId), foldAnonStores ? loadSeries('anonymous') : [])
+  const mergedSeries = filterTombstoned('sermonSeries', mergeById(localSeries, cloudSeries), tombstoneMap)
+  const localPaths = mergeById(loadSavedPaths(userId), foldAnonStores ? loadSavedPaths('anonymous') : [])
+  const mergedPaths = filterTombstoned('savedPaths', mergeById(localPaths, cloudPaths), tombstoneMap)
+  const localArcs = mergeById(loadArcs(userId), foldAnonStores ? loadArcs('anonymous') : [])
+  const mergedArcs = filterTombstoned('arcs', mergeById(localArcs, cloudArcs), tombstoneMap)
 
   set(BOOKMARKS_KEY, mergedBookmarks)
   set(FRIENDS_KEY, mergedFriends)
@@ -251,12 +459,23 @@ export async function syncUserData(userId: string) {
   set(RECENT_SEARCHES_KEY, mergedRecent)
   set(MEMORIES_KEY, mergedMemories)
   // persist* writes local AND pushes the diff to the cloud under the authed
-  // uid — the merge+push-back for these stores rides along for free.
-  const localKeys = userId === 'anonymous' ? [userId] : [userId, 'anonymous']
-  for (const key of localKeys) {
-    persistSermons(key, mergedSermons)
-    persistSeries(key, mergedSeries)
-    persistSavedPaths(key, mergedPaths)
+  // uid — the merge+push-back for these stores rides along for free. The
+  // merged data is written ONLY under the account's own key; the anonymous
+  // buckets are cleared directly (not via persist*, which would enqueue
+  // cloud deletes for the very docs we just merged in).
+  persistSermons(userId, mergedSermons)
+  persistSeries(userId, mergedSeries)
+  persistSavedPaths(userId, mergedPaths)
+  persistArcs(userId, mergedArcs)
+  if (foldAnonStores) {
+    try {
+      localStorage.removeItem('abide-sermons-anonymous')
+      localStorage.removeItem('abide-sermon-series-anonymous')
+      localStorage.removeItem('abide-wayfinder-paths-anonymous')
+      localStorage.removeItem('abide-arcs-anonymous')
+    } catch {
+      // Non-critical — worst case the anon data is imported again next sign-in.
+    }
   }
 
   const localPinnedVersionIds = getPinnedVersionIds(userId)
@@ -281,8 +500,9 @@ export async function syncUserData(userId: string) {
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('bible-study-storage-hydrated'))
-    // Sermon/path lists reload on this, not on the hydrated event.
+    // Sermon/path/arc lists reload on this, not on the hydrated event.
     window.dispatchEvent(new CustomEvent(SERMONS_CHANGED_EVENT))
+    window.dispatchEvent(new CustomEvent(ARCS_CHANGED_EVENT))
   }
 }
 
@@ -462,20 +682,20 @@ async function hydrateFromIndexedDB() {
   if (indexedDBHydrated) return
   indexedDBHydrated = true
   try {
-    const needsNotes = localStorage.getItem(NOTES_KEY) === null
-    const needsBookmarks = localStorage.getItem(BOOKMARKS_KEY) === null
-    const needsHighlights = localStorage.getItem(HIGHLIGHTS_KEY) === null
-    const needsRecentSearches = localStorage.getItem(RECENT_SEARCHES_KEY) === null
+    const needsNotes = localStorage.getItem(scopedKey(NOTES_KEY)) === null
+    const needsBookmarks = localStorage.getItem(scopedKey(BOOKMARKS_KEY)) === null
+    const needsHighlights = localStorage.getItem(scopedKey(HIGHLIGHTS_KEY)) === null
+    const needsRecentSearches = localStorage.getItem(scopedKey(RECENT_SEARCHES_KEY)) === null
     const [notes, bookmarks, highlights, recent] = await Promise.all([
       getNotesDB(),
       getBookmarksDB(),
       getHighlightsDB(),
       getRecentSearchesDB(),
     ])
-    if (needsNotes && notes.length) localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
-    if (needsBookmarks && bookmarks.length) localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(normalizeBookmarks(bookmarks)))
-    if (needsHighlights && highlights.length) localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(normalizeHighlights(highlights)))
-    if (needsRecentSearches && recent.length) localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(normalizeRecentSearches(recent)))
+    if (needsNotes && notes.length) localStorage.setItem(scopedKey(NOTES_KEY), JSON.stringify(notes))
+    if (needsBookmarks && bookmarks.length) localStorage.setItem(scopedKey(BOOKMARKS_KEY), JSON.stringify(normalizeBookmarks(bookmarks)))
+    if (needsHighlights && highlights.length) localStorage.setItem(scopedKey(HIGHLIGHTS_KEY), JSON.stringify(normalizeHighlights(highlights)))
+    if (needsRecentSearches && recent.length) localStorage.setItem(scopedKey(RECENT_SEARCHES_KEY), JSON.stringify(normalizeRecentSearches(recent)))
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('bible-study-storage-hydrated'))
     }
@@ -505,16 +725,18 @@ export function clearUser() {
   localStorage.removeItem(USER_KEY)
 }
 
+migrateLegacyScopedKeys()
+
 function get<T>(key: string): T[] {
   try {
-    return JSON.parse(localStorage.getItem(key) || '[]')
+    return JSON.parse(localStorage.getItem(scopedKey(key)) || '[]')
   } catch {
     return []
   }
 }
 
 function set<T>(key: string, value: T[]) {
-  localStorage.setItem(key, JSON.stringify(value))
+  localStorage.setItem(scopedKey(key), JSON.stringify(value))
 }
 
 export function getNotes(): Note[] {
@@ -619,6 +841,7 @@ export function deleteHighlight(id: string) {
   const removed = getHighlights().find((h) => h.id === id)
   setHighlights(getHighlights().filter((h) => h.id !== id))
   void deleteHighlightDB(id).catch(() => {})
+  recordTombstone('highlights', id)
   if (currentUserId) pullUserDoc(currentUserId, 'highlights', id)
   if (removed) removeHighlightFromYouVersion(removed)
 }
@@ -712,6 +935,7 @@ export function saveNote(verseId: string, body: string): Note {
 export function deleteNote(id: string) {
   set(NOTES_KEY, getNotes().filter((n) => n.id !== id))
   void deleteNoteDB(id).catch(() => {})
+  recordTombstone('notes', id)
   if (currentUserId) pullUserDoc(currentUserId, 'notes', id)
 }
 
@@ -755,7 +979,7 @@ export function addRecentSearch(entry: { query: string; verseId: string; referen
 }
 
 export function clearRecentSearches() {
-  localStorage.removeItem(RECENT_SEARCHES_KEY)
+  localStorage.removeItem(scopedKey(RECENT_SEARCHES_KEY))
   void clearRecentSearchesDB().catch(() => {})
   if (currentUserId) clearUserColl(currentUserId, 'recentSearches')
 }
@@ -803,6 +1027,7 @@ export function deleteMemory(id: string): Memory[] {
   const removed = getMemories().find((m) => m.id === id)
   const next = getMemories().filter((m) => m.id !== id)
   set(MEMORIES_KEY, next)
+  recordTombstone('memories', id)
   if (currentUserId) {
     pullUserDoc(currentUserId, 'memories', id)
     pullDoc(['publicMemories', id])
@@ -833,6 +1058,7 @@ export function saveFriend(friend: Friend): Friend[] {
 export function deleteFriend(id: string): Friend[] {
   const next = getFriends().filter((f) => f.id !== id)
   set(FRIENDS_KEY, next)
+  recordTombstone('friends', id)
   if (currentUserId) {
     pullUserDoc(currentUserId, 'friends', id)
     // Dropping a friend revokes them — re-publish shared memories minus them.
