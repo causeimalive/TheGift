@@ -263,14 +263,70 @@ export function loadSermons(userId: string | null | undefined): Sermon[] {
   }
 }
 
+// Debounced cloud push — typing fires persistSermons per keystroke, but the
+// cloud diff is batched trailing-edge. localStorage is still written
+// synchronously so nothing is lost if the tab closes mid-debounce; pending
+// pushes flush on page hide/unload into the persistent outbox.
+const SERMON_SYNC_DEBOUNCE_MS = 1500
+
+type SyncState<T extends { id: string; updatedAt: number }> = {
+  timer: number | null
+  baseline: T[]
+  latest: T[]
+  push: (prev: T[], next: T[]) => void
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const syncStates = new Map<string, SyncState<any>>()
+
+function flushSyncPush(key: string) {
+  const state = syncStates.get(key)
+  if (!state) return
+  if (state.timer != null) {
+    window.clearTimeout(state.timer)
+    state.timer = null
+  }
+  state.push(state.baseline, state.latest)
+  state.baseline = state.latest
+}
+
+function scheduleSyncPush<T extends { id: string; updatedAt: number }>(
+  key: string,
+  baseline: T[],
+  latest: T[],
+  push: (prev: T[], next: T[]) => void,
+) {
+  let state = syncStates.get(key)
+  if (!state) {
+    state = { timer: null, baseline, latest, push }
+    syncStates.set(key, state)
+  }
+  state.latest = latest
+  if (state.timer == null && typeof window !== 'undefined') {
+    state.timer = window.setTimeout(() => flushSyncPush(key), SERMON_SYNC_DEBOUNCE_MS)
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const flushAll = () => {
+    for (const key of [...syncStates.keys()]) flushSyncPush(key)
+  }
+  window.addEventListener('beforeunload', flushAll)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll()
+  })
+}
+
 export function persistSermons(userId: string | null | undefined, sermons: Sermon[]): void {
-  const prev = loadSermons(userId)
   try {
     window.localStorage.setItem(sermonsKey(userId), JSON.stringify(sermons))
   } catch {
     // Storage can be unavailable (private mode) — sermons become session-only.
   }
-  pushSermonDiff(prev, sermons)
+  // Diff baseline comes from the sync state when warm — re-parsing every
+  // keystroke just to diff is wasted work once the first persist ran.
+  const key = sermonsKey(userId)
+  const baseline = syncStates.get(key)?.baseline ?? loadSermons(userId)
+  scheduleSyncPush<Sermon>(key, baseline, sermons, pushSermonDiff)
 }
 
 export function loadSeries(userId: string | null | undefined): SermonSeries[] {
@@ -291,13 +347,14 @@ export function loadSeries(userId: string | null | undefined): SermonSeries[] {
 }
 
 export function persistSeries(userId: string | null | undefined, series: SermonSeries[]): void {
-  const prev = loadSeries(userId)
   try {
     window.localStorage.setItem(seriesKey(userId), JSON.stringify(series))
   } catch {
     // Storage can be unavailable (private mode).
   }
-  pushSeriesDiff(prev, series)
+  const key = seriesKey(userId)
+  const baseline = syncStates.get(key)?.baseline ?? loadSeries(userId)
+  scheduleSyncPush<SermonSeries>(key, baseline, series, pushSeriesDiff)
 }
 
 /** Append a verse to a sermon's trail — used by "Add to sermon" anywhere in

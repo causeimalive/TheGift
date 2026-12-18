@@ -340,7 +340,22 @@ export function normalizeHighlights(highlights: Highlight[]): Highlight[] {
   return unique
 }
 
-export async function syncUserData(userId: string) {
+// Multiple auth paths (firebase auth-state, YouVersion id effect, manual
+// sync button) can fire syncUserData for the same user simultaneously —
+// collapse concurrent runs into one instead of doubling the cloud reads.
+const inflightSyncs = new Map<string, Promise<void>>()
+
+export function syncUserData(userId: string): Promise<void> {
+  const existing = inflightSyncs.get(userId)
+  if (existing) return existing
+  const promise = syncUserDataImpl(userId).finally(() => {
+    if (inflightSyncs.get(userId) === promise) inflightSyncs.delete(userId)
+  })
+  inflightSyncs.set(userId, promise)
+  return promise
+}
+
+async function syncUserDataImpl(userId: string) {
   // Firestore's rules key every user doc on request.auth.uid — which is the
   // Firebase session uid, not the bare YouVersion id callers pass around
   // (the bridge mints `yv_{id}`). Writing under the bare id was silently
@@ -489,12 +504,27 @@ export async function syncUserData(userId: string) {
   // Merge push-back goes through the outbox so a mid-sync failure retries
   // instead of vanishing — and shared memories re-publish their read
   // audience (backfills the field on older docs, picks up friend changes).
-  for (const b of mergedBookmarks) pushUserDoc(uid, 'bookmarks', b)
-  for (const f of mergedFriends) pushUserDoc(uid, 'friends', f)
-  for (const h of mergedHighlights) pushUserDoc(uid, 'highlights', h)
-  for (const n of mergedNotes) pushUserDoc(uid, 'notes', n)
-  for (const r of mergedRecent) pushUserDoc(uid, 'recentSearches', r)
-  for (const m of mergedMemories) pushUserDoc(uid, 'memories', m)
+  // Incremental: only items the merge actually changed (local newer than the
+  // cloud copy, or missing there) get pushed — re-uploading every record on
+  // every sign-in was the dominant Firestore write cost.
+  const pushChanged = <T extends { id: string; createdAt?: string | number; updatedAt?: string | number }>(
+    coll: string,
+    merged: T[],
+    cloud: T[],
+  ) => {
+    const cloudById = new Map(cloud.map((item) => [item.id, item]))
+    for (const item of merged) {
+      const cloudItem = cloudById.get(item.id)
+      if (cloudItem && itemTimestamp(item) <= itemTimestamp(cloudItem)) continue
+      pushUserDoc(uid, coll, item)
+    }
+  }
+  pushChanged('bookmarks', mergedBookmarks, cloudBookmarks)
+  pushChanged('friends', mergedFriends, cloudFriends)
+  pushChanged('highlights', mergedHighlights, cloudHighlights)
+  pushChanged('notes', mergedNotes, cloudNotes)
+  pushChanged('recentSearches', mergedRecent, cloudRecent)
+  pushChanged('memories', mergedMemories, cloudMemories)
   reshareMemories(uid, mergedMemories)
   void flushOutbox()
 

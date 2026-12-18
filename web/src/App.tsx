@@ -1603,8 +1603,13 @@ export default function App() {
       setResults([])
       return
     }
-    const found = searchBible(trimmed, searchTranslation || undefined)
-    setResults(found.slice(0, 100))
+    // Debounce so fast typing doesn't pay a search per keystroke — the
+    // effect re-runs on each key but only the settled query executes.
+    const handle = window.setTimeout(() => {
+      const found = searchBible(trimmed, searchTranslation || undefined)
+      setResults(found.slice(0, 100))
+    }, 150)
+    return () => window.clearTimeout(handle)
   }, [query, searchTranslation])
 
   const readerAudioBook = readerAudioVerse?.book ?? ''

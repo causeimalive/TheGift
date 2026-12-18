@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location (Join-Path $root 'web')
 try {
+  npm test
+  if ($LASTEXITCODE -ne 0) { throw 'test suite failed' }
   npm run build
   if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
   npx firebase deploy --only "hosting:portal,hosting:webpage"

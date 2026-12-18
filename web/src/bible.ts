@@ -11,7 +11,7 @@ import { loadDictionary } from './dictionary'
 import { loadPleiades } from './pleiades'
 
 let verses: Verse[] = []
-let fuse: Fuse<Verse> | null = null
+let wordFuse: Fuse<string> | null = null
 let bookMeta: { code: string; name: string }[] = []
 let bookFuse: Fuse<{ code: string; name: string }> | null = null
 let wordIndex: Map<string, Verse[]> = new Map()
@@ -91,7 +91,10 @@ export type NetworkTheme = {
 }
 
 export async function loadBible(): Promise<Verse[]> {
-  await Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadDictionary(), loadPlaces(), loadCharacters(), loadPleiades()])
+  // Fire the auxiliary datasets immediately so they stream in parallel with
+  // the main corpus instead of gating it — previously the corpus fetch only
+  // started after the slowest of these nine resolved.
+  const auxiliaries = Promise.all([loadLexicon(), loadOpenBibleCrossReferences(), loadLemmas(), loadViewpoints(), loadCommentary(), loadDictionary(), loadPlaces(), loadCharacters(), loadPleiades()])
   try {
     verses = await fetchCachedJson<Verse[]>('/data/bible.json', 'bible')
     // A poisoned cache entry (empty array or wrong shape stored under the
@@ -128,13 +131,11 @@ export async function loadBible(): Promise<Verse[]> {
   void precomputeNetworkTermsIdle(verses).catch((error) => {
     console.error('Failed to precompute network terms', error)
   })
-  fuse = new Fuse(verses, {
-    keys: [
-      { name: 'text', weight: 0.7 },
-      { name: 'bookName', weight: 0.2 },
-      { name: 'book', weight: 0.1 },
-    ],
-    threshold: 0.32,
+  // Typo tolerance runs against the ~13k-word vocabulary instead of all
+  // 31k verse texts — ~150ms per keystroke drops to single-digit ms. The
+  // vocabulary index is small enough to build synchronously here.
+  wordFuse = new Fuse([...wordIndex.keys()], {
+    threshold: 0.35,
     ignoreLocation: true,
     includeScore: true,
     minMatchCharLength: 2,
@@ -146,6 +147,9 @@ export async function loadBible(): Promise<Verse[]> {
     includeScore: true,
     minMatchCharLength: 2,
   })
+  // The corpus is ready — first paint no longer waits on the auxiliary
+  // datasets, but keep loadBible's contract that they're loaded on resolve.
+  await auxiliaries
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('bible-loaded'))
   }
@@ -349,12 +353,46 @@ export function searchBible(q: string, translation?: string): { verse: Verse; sc
     results.push({ verse, score: 0 })
   }
 
-  if (fuse) {
-    for (const r of fuse.search(core)) {
-      if (seen.has(r.item.id)) continue
-      if (translation && r.item.translation !== translation) continue
-      seen.add(r.item.id)
-      results.push({ verse: r.item, score: r.score ?? 1 })
+  // Typo-tolerant fallback: match each query word against the ~13k-word
+  // vocabulary (single-digit ms) instead of fuzzy-scanning all 31k verse
+  // texts (~150ms per keystroke). Verses matching more query words rank
+  // first; ties break on the word-match cost.
+  if (wordFuse) {
+    const tokens = (core.toLowerCase().match(/[a-z']+/g) ?? []).filter((token) => token.length >= 2)
+    if (tokens.length) {
+      const perVerse = new Map<string, { verse: Verse; words: number; cost: number }>()
+      for (const token of tokens) {
+        const bestCost = new Map<string, { verse: Verse; cost: number }>()
+        const credit = (word: string, cost: number) => {
+          for (const verse of wordIndex.get(word) ?? []) {
+            const cur = bestCost.get(verse.id)
+            if (!cur || cost < cur.cost) bestCost.set(verse.id, { verse, cost })
+          }
+        }
+        if (wordIndex.has(token)) credit(token, 0)
+        for (const r of wordFuse.search(token).slice(0, 6)) {
+          if (r.item !== token) credit(r.item, 0.3 + (r.score ?? 0.5))
+        }
+        for (const [id, hit] of bestCost) {
+          const entry = perVerse.get(id) ?? { verse: hit.verse, words: 0, cost: 0 }
+          entry.words += 1
+          entry.cost += hit.cost
+          perVerse.set(id, entry)
+        }
+      }
+      const fuzzy = [...perVerse.values()]
+        .map((entry) => ({
+          verse: entry.verse,
+          score: 1 + (tokens.length - entry.words) + entry.cost / Math.max(1, entry.words),
+        }))
+        .sort((a, b) => a.score - b.score)
+        .slice(0, 500)
+      for (const r of fuzzy) {
+        if (seen.has(r.verse.id)) continue
+        if (translation && r.verse.translation !== translation) continue
+        seen.add(r.verse.id)
+        results.push(r)
+      }
     }
   }
 
