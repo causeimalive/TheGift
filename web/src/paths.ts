@@ -1,5 +1,5 @@
 import { auth } from './firebase'
-import { pullUserDoc, pushUserDoc } from './syncOutbox'
+import { pullUserDoc, pushTombstone, pushUserDoc } from './syncOutbox'
 
 // Saved dust paths — user-authored trails through scripture, persisted
 // locally per user. Each becomes a playable journey in the Wayfinder and a
@@ -48,6 +48,6 @@ export function persistSavedPaths(userId: string | null | undefined, paths: Save
     }
   }
   for (const p of prev) {
-    if (!nextIds.has(p.id)) pullUserDoc(uid, 'savedPaths', p.id)
+    if (!nextIds.has(p.id)) { pushTombstone(uid, 'savedPaths', p.id); pullUserDoc(uid, 'savedPaths', p.id) }
   }
 }

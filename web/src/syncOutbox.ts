@@ -9,7 +9,14 @@ import { auth, db, storage } from './firebase'
 //
 // Ops carry their target uid inside the path, so a write queued while signed
 // out flushes on the next sign-in. If the account changed in between the old
-// uid's ops are denied and get dropped after MAX_ATTEMPTS.
+// uid's ops are denied and get dead-lettered after MAX_ATTEMPTS.
+//
+// Completion is tracked by op id, never by queue position: an op that is
+// in-flight over the network can be superseded in the queue by a newer edit
+// without the newer edit being accidentally discarded when the older write
+// resolves. Ops that exhaust their retries (or overflow the queue) move to a
+// persisted dead-letter list rather than vanishing — they can be re-queued
+// with retryDeadOps() and are surfaced through outboxStatus().
 
 export type OutboxOp =
   | { kind: 'set'; path: string[]; data: Record<string, unknown> }
@@ -18,21 +25,26 @@ export type OutboxOp =
   | { kind: 'deleteStorage'; paths: string[] }
 
 type QueuedOp = OutboxOp & { id: string; attempts: number; enqueuedAt: string }
+export type DeadLetterOp = QueuedOp & { deadAt: string; reason: string }
 
 const OUTBOX_KEY = 'bible.syncOutbox'
+const DEAD_KEY = 'bible.syncOutbox.dead'
+export const OUTBOX_CHANGED_EVENT = 'bible.syncOutboxChanged'
 const MAX_ATTEMPTS = 12
 const MAX_QUEUE = 500
+const MAX_DEAD = 100
 
-let queue: QueuedOp[] = load()
+let queue: QueuedOp[] = load<QueuedOp[]>(OUTBOX_KEY, [])
+let deadLetters: DeadLetterOp[] = load<DeadLetterOp[]>(DEAD_KEY, [])
 let flushing = false
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 
-function load(): QueuedOp[] {
+function load<T>(key: string, fallback: T): T {
   try {
-    const parsed = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]')
-    return Array.isArray(parsed) ? parsed : []
+    const parsed = JSON.parse(localStorage.getItem(key) || 'null')
+    return parsed ?? fallback
   } catch {
-    return []
+    return fallback
   }
 }
 
@@ -44,8 +56,71 @@ function persist() {
   }
 }
 
+function persistDead() {
+  try {
+    localStorage.setItem(DEAD_KEY, JSON.stringify(deadLetters))
+  } catch {
+    // Same degradation as the main queue.
+  }
+}
+
+function notify() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OUTBOX_CHANGED_EVENT))
+  }
+}
+
 export function outboxSize(): number {
   return queue.length
+}
+
+export function outboxStatus(): { pending: number; dead: number; flushing: boolean } {
+  return { pending: queue.length, dead: deadLetters.length, flushing }
+}
+
+export function deadLetterOps(): DeadLetterOp[] {
+  return [...deadLetters]
+}
+
+function deadLetter(op: QueuedOp, reason: string) {
+  deadLetters.push({ ...op, deadAt: new Date().toISOString(), reason })
+  if (deadLetters.length > MAX_DEAD) deadLetters.splice(0, deadLetters.length - MAX_DEAD)
+  persistDead()
+}
+
+// Re-queue dead-lettered ops for another round of delivery attempts. Used when
+// the user signs back into the account the ops were written for, or after a
+// transient server-side failure clears.
+export function retryDeadOps(ids?: string[]) {
+  const wanted = ids ? new Set(ids) : null
+  const reviving = deadLetters.filter((op) => !wanted || wanted.has(op.id))
+  if (!reviving.length) return 0
+  deadLetters = wanted ? deadLetters.filter((op) => !wanted.has(op.id)) : []
+  persistDead()
+  for (const op of reviving) {
+    queue.push({ ...op, attempts: 0, id: crypto.randomUUID(), enqueuedAt: new Date().toISOString() })
+  }
+  persist()
+  notify()
+  scheduleFlush(0)
+  return reviving.length
+}
+
+export function discardDeadOps(ids?: string[]) {
+  if (!ids) {
+    deadLetters = []
+  } else {
+    const drop = new Set(ids)
+    deadLetters = deadLetters.filter((op) => !drop.has(op.id))
+  }
+  persistDead()
+  notify()
+}
+
+function removeById(id: string) {
+  const before = queue.length
+  queue = queue.filter((q) => q.id !== id)
+  return queue.length !== before
 }
 
 export function enqueue(op: OutboxOp) {
@@ -55,9 +130,23 @@ export function enqueue(op: OutboxOp) {
       (q) => q.kind === 'clear' || q.kind === 'deleteStorage' || q.path.join('/') !== key,
     )
   }
+  // A clear invalidates any not-yet-applied writes inside that collection —
+  // they would be wiped moments later anyway.
+  if (op.kind === 'clear') {
+    const prefix = op.path.join('/') + '/'
+    queue = queue.filter((q) => {
+      if (q.kind !== 'set' && q.kind !== 'delete') return true
+      const key = q.path.join('/')
+      return !key.startsWith(prefix)
+    })
+  }
   queue.push({ ...op, id: crypto.randomUUID(), attempts: 0, enqueuedAt: new Date().toISOString() })
-  if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
+  if (queue.length > MAX_QUEUE) {
+    const overflow = queue.splice(0, queue.length - MAX_QUEUE)
+    for (const op of overflow) deadLetter(op, 'queue-overflow')
+  }
   persist()
+  notify()
   scheduleFlush(0)
 }
 
@@ -86,6 +175,15 @@ export function pullDoc(path: string[]) {
 
 export function pullStoragePaths(paths: string[]) {
   enqueue({ kind: 'deleteStorage', paths })
+}
+
+// Enqueue a deletion tombstone for stores whose deletes are diff-driven
+// (sermons/paths/arcs) and therefore can't route through storage.ts's
+// recordTombstone. Enqueue this BEFORE the matching delete op so FIFO flush
+// order lands the tombstone first.
+export function pushTombstone(uid: string, store: string, itemId: string) {
+  const id = `${store}:${itemId}`
+  pushDoc(['users', uid, 'tombstones', id], { id, store, itemId, deletedAt: new Date().toISOString() })
 }
 
 function scheduleFlush(delayMs: number) {
@@ -133,26 +231,35 @@ export async function flushOutbox(): Promise<void> {
     return
   }
   flushing = true
+  notify()
   try {
     while (queue.length) {
+      // Capture the op object itself — the queue can be mutated by enqueue()
+      // while this write is in flight, so position-based removal is unsafe.
       const op = queue[0]
       try {
         await applyOp(op)
-        queue.shift()
+        removeById(op.id)
         persist()
+        notify()
       } catch (e) {
         op.attempts += 1
         if (op.attempts >= MAX_ATTEMPTS) {
-          console.warn('Dropping cloud sync op after repeated failures', op, e)
-          queue.shift()
+          console.warn('Dead-lettering cloud sync op after repeated failures', op, e)
+          removeById(op.id)
+          deadLetter(op, `failed-${MAX_ATTEMPTS}-attempts`)
+          persistDead()
+        } else {
+          persist()
         }
-        persist()
+        notify()
         scheduleFlush(Math.min(2 ** op.attempts * 1000, 5 * 60_000))
         break
       }
     }
   } finally {
     flushing = false
+    notify()
   }
 }
 

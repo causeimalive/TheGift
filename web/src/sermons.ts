@@ -1,5 +1,5 @@
 import { auth } from './firebase'
-import { pullUserDoc, pushUserDoc } from './syncOutbox'
+import { pullUserDoc, pushTombstone, pushUserDoc } from './syncOutbox'
 
 // Sermons — messages forged in the Forge. Each sermon carries an ordered
 // scripture trail (the same verse-id sequence the Wayfinder draws as dust),
@@ -11,6 +11,11 @@ import { pullUserDoc, pushUserDoc } from './syncOutbox'
 // just a named trail with notes; a series is a named set of dated trails.
 export type SermonStop = {
   verseId?: string
+  /** Passage-logic arc attached to this scripture stop. */
+  arcId?: string
+  /** Marks generated text stops imported from an arc so a later import can
+   *  replace them with the arc's current structure instead of duplicating them. */
+  arcImportId?: string
   /** Text-only stops — a free-standing note or thought that lives in the
    *  trail between verses, carrying exposition, transitions, prayers… */
   text?: string
@@ -205,7 +210,7 @@ function pushSermonDiff(prev: Sermon[], next: Sermon[]) {
     if (!p || p.updatedAt !== s.updatedAt) pushUserDoc(uid, 'sermons', s)
   }
   for (const s of prev) {
-    if (!nextIds.has(s.id)) pullUserDoc(uid, 'sermons', s.id)
+    if (!nextIds.has(s.id)) { pushTombstone(uid, 'sermons', s.id); pullUserDoc(uid, 'sermons', s.id) }
   }
 }
 
@@ -219,7 +224,7 @@ function pushSeriesDiff(prev: SermonSeries[], next: SermonSeries[]) {
     if (!p || p.updatedAt !== s.updatedAt) pushUserDoc(uid, 'sermonSeries', s)
   }
   for (const s of prev) {
-    if (!nextIds.has(s.id)) pullUserDoc(uid, 'sermonSeries', s.id)
+    if (!nextIds.has(s.id)) { pushTombstone(uid, 'sermonSeries', s.id); pullUserDoc(uid, 'sermonSeries', s.id) }
   }
 }
 
